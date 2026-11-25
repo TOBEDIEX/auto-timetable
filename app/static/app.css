@@ -312,3 +312,44 @@ ul.rules li{display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom
 .bub.bot.ask{border-color:var(--gold);background:var(--gold-soft)}
 .bub .acts{display:grid;gap:6px;margin-top:8px;white-space:normal}
 .bub .acts label{display:flex;gap:8px;align-items:center;font-size:14px}
+
+/* ---- easier to use: bigger targets, plain steps, a clear "what changed" box ---- */
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.btn{min-height:46px;justify-content:center}.btn.sm{min-height:40px}
+.btn.lg{min-height:54px;padding:12px 28px;font-size:18px;font-weight:600}
+.btn.linkish{border:0;background:none;color:var(--ink2);text-decoration:underline;min-height:40px;padding:6px 4px}
+.lead{margin:-6px 0 14px;color:var(--ink2);font-size:16px;max-width:70ch}
+.step h3{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.stepno{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--brand);color:#fff;font:600 18px var(--display);flex:none}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .stepno{color:#04262a}}
+:root[data-theme="dark"] .stepno{color:#04262a}
+.chips{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 4px}
+.chip{border:1px dashed var(--brand);background:var(--brand-soft);color:var(--brand-ink);border-radius:999px;padding:9px 16px;font:500 16px var(--body);cursor:pointer;min-height:44px;text-align:left}
+.chip:hover{border-style:solid}
+.chatbox{display:flex;gap:10px;margin-top:10px}
+.chatbox input{flex:1;min-width:0;min-height:54px;font-size:18px;padding:10px 16px}
+.bub{font-size:17px}
+.bub .acts b{display:block;margin-bottom:2px}.bub .acts small{color:var(--ink2);font-size:14px}
+.condrow{display:flex;gap:14px;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid var(--line2);font-size:17px}
+.condrow:last-child{border-bottom:0}
+.tabcount{display:inline-grid;place-items:center;min-width:24px;height:24px;margin-left:8px;border-radius:999px;background:var(--brand);color:#fff;font:600 14px var(--body);padding:0 7px}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .tabcount{color:#04262a}}
+:root[data-theme="dark"] .tabcount{color:#04262a}
+details.more{margin-top:18px;border-top:1px solid var(--line2);padding-top:6px}
+details.more summary{cursor:pointer;min-height:46px;display:flex;align-items:center;color:var(--ink2);font-size:16px}
+
+.notice{border:1px solid var(--line);border-left-width:8px;border-radius:var(--r-md);padding:18px 22px;margin-bottom:22px;font-size:17px;background:var(--paper)}
+.notice>b{display:block;font:600 21px/1.3 var(--display);margin-bottom:6px}
+.notice.busy{border-left-color:var(--brand);background:var(--brand-soft)}
+.notice.good{border-left-color:var(--ok);background:var(--ok-soft)}
+.notice.warn{border-left-color:var(--gold);background:var(--gold-soft)}
+.notice.bad{border-left-color:var(--bad);background:var(--bad-soft)}
+.notice .why{margin:6px 0 10px;padding-left:22px}.notice .why li{margin:2px 0;font-weight:500}
+.notice .changed span{display:block;font-size:15px;color:var(--ink2)}
+.notice .res{list-style:none;margin:6px 0 14px;padding:0}
+.notice .res li{padding-left:28px;position:relative;margin:4px 0}
+.notice .res li::before{content:"✓";position:absolute;left:4px;color:var(--ok);font-weight:700}
+.notice.warn .res li::before{color:var(--gold-ink)}
+.notice .bar2{margin-top:10px}
+@media (max-width:640px){.chatbox{flex-direction:column}.condrow{flex-direction:column;align-items:flex-start}.notice{padding:14px 16px}}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}

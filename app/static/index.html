@@ -127,12 +127,13 @@
         <p>วางไฟล์ข้อมูลที่หน้า <a href="#overview">ภาพรวม</a> แล้วตารางจะมาปรากฏที่นี่</p>
       </div>
       <div id="schedbody" hidden>
+        <div id="notice" class="notice" hidden role="status" aria-live="polite"></div>
         <div class="sum" id="sum"></div>
         <div class="subnav" id="subnav" role="tablist" aria-label="หมวดในหน้านี้">
           <button role="tab" data-s="grid" aria-selected="true">ตารางสอน</button>
-          <button role="tab" data-s="report" aria-selected="false">รายงาน</button>
+          <button role="tab" data-s="report" aria-selected="false">สรุปผล</button>
           <button role="tab" data-s="find" aria-selected="false">ค้นหา</button>
-          <button role="tab" data-s="settings" aria-selected="false" class="admin-only">จัดตารางใหม่</button>
+          <button role="tab" data-s="settings" aria-selected="false" class="admin-only">แก้เงื่อนไข<span class="tabcount" id="condcount" hidden></span></button>
         </div>
 
         <div id="sec-grid">
@@ -183,10 +184,28 @@
         </div>
 
         <div id="sec-settings" hidden class="admin-only">
-          <section class="panel adv" id="adv">
-            <div class="two">
-              <div>
-                <h3>จัดตารางใหม่</h3>
+          <section class="panel step">
+            <h3><span class="stepno">1</span>บอกสิ่งที่อยากเปลี่ยน <span class="pill" id="llmmode">rule-based</span></h3>
+            <p class="lead">พิมพ์เป็นภาษาไทยธรรมดา เช่น ครูคนไหนไม่ว่างวันไหน ถ้าไม่ชัดเจน ผู้ช่วยจะถามกลับ แล้วจะสรุปให้ตรวจก่อน ยังไม่เปลี่ยนอะไรจนกว่าจะกดยืนยัน</p>
+            <div id="ai_log" class="chatlog" aria-live="polite"></div>
+            <div class="chips" id="ai_chips" aria-label="ตัวอย่างข้อความ"></div>
+            <div class="chatbox"><input id="ai_text" type="text" placeholder="พิมพ์ที่นี่ แล้วกด ส่ง" aria-label="ข้อความถึงผู้ช่วย"><button class="btn primary lg" id="ai_go" type="button">ส่ง</button></div>
+            <button class="btn linkish" id="ai_reset" type="button">เริ่มคุยใหม่</button>
+          </section>
+
+          <section class="panel step">
+            <h3><span class="stepno">2</span>เงื่อนไขที่ตั้งเพิ่มไว้</h3>
+            <div id="condlist"></div>
+          </section>
+
+          <section class="panel step">
+            <h3><span class="stepno">3</span>จัดตารางใหม่เอง</h3>
+            <p class="lead">เมื่อยืนยันเงื่อนไข ระบบจัดตารางใหม่ให้อัตโนมัติอยู่แล้ว ปุ่มนี้ใช้เมื่ออยากให้ลองจัดอีกรอบ</p>
+            <div class="row"><button class="btn primary lg" id="go" type="button">จัดตารางใหม่</button><button class="btn lg" id="cancel" type="button" disabled>ยกเลิก</button></div>
+            <div class="bar2" style="margin-top:14px"><i id="jbar2" style="width:0"></i></div>
+            <ol class="trace" id="trace2"></ol>
+            <details class="more"><summary>ตัวเลือกขั้นสูง (ไม่ต้องแตะก็ได้)</summary>
+              <div class="two" style="margin-top:12px">
                 <div class="field"><label for="quality">ความละเอียด (ยิ่งนาน ตารางยิ่งโปร่งและเลิกเร็วขึ้น)</label>
                   <select id="quality"><option value="fast">เร็ว (เวลา ½ เท่า)</option><option value="normal" selected>ปกติ</option><option value="best">ละเอียด (เวลา 3 เท่า)</option></select></div>
                 <div class="field"><label for="alg">วิธีจัด</label>
@@ -194,24 +213,15 @@
                 <div class="field"><label for="seed">Seed (เลขเดิมได้ผลเดิม)</label><input id="seed" type="number" value="42"></div>
                 <div class="field"><label for="tl">เวลาจำกัด (วินาที เว้นว่างให้ระบบเลือก)</label><input id="tl" type="number" min="2" max="600" placeholder="อัตโนมัติ"></div>
                 <div class="field check"><label><input id="det" type="checkbox"> ทำซ้ำได้แน่นอน (ช้ากว่า)</label></div>
-                <div class="row"><button class="btn primary" id="go" type="button">จัดตารางใหม่</button><button class="btn" id="cancel" type="button" disabled>ยกเลิก</button></div>
-                <div class="bar2" style="margin-top:14px"><i id="jbar2" style="width:0"></i></div>
-                <ol class="trace" id="trace2"></ol>
               </div>
-              <div>
-                <h3>น้ำหนักเงื่อนไขเสริม</h3>
-                <ul class="rules" id="softlist"></ul>
-                <button class="btn sm" id="saverules" type="button">บันทึกน้ำหนัก</button>
-                <h3 style="margin-top:22px">เงื่อนไขบังคับ (ผิดไม่ได้)</h3>
-                <ul class="rules" id="hardlist"></ul>
-              </div>
-            </div>
+            </details>
+            <details class="more"><summary>กฎที่ระบบใช้ และเปรียบเทียบวิธีจัด</summary>
+              <h4 style="margin:12px 0 8px">กฎที่ผิดไม่ได้</h4>
+              <ul class="rules" id="hardlist"></ul>
+              <h4 style="margin:16px 0 8px">เปรียบเทียบวิธีจัดตาราง</h4>
+              <div class="tablewrap" id="compare"></div>
+            </details>
           </section>
-          <section class="panel"><h3>ผู้ช่วย AI คุยเพื่อสั่งเงื่อนไข <span class="pill" id="llmmode">rule-based</span></h3>
-            <p class="muted" style="margin:-6px 0 12px;font-size:14px">พิมพ์ได้เหมือนคุยกับคน ถ้าไม่ชัดเจนมันจะถามกลับ จำสิ่งที่คุยแล้วในรอบนี้ และไม่เปลี่ยนอะไรจนกว่าจะกดยืนยัน</p>
-            <div id="ai_log" class="chatlog" aria-live="polite"></div>
-            <div class="row" style="margin-top:10px"><input id="ai_text" type="text" placeholder="เช่น ครูสมศรีไม่ว่างตอน 9 โมง / ถามว่าทำไมจัดไม่ครบ" style="flex:1;min-width:240px" aria-label="ข้อความถึงผู้ช่วย AI"><button class="btn" id="ai_go" type="button">ส่ง</button><button class="btn sm" id="ai_reset" type="button">เริ่มคุยใหม่</button></div></section>
-          <section class="panel"><h3>เปรียบเทียบวิธีจัดตาราง</h3><div class="tablewrap" id="compare"></div></section>
         </div>
       </div>
     </section>
@@ -222,7 +232,7 @@
         <p style="margin:0 0 6px"><b>ระบบจัดตารางสอนอัตโนมัติ</b> รับไฟล์ข้อมูลของวิทยาลัย แล้วจัดตารางกลุ่มเรียน ครู และห้อง ให้ไม่ชนกันตามเงื่อนไขที่กำหนด พร้อมรายงานและส่งออกไฟล์</p>
         <div class="toc">
           <a href="#manual-1">1. เริ่มใช้งานใน 3 ขั้น</a><a href="#manual-2">2. ไฟล์ข้อมูลที่รองรับ</a><a href="#manual-3">3. อ่านตารางสอน</a><a href="#manual-4">4. แก้ตารางด้วยมือ</a>
-          <a href="#manual-5">5. รายงานและส่งออก</a><a href="#manual-6">6. ตั้งค่าขั้นสูงและผู้ช่วย AI</a><a href="#manual-7">7. ระบบทำงานอย่างไร</a><a href="#manual-8">8. ข้อจำกัดและแก้ปัญหา</a>
+          <a href="#manual-5">5. รายงานและส่งออก</a><a href="#manual-6">6. แก้เงื่อนไขและผู้ช่วย AI</a><a href="#manual-7">7. ระบบทำงานอย่างไร</a><a href="#manual-8">8. ข้อจำกัดและแก้ปัญหา</a>
         </div>
       </div></div>
 
@@ -258,7 +268,7 @@
           <tr><td>รายวิชา</td><td>ชื่อวิชาที่แสดงในตาราง</td></tr>
           <tr><td>เวลาครูไม่สะดวก / เวลาห้องไม่ว่าง</td><td>ช่วงที่ห้ามจัด ระบุวัน คาบเริ่ม คาบสิ้นสุด</td></tr>
           <tr><td>วันและคาบเรียน / ภาคเรียน</td><td>จำนวนวัน จำนวนคาบ เวลาเริ่ม และคาบที่ไม่อนุญาตให้จัด (เช่น พักกลางวัน)</td></tr>
-          <tr><td>เงื่อนไข</td><td>น้ำหนักเงื่อนไขแบบยืดหยุ่น (คาบว่างกลุ่ม คาบว่างครู) ระบบนำไปใช้เป็นค่าเริ่มต้น</td></tr>
+          <tr><td>เงื่อนไข</td><td>น้ำหนักเงื่อนไขแบบยืดหยุ่น (คาบว่างกลุ่ม คาบว่างครู) ระบบนำไปใช้เป็นค่าเริ่มต้น ไม่ต้องตั้งเอง</td></tr>
           <tr><td>ลงทะเบียน</td><td>ใช้ตรวจว่านักเรียนเรียนตรงกับแผนของกลุ่มหรือไม่</td></tr></table>
         <h3 class="sub" style="margin-top:14px">แบบที่ 2: ตารางแบน ๆ (CSV / Excel)</h3>
         <p>ไฟล์เดียวที่แต่ละแถวคือหนึ่งรายวิชา เช่น <span class="mono">รหัส, ชื่อวิชา, ครู, กลุ่ม, คาบ, ห้อง</span> หัวคอลัมน์ภาษาไทยหรืออังกฤษที่ใกล้เคียงก็อ่านได้ ถ้ามีไฟล์ครู ห้อง กลุ่ม แยก ระบบจะใช้ด้วย ถ้าไม่มี จะสร้างให้จากรายวิชา ดาวน์โหลด <a href="/api/template/xlsx">แม่แบบ Excel</a> ได้ที่หน้าภาพรวม</p>
@@ -306,13 +316,15 @@
         </ul>
       </div></div>
 
-      <div class="card" id="manual-6"><div class="cardhead">6. ตั้งค่าขั้นสูงและผู้ช่วย AI (ไม่จำเป็นต้องใช้)</div><div class="cardbody">
-        <p>เปิดที่หน้า จัดตารางเรียน → "ตั้งค่าขั้นสูง"</p>
+      <div class="card" id="manual-6"><div class="cardhead">6. แก้เงื่อนไขและผู้ช่วย AI</div><div class="cardbody">
+        <p>เปิดที่หน้า จัดตารางเรียน → แท็บ <b>แก้เงื่อนไข</b> (เฉพาะผู้ดูแลระบบ)</p>
         <ul>
-          <li><b>จัดตารางใหม่</b> เลือกวิธี (CP-SAT แนะนำ), Seed (เลขเดิมได้ผลเดิม), เวลาจำกัด (เว้นว่างให้ระบบเลือกตามขนาดข้อมูล), ติ๊ก "ทำซ้ำได้แน่นอน" ถ้าต้องการผลเดิมทุกครั้ง (ช้ากว่า)</li>
-          <li><b>เทียบทุกวิธี</b> รัน Greedy, Genetic Algorithm และ CP-SAT แล้วแสดงตารางเปรียบเทียบจำนวนที่วางได้ conflict และคะแนน</li>
-          <li><b>น้ำหนักเงื่อนไขเสริม</b> ยิ่งสูงยิ่งสำคัญ: คาบว่างกลุ่ม, คาบว่างครู, วิชาเดียวกันซ้ำวันเดียวกัน, คาบดึกหลัง 16:00 (ปรับแล้วกด จัดตารางใหม่)</li>
-          <li><b>ผู้ช่วย AI</b> พิมพ์คำสั่งภาษาไทย เช่น <span class="mono">ครูสมศรี ไม่ว่างวันศุกร์</span>, <span class="mono">ครูวิชัย สอนไม่เกิน 4 คาบ</span>, <span class="mono">เพิ่มน้ำหนักคาบว่างครู 10</span> ระบบตรวจกับข้อมูลจริงให้ดูก่อน กดยืนยันจึงมีผล แล้วกด จัดตารางใหม่ ปุ่ม "อธิบายผลด้วย AI" สรุปผลเป็นภาษาไทย (ใช้ได้โดยไม่มี API key แบบกฎ ถ้าตั้งคีย์จะใช้โมเดลภาษา)</li>
+          <li><b>1. บอกสิ่งที่อยากเปลี่ยน</b> พิมพ์เป็นภาษาไทย เช่น <span class="mono">ครูสมศรี ไม่ว่างบ่ายวันศุกร์</span> หรือ <span class="mono">ครูวิชัย สอนไม่เกิน 4 คาบต่อวัน</span> ถ้าข้อความไม่ชัด (เช่น ไม่บอกวัน) ผู้ช่วยจะถามกลับ เมื่อชัดแล้วจะสรุปเป็นรายการให้ตรวจ ยังไม่เปลี่ยนอะไรจนกว่าจะกด <b>ยืนยัน แล้วจัดตารางใหม่</b></li>
+          <li><b>หลังกดยืนยัน</b> ระบบจัดตารางใหม่ให้เอง แล้วแสดงกล่องสรุปด้านบนว่า เปลี่ยนเงื่อนไขอะไร ผลเป็นอย่างไร และย้ายไปกี่คาบ</li>
+          <li><b>2. เงื่อนไขที่ตั้งเพิ่มไว้</b> แสดงทุกข้อที่เคยยืนยัน กด <b>ยกเลิกเงื่อนไขนี้</b> เพื่อเอากลับ ระบบจัดตารางใหม่ให้</li>
+          <li><b>3. จัดตารางใหม่เอง</b> ใช้เมื่ออยากให้ลองจัดอีกรอบ ตัวเลือกขั้นสูง (วิธีจัด, Seed, เวลาจำกัด) ซ่อนไว้ ไม่ต้องแตะก็ได้</li>
+          <li><b>ถามเรื่องผลตาราง</b> เช่น "ทำไมจัดตารางไม่ครบ" ผู้ช่วยตอบจากผลที่ระบบคำนวณจริง ถ้าข้อมูลไม่มีจะบอกว่าไม่ทราบ</li>
+          <li><b>ผู้ช่วย AI ทำงานได้สองโหมด</b> ถ้าตั้งค่า LLM ไว้ จะคุยได้อิสระ ถ้าไม่ตั้ง จะรับเฉพาะรูปแบบตายตัว เช่น "ครูสมศรี ไม่ว่างวันศุกร์"</li>
         </ul>
       </div></div>
 

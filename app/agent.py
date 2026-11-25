@@ -125,7 +125,9 @@ def _evaluate(prob, res: SolveResult, weights) -> dict:
 
 def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: float = 30.0,
               deterministic: bool = False, weights: Optional[dict] = None, cancel=None,
-              log: Optional[Callable[[str, str], None]] = None, quick: bool = False) -> RunResult:
+              log: Optional[Callable[[str, str], None]] = None, quick: bool = False,
+              keep: Optional[list] = None) -> RunResult:
+    """keep: earlier placements to disturb as little as possible (set when only a condition changed)."""
     weights = {**DEFAULT_WEIGHTS, **(weights or {})}
     run = RunResult(uuid.uuid4().hex[:8], method, seed,
                     {"time_limit": time_limit, "deterministic": deterministic, "weights": weights})
@@ -177,7 +179,7 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
 
     def act_cpsat(hint):
         step("act", f"รัน CP-SAT สูงสุด {time_limit:.0f} วินาที (seed {seed}{', 1 เธรดเพื่อทำซ้ำได้' if deterministic else ''})")
-        r = solve_cpsat(prob, seed, time_limit, weights, deterministic, hint, cancel, quick=quick)
+        r = solve_cpsat(prob, seed, time_limit, weights, deterministic, hint, cancel, quick=quick, keep=keep)
         results["cpsat"] = r
         step("act", f"CP-SAT: สถานะ {r.status}, วาง {sum(p.length for p in r.placements)} คาบ ใน {r.seconds:.1f} วิ")
         return r
@@ -192,7 +194,9 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
     elif method in ("ga", "compare") and not cancelled():
         primary = act_ga()
     if method in ("cpsat", "compare") and not cancelled():
-        primary = act_cpsat(results["greedy"].placements)
+        if keep:
+            step("plan", "เปลี่ยนแค่เงื่อนไข: เริ่มจากตารางเดิมและพยายามย้ายบล็อกให้น้อยที่สุด")
+        primary = act_cpsat(keep if keep else results["greedy"].placements)
 
     # ---- CHECK
     if primary is None:
@@ -204,7 +208,7 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
             and not cancelled() and time.time() - t0 < time_limit * 3:
         step("act", "ยังวางไม่ครบ: ลองรอบสองด้วยเวลาเพิ่มอีก 50% โดยใช้ผลรอบแรกเป็นจุดเริ่มต้น")
         tl_bak = time_limit
-        r2 = solve_cpsat(prob, seed + 1, tl_bak * 1.5, weights, deterministic, primary.placements, cancel, quick=quick)
+        r2 = solve_cpsat(prob, seed + 1, tl_bak * 1.5, weights, deterministic, primary.placements, cancel, quick=quick, keep=keep)
         if sum(p.length for p in r2.placements) >= sum(p.length for p in primary.placements):
             primary = r2
             results["cpsat"] = r2

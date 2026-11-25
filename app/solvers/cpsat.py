@@ -45,6 +45,7 @@ class Fixed:
         self.t_week[c.teacher_id] += pl.length
 
 
+KEEP_WEIGHT = 3  # cost of moving one block away from the earlier timetable (soft weights are 2-7 per unit)
 MAX_VARS = 60_000  # above this many start-time variables the problem is solved group-batch by group-batch
 B_MIN_SECONDS = 8.0  # soft-polish budget once everything is placed: at least this ...
 B_FACTOR = 1.5       # ... or this many times the time phase A took
@@ -61,8 +62,10 @@ class _Progress(cp_model.CpSolverSolutionCallback):
             self.stop_search()
 
 
-def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int = 0, busy0: Optional[set] = None):
-    """timed: [(unit, day, start)] -> ({uid: room_id}, [uids that got no room])."""
+def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int = 0, busy0: Optional[set] = None,
+                 prefer: Optional[dict] = None):
+    """timed: [(unit, day, start)] -> ({uid: room_id}, [uids that got no room]).
+    prefer: {(course_id, index): room_id} tried first, so a re-run keeps rooms where it can."""
     rooms_of = {}
     cache = {}
     for u, d, s in timed:
@@ -71,6 +74,9 @@ def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int 
         if key not in cache:
             cache[key] = sorted(prob.compatible_rooms(c), key=lambda r: (r.capacity, r.id))
         rooms_of[u.uid] = cache[key]
+        want = (prefer or {}).get((u.course_id, u.index))
+        if want and any(r.id == want for r in rooms_of[u.uid]):
+            rooms_of[u.uid] = sorted(rooms_of[u.uid], key=lambda r: r.id != want)  # stable: preferred room first
     busy: set = set(busy0 or ())
     assign: dict[int, str] = {}
     failed = []
@@ -132,7 +138,7 @@ class _Model:
     pass
 
 
-def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixed] = None):
+def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixed] = None, keep: Optional[dict] = None):
     cfg = prob.config
     fixed = fixed or Fixed()
     rooms_by_type = defaultdict(list)
@@ -150,6 +156,7 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
     placed_terms = []
     placeable = []
     late_terms = []
+    keep_vars = []
     for u in units:
         o = opts[u.uid]
         if not o.times:
@@ -157,10 +164,13 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
         c = prob.courses[u.course_id]
         g = prob.groups[c.group_id]
         vs = []
+        want = keep.get((u.course_id, u.index)) if keep else None
         for k, (d, s) in enumerate(o.times):
             v = m.new_bool_var(f"x{u.uid}_{k}")
             x[(u.uid, k)] = v
             vs.append(v)
+            if want == (d, s):
+                keep_vars.append(v)
             for p in range(s, s + u.length):
                 tcov[(c.teacher_id, d, p)].append(v)
                 gcov[(c.group_id, d, p)].append(v)
@@ -207,6 +217,8 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
         if wk is not None and sum(l for l, _ in terms) > wk - fixed.t_week.get(tid, 0):
             m.add(sum(l * v for l, v in terms) <= wk - fixed.t_week.get(tid, 0))
     penalties = []
+    for kv in keep_vars:  # stability: moving a block that could stay costs KEEP_WEIGHT (placement still wins: BIG)
+        penalties.append(KEEP_WEIGHT * (1 - kv))
     if soft:
         for (cid, d), vs in cday.items():
             if len(vs) > 1:
@@ -301,7 +313,7 @@ def _filter_opts(prob, units, opts, fixed: Fixed):
 
 
 def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel, t0, progress, fixed: Fixed,
-                  quick: bool = False):
+                  quick: bool = False, keep: Optional[dict] = None):
     """Two-phase CP-SAT over `units`. Returns (timed, unplaced_uids, notes, status_name, objective)."""
     ok = (cp_model.OPTIMAL, cp_model.FEASIBLE)
     notes: list[str] = []
@@ -310,7 +322,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     unplaced = [u.uid for u in units if not opts[u.uid].times]
 
     # Phase A: place everything (no soft terms, small model)
-    A = _build(prob, units, opts, w, False, fixed)
+    A = _build(prob, units, opts, w, False, fixed, keep)
     if hint:
         for key, val in _hint_from_placements(units, opts, hint).items():
             if key in A.x:
@@ -326,7 +338,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     chosen, status_name, soft_ok = None, solverA.status_name(stA), False
     run_b = stA in ok and not (cancel is not None and cancel.is_set()) and time.time() - started < float(time_limit) - 2
     if run_b:
-        B = _build(prob, units, opts, w, True, fixed)
+        B = _build(prob, units, opts, w, True, fixed, keep)
         B.m.add(B.placed_len >= a_len)
         for key, val in (a_vals or {}).items():
             B.m.add_hint(B.x[key], val)
@@ -419,8 +431,12 @@ def _batches(prob: Problem, units, limit: int):
 
 def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights: Optional[dict] = None,
                 deterministic: bool = False, hint: Optional[list[Placement]] = None, cancel=None,
-                batch_units: Optional[int] = None, quick: bool = False) -> SolveResult:
+                batch_units: Optional[int] = None, quick: bool = False,
+                keep: Optional[list[Placement]] = None) -> SolveResult:
+    """keep: an earlier timetable to disturb as little as possible (used when only a condition changed)."""
     t0 = time.time()
+    keep_map = {(p.course_id, p.index): (p.day, p.start) for p in keep} if keep else None
+    prefer_room = {(p.course_id, p.index): p.room_id for p in keep} if keep else None
     w = {**DEFAULT_WEIGHTS, **(weights or {})}
     workers = 1 if deterministic else max(1, min(8, os.cpu_count() or 1))
     units = prob.units()
@@ -459,14 +475,14 @@ def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights:
             ids = {(u.course_id, u.index) for u in sub}
             sub_hint = [h for h in hint if (h.course_id, h.index) in ids]
         timed, unp, nts, st, _obj = _solve_subset(prob, sub, opts, w, seed, share, workers, sub_hint, cancel, t0,
-                                                  progress, fixed, quick)
+                                                  progress, fixed, quick, keep_map)
         # placement can't be improved when everything placeable is placed (or the solver proved the optimum)
         a_opt.append(any(re.match(r"^A=(\w+) (\d+)/(\d+)", n) and (re.match(r"^A=OPTIMAL", n) or
                          re.match(r"^A=\w+ (\d+)/\1\b", n)) for n in nts))
         statuses.append(st)
         notes += [f"[{bi + 1}/{len(groups)}] " + n for n in nts] if batched else nts
         if timed:
-            assign, failed = assign_rooms(prob, timed, workers, seed, busy0=fixed.r_busy)
+            assign, failed = assign_rooms(prob, timed, workers, seed, busy0=fixed.r_busy, prefer=prefer_room)
             unp = list(unp) + failed
             if failed:
                 notes.append(f"จัดห้องไม่ได้ {len(failed)} บล็อก")

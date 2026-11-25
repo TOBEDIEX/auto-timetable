@@ -59,6 +59,7 @@ class State:
         self.jobs: dict[str, dict] = {}
         self.undo: list = []
         self.fix_log: dict = {"total": 0, "groups": []}
+        self.conditions: list[dict] = []  # conditions the admin added by chat; each can be undone
 
     def current_run(self) -> Optional[RunResult]:
         return self.runs.get(self.current) if self.current else None
@@ -73,7 +74,7 @@ def _problem_from_dict(doc: dict) -> Problem:
 
 def save_state():
     with S.lock:
-        doc = {"problem": S.problem.to_dict() if S.problem else None, "weights": S.weights, "run": None}
+        doc = {"problem": S.problem.to_dict() if S.problem else None, "weights": S.weights, "conditions": S.conditions, "run": None}
         r = S.current_run()
         if r:
             doc["run"] = {"id": r.id, "method": r.method, "seed": r.seed, "params": r.params, "trace": r.trace,
@@ -92,6 +93,7 @@ def load_state():
         if doc.get("problem"):
             S.problem = _problem_from_dict(doc["problem"])
         S.weights = {**DEFAULT_WEIGHTS, **doc.get("weights", {})}
+        S.conditions = list(doc.get("conditions") or [])
         r = doc.get("run")
         if r and S.problem:
             pls = [Placement(**p) for p in r["placements"]]
@@ -319,11 +321,24 @@ async def generate(request: Request, _: dict = Depends(admin)):
         tl = float(body["time_limit"]) if body.get("time_limit") not in (None, "", 0) else auto_time_limit(S.problem, quality)
     except (TypeError, ValueError):
         raise HTTPException(400, "seed/เวลาต้องเป็นตัวเลข")
+    prev = S.current_run()
+    keep = list(prev.placements) if (body.get("stable") and prev and method == "cpsat") else None
     return {"job_id": _start_job(method, seed, max(2.0, min(600.0, tl)), bool(body.get("deterministic", False)),
-                                 quick=(quality == "fast"))}
+                                 quick=(quality == "fast"), keep=keep)}
 
 
-def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = False, quick: bool = False) -> str:
+def _diff_runs(prev, new) -> Optional[dict]:
+    """How much of the old timetable the new one kept (None when there was no earlier timetable)."""
+    if prev is None:
+        return None
+    key = lambda p: (p.course_id, p.index, p.day, p.start, p.room_id)
+    old = {key(p) for p in prev.placements}
+    now = [key(p) for p in new.placements]
+    return {"moved": sum(1 for k in now if k not in old), "total": len(now)}
+
+
+def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = False, quick: bool = False,
+               keep: Optional[list] = None) -> str:
     running = [j for j in S.jobs.values() if j["status"] == "running"]
     if running and not replace:
         raise HTTPException(409, "มีงานจัดตารางกำลังทำงานอยู่")
@@ -341,13 +356,14 @@ def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = Fal
         try:
             def log(kind, text):
                 job["trace"].append({"step": kind, "text": text, "t": round(time.time() - job["started"], 1)})
-            run = run_agent(prob, method, seed, tl, det, weights, job["cancel"], log, quick=quick)
+            run = run_agent(prob, method, seed, tl, det, weights, job["cancel"], log, quick=quick, keep=keep)
             with S.lock:
                 if job.get("superseded"):
                     return
                 if job["cancel"].is_set() and not run.placements:
                     job["status"] = "cancelled"
                 else:
+                    job["changes"] = _diff_runs(S.current_run(), run)
                     S.runs[run.id] = run
                     S.current = run.id
                     S.undo.clear()
@@ -386,6 +402,7 @@ def _adopt(prob: Problem, issues: list, source: str) -> dict:
         S.runs.clear()
         S.current = None
         S.undo.clear()
+        S.conditions = []
         S.pending = None
     save_state()
     job_id = _start_job("cpsat", 42, auto_time_limit(prob), False, replace=True)
@@ -454,7 +471,8 @@ async def job_status(job_id: str, _: dict = Depends(user)):
     if not j:
         raise HTTPException(404, "ไม่พบงาน")
     return {"id": j["id"], "status": j["status"], "trace": j["trace"], "run_id": j["run_id"], "error": j["error"],
-            "elapsed": round(time.time() - j["started"], 1), "limit": j["limit"], "method": j["method"]}
+            "elapsed": round(time.time() - j["started"], 1), "limit": j["limit"], "method": j["method"],
+            "changes": j.get("changes")}
 
 
 @app.post("/api/jobs/{job_id}/cancel")
@@ -524,7 +542,11 @@ async def edit_undo(_: dict = Depends(admin)):
 
 @app.get("/api/assistant/status")
 async def assistant_status(_: dict = Depends(user)):
-    return {"llm": assistant.llm_available(), **assistant.llm_info()}
+    ex = []
+    if S.problem and S.problem.teachers:
+        ts = list(S.problem.teachers.values())
+        ex = [f"{ts[0].name} ไม่ว่างบ่ายวันศุกร์", f"{ts[min(1, len(ts) - 1)].name} สอนไม่เกิน 4 คาบต่อวัน", "ทำไมจัดตารางไม่ครบ"]
+    return {"llm": assistant.llm_available(), **assistant.llm_info(), "examples": ex}
 
 
 @app.post("/api/assistant/propose")
@@ -557,12 +579,41 @@ async def assistant_apply(request: Request, _: dict = Depends(admin)):
         raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
     body = await request.json()
     with S.lock:
-        done = assistant.apply_actions(S.problem, S.weights, body.get("actions") or [])
+        recs, skipped = assistant.apply_conditions(S.problem, body.get("actions") or [])
+        for rec in recs:
+            if rec["action"] == "teacher_max_per_day":  # a newer limit for the same teacher replaces the older record
+                for old in [c for c in S.conditions if c["action"] == rec["action"] and c["teacher"] == rec["teacher"]]:
+                    rec["prev"] = old["prev"]
+                    S.conditions.remove(old)
+            S.conditions.append(rec)
         r = S.current_run()
-        if r and done:
+        if r and recs:
             _refresh_run(r)
     save_state()
-    return {"applied": done, "note": "ควรกด 'เริ่มจัดตาราง' ใหม่เพื่อให้เงื่อนไขใหม่มีผลกับตาราง" if done else "ไม่มีรายการที่ใช้ได้"}
+    return {"applied": [c["text"] for c in recs], "skipped": skipped, "conditions": S.conditions,
+            "note": "ระบบจะจัดตารางใหม่ให้ตามเงื่อนไขนี้" if recs else "ไม่มีรายการที่ใช้ได้"}
+
+
+@app.get("/api/conditions")
+async def conditions_list(_: dict = Depends(user)):
+    return S.conditions
+
+
+@app.delete("/api/conditions/{cid}")
+async def condition_remove(cid: str, _: dict = Depends(admin)):
+    if not S.problem:
+        raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    with S.lock:
+        rec = next((c for c in S.conditions if c["id"] == cid), None)
+        if rec is None:
+            raise HTTPException(404, "ไม่พบเงื่อนไขนี้")
+        assistant.revert_condition(S.problem, rec)
+        S.conditions.remove(rec)
+        r = S.current_run()
+        if r:
+            _refresh_run(r)
+    save_state()
+    return {"removed": rec["text"], "conditions": S.conditions}
 
 
 @app.get("/api/assistant/explain")

@@ -281,6 +281,48 @@ def apply_actions(prob: Problem, weights: dict, actions: list[dict]) -> list[str
     return done
 
 
+# ------------------------------------------------------------------ recorded conditions (can be undone)
+CHAT_ACTIONS = ("teacher_unavailable", "teacher_max_per_day")  # soft-rule weights are no longer offered to users
+
+
+def apply_conditions(prob: Problem, actions: list[dict]) -> tuple[list[dict], list[str]]:
+    """Apply validated actions and return (records, skipped_texts). A record keeps what is needed to undo it later."""
+    import uuid
+    out, skipped = [], []
+    for a in actions:
+        clean, _err = validate_action(prob, a)  # re-validate: never trust the client
+        if not clean or clean["action"] not in CHAT_ACTIONS:
+            continue
+        t = prob.teachers[clean["teacher"]]
+        rec = {"id": uuid.uuid4().hex[:8], "action": clean["action"], "teacher": t.id, "text": clean["text"]}
+        if clean["action"] == "teacher_unavailable":
+            slots, _ = parse_slots(clean["slots"], prob.config)
+            added = sorted(slots - t.unavailable)
+            if not added:
+                skipped.append(clean["text"] + " (มีอยู่แล้ว)")
+                continue
+            t.unavailable |= slots
+            rec["added"] = [list(x) for x in added]
+        else:
+            rec["prev"], rec["value"] = t.max_per_day, clean["value"]
+            if rec["prev"] == clean["value"]:
+                skipped.append(clean["text"] + " (เป็นค่านี้อยู่แล้ว)")
+                continue
+            t.max_per_day = clean["value"]
+        out.append(rec)
+    return out, skipped
+
+
+def revert_condition(prob: Problem, rec: dict) -> None:
+    t = prob.teachers.get(rec.get("teacher"))
+    if t is None:
+        return
+    if rec["action"] == "teacher_unavailable":
+        t.unavailable -= {tuple(x) for x in rec.get("added", [])}
+    elif rec["action"] == "teacher_max_per_day":
+        t.max_per_day = rec.get("prev", t.max_per_day)
+
+
 # ------------------------------------------------------------------ explanation
 def summary_lines(report: dict) -> tuple[list[str], list]:
     v, m = report["verification"], report["metrics"]
@@ -334,7 +376,6 @@ Allowed actions:
 {"action":"teacher_unavailable","teacher":"<teacher id>","days":["จันทร์","พุธ"],"from":<first period>,"to":<last period>}
    (days = full Thai day names; "from"/"to" are period numbers from the period table; omit both when the whole day is unavailable)
 {"action":"teacher_max_per_day","teacher":"<teacher id>","value":<int>}
-{"action":"set_weight","key":"group_gaps|teacher_gaps|spread|late","value":<0-20>}
 Rules: never invent or guess a teacher - if the name matches none or several, ask. If a time is given without a day, ask which
 day(s) (do not assume every day). Remember what the user already told you in this conversation and do not ask for it again.
 Convert times to period numbers yourself with the period table, do not ask the user for periods: "ช่วงเช้า" = the periods before the lunch
@@ -406,6 +447,8 @@ def _validate_all(prob: Problem, raw) -> tuple[list[dict], list[dict]]:
         if not isinstance(a, dict):
             continue
         clean, err = validate_action(prob, a)
+        if clean and clean["action"] not in CHAT_ACTIONS:
+            clean, err = None, "เงื่อนไขชนิดนี้ไม่เปิดให้ตั้งผ่านแชท"
         (actions if clean else rejected).append(clean or {"error": err, "raw": a})
     return actions, rejected
 

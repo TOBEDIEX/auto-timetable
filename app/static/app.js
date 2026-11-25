@@ -69,7 +69,7 @@ async function boot() {
   $("#whoname").textContent = me.username; $("#avatar").textContent = me.username.slice(0, 1).toUpperCase();
   $("#whorole").textContent = { admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" }[me.role] || me.role;
   $$(".admin-only").forEach((e) => { e.hidden = me.role !== "admin"; });
-  loadRules(); loadLlm();
+  loadRules(); loadLlm(); loadConditions();
   route();
 }
 
@@ -373,23 +373,87 @@ async function loadRules() {
   try {
     const r = await api("/api/rules");
     $("#hardlist").innerHTML = r.hard.map((h) => `<li><span class="pill bad">${h.id}</span><span class="grow">${esc(h.text)}</span></li>`).join("");
-    $("#softlist").innerHTML = r.soft.map((s) => `<li><span class="pill warn">${s.id}</span><span class="grow">${esc(s.text)}
-      <input type="range" min="0" max="20" value="${s.weight}" data-k="${s.key}" aria-label="น้ำหนัก ${esc(s.text)}" ${me.role !== "admin" ? "disabled" : ""}></span><span class="mono" id="w_${s.key}">${s.weight}</span></li>`).join("");
-    $$("#softlist input").forEach((i) => i.addEventListener("input", () => { $("#w_" + i.dataset.k).textContent = i.value; }));
   } catch { /* ignore */ }
 }
-$("#saverules").addEventListener("click", async () => {
-  const body = {}; $$("#softlist input").forEach((i) => (body[i.dataset.k] = +i.value));
-  try { await api("/api/rules", { method: "PUT", json: body }); toast("บันทึกน้ำหนักแล้ว มีผลกับการจัดตารางรอบถัดไป"); } catch (e) { toast(e.message); }
-});
-async function loadLlm() { try { const s = await api("/api/assistant/status"); $("#llmmode").textContent = s.llm ? `LLM (${s.model}) + rule-based` : "rule-based (ไม่มี API key)"; } catch { /* ignore */ } }
+async function loadLlm() {
+  try {
+    const st = await api("/api/assistant/status");
+    $("#llmmode").textContent = st.llm ? `LLM (${st.model})` : "ไม่มี LLM: รับเฉพาะรูปแบบตายตัว";
+    $("#ai_chips").innerHTML = (st.examples || []).map((t) => `<button class="chip" type="button">${esc(t)}</button>`).join("");
+    $$("#ai_chips .chip").forEach((c) => c.addEventListener("click", () => { $("#ai_text").value = c.textContent; $("#ai_text").focus(); }));
+  } catch { /* ignore */ }
+}
+/* ---------- conditions: accept -> re-schedule automatically -> show what changed ---------- */
+let busyRegen = false;
+function renderConditions(list) {
+  const n = list.length;
+  const cc = $("#condcount"); cc.hidden = !n; cc.textContent = n;
+  $("#condlist").innerHTML = n ? list.map((c) => `<div class="condrow"><span>${esc(c.text)}</span><button class="btn sm" type="button" data-cid="${esc(c.id)}">ยกเลิกเงื่อนไขนี้</button></div>`).join("")
+    : '<p class="muted" style="margin:0">ยังไม่มีเงื่อนไขที่ตั้งเพิ่ม ถ้าตั้งแล้วจะขึ้นที่นี่ และยกเลิกได้</p>';
+  $$("#condlist [data-cid]").forEach((b) => b.addEventListener("click", async () => {
+    if (busyRegen) { toast("กำลังจัดตารางอยู่ รอสักครู่"); return; }
+    if (!confirm("ยกเลิกเงื่อนไขนี้ แล้วจัดตารางใหม่ใช่ไหม?")) return;
+    try {
+      const r = await api("/api/conditions/" + b.dataset.cid, { method: "DELETE" });
+      renderConditions(r.conditions);
+      await regenerate(["ยกเลิกเงื่อนไข: " + r.removed]);
+    } catch (e) { toast(e.message); }
+  }));
+}
+async function loadConditions() { try { renderConditions(await api("/api/conditions")); } catch { /* ignore */ } }
+
+function showNotice(kind, html) { const n = $("#notice"); n.className = "notice " + kind; n.innerHTML = html; n.hidden = false; n.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+function goTab(name) { const b = $(`#subnav button[data-s="${name}"]`); if (b) b.click(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+
+async function regenerate(reasons) {
+  if (busyRegen) return;
+  busyRegen = true; $("#go").disabled = true;
+  const why = `<ul class="why">${reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
+  showNotice("busy", `<b>กำลังจัดตารางใหม่ตามเงื่อนไขที่เปลี่ยน</b>${why}<div class="bar2"><i id="nbar" style="width:3%"></i></div><p class="muted" id="ntext" style="margin:6px 0 0">เริ่มทำงาน…</p>`);
+  let jobId;
+  try { jobId = (await api("/api/generate", { json: { method: "cpsat", seed: 42, time_limit: null, quality: "normal", deterministic: false, stable: true } })).job_id; }
+  catch (e) { busyRegen = false; $("#go").disabled = false; showNotice("bad", `<b>จัดตารางใหม่ไม่ได้</b><p>${esc(e.message)}</p>`); return; }
+  curJob = jobId;
+  const finish = async (j) => {
+    busyRegen = false; $("#go").disabled = false;
+    if (j.status === "error") { showNotice("bad", `<b>จัดตารางใหม่ไม่สำเร็จ</b><p>${esc(j.error)}</p>`); return; }
+    if (j.status === "cancelled" && !j.run_id) { showNotice("warn", "<b>ยกเลิกการจัดตารางแล้ว</b><p>เงื่อนไขที่ตั้งไว้ยังอยู่ กดจัดตารางใหม่ได้ที่แท็บ แก้เงื่อนไข</p>"); return; }
+    await loadSchedule(); loadOverview();
+    let rep = null; try { rep = await api("/api/report"); } catch { /* ignore */ }
+    const m = rep && rep.metrics, v = rep && rep.verification;
+    const full = m && m.placed_periods >= m.demand_periods, clean = v && !v.conflicts;
+    const una = v && v.checks.find((c) => c.key === "unavailable");
+    const lines = [];
+    if (m) lines.push(full ? `วางครบ ${m.demand_periods.toLocaleString()} คาบ` : `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ (ที่เหลือดูสาเหตุในแท็บ สรุปผล)`);
+    if (v) lines.push(clean ? "ไม่มีคาบชนกัน" : `พบคาบชนกัน ${v.conflicts} จุด ดูที่แท็บ สรุปผล`);
+    if (una && una.ok) lines.push("ตรวจแล้ว ไม่มีคาบสอนในเวลาที่ครูไม่ว่าง");
+    if (j.changes) {
+      const mv = j.changes.moved, tot = j.changes.total;
+      lines.push(!mv ? "ตารางเดิมยังใช้ได้ ไม่มีบล็อกไหนย้าย" : mv <= 0.3 * tot ? `ย้ายเพียง ${mv.toLocaleString()} จาก ${tot.toLocaleString()} บล็อก ที่เหลืออยู่ที่เดิม` : `ต้องจัดใหม่เกือบทั้งตาราง ย้าย ${mv.toLocaleString()} จาก ${tot.toLocaleString()} บล็อก`);
+    }
+    const ok = clean && full;
+    showNotice(ok ? "good" : "warn", `<b>${ok ? "จัดตารางใหม่เสร็จแล้ว" : "จัดตารางใหม่แล้ว แต่มีเรื่องที่ต้องดู"}</b><div class="changed"><span>เงื่อนไขที่เปลี่ยน</span>${why}</div><ul class="res">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul><div class="row"><button class="btn primary" type="button" id="n_view">ดูตารางใหม่</button><button class="btn" type="button" id="n_close">ปิด</button></div>`);
+    $("#n_view").addEventListener("click", () => goTab("grid")); $("#n_close").addEventListener("click", () => ($("#notice").hidden = true));
+    aiBubble("bot", `จัดตารางใหม่เสร็จแล้ว ${ok ? "ผลเรียบร้อย" : "มีเรื่องที่ต้องดู"} ดูรายละเอียดในกล่องด้านบนของหน้า`);
+  };
+  (async function tick() {
+    try {
+      const j = await api("/api/jobs/" + jobId);
+      const bar = $("#nbar"); if (bar) bar.style.width = (j.status === "running" ? Math.min(95, 100 * j.elapsed / (j.limit * 1.1)) : 100) + "%";
+      const t = $("#ntext"); if (t) t.textContent = `ผ่านไป ${Math.round(j.elapsed)} วินาที (ประมาณ ${Math.round(j.limit)} วินาทีสำหรับข้อมูลชุดนี้)`;
+      if (j.status === "running") { setTimeout(tick, 800); return; }
+      finish(j);
+    } catch (e) { busyRegen = false; $("#go").disabled = false; showNotice("bad", `<b>ติดตามงานไม่ได้</b><p>${esc(e.message)}</p>`); }
+  })();
+}
+
 /* ---------- AI chat: history lives in the browser, the server stays stateless ---------- */
 let aiHist = [];
 function aiBubble(cls, html) { const d = document.createElement("div"); d.className = "bub " + cls; d.innerHTML = html; const log = $("#ai_log"); log.appendChild(d); log.scrollTop = log.scrollHeight; return d; }
 function aiReset() { aiHist = []; $("#ai_log").innerHTML = ""; }
 async function aiSend() {
   const inp = $("#ai_text"), text = inp.value.trim();
-  if (!text) return;
+  if (!text) { inp.focus(); return; }
   inp.value = ""; aiHist.push({ role: "user", content: text }); aiBubble("me", esc(text));
   const wait = aiBubble("bot", '<span class="muted">กำลังคิด…</span>');
   try {
@@ -397,19 +461,24 @@ async function aiSend() {
     wait.remove();
     aiHist.push({ role: "assistant", content: r.text, kind: r.type });
     const rej = (r.rejected || []).map((x) => `<div class="msg w">${esc(x.error)}</div>`).join("");
-    const b = aiBubble("bot" + (r.type === "ask" ? " ask" : ""),
-      esc(r.text) + (r.actions.length ? `<div class="acts">${r.actions.map((a, i) => `<label><input type="checkbox" data-i="${i}" checked> ${esc(a.text)}</label>`).join("")}<button class="btn primary sm" type="button" data-apply>ใช้เงื่อนไขที่เลือก</button></div>` : "") + rej +
-      `<div class="muted" style="font-size:12px;margin-top:4px">โหมด: ${esc(r.mode)}</div>`);
+    const acts = r.actions.length
+      ? `<div class="acts"><b>ผมจะตั้งเงื่อนไขนี้:</b>${r.actions.map((a, i) => `<label><input type="checkbox" data-i="${i}" checked> ${esc(a.text)}</label>`).join("")}<button class="btn primary lg" type="button" data-apply>ยืนยัน แล้วจัดตารางใหม่</button><small>ไม่ถูกต้อง? พิมพ์บอกใหม่ได้เลย ยังไม่มีอะไรเปลี่ยนจนกว่าจะกดยืนยัน</small></div>` : "";
+    const b = aiBubble("bot" + (r.type === "ask" ? " ask" : ""), esc(r.text) + acts + rej + (r.mode !== "llm" ? `<div class="muted" style="font-size:13px;margin-top:4px">${esc(r.mode)}</div>` : ""));
     const ap = b.querySelector("[data-apply]");
     if (ap) ap.addEventListener("click", async () => {
       const chosen = [...b.querySelectorAll("input[type=checkbox]")].filter((c) => c.checked).map((c) => r.actions[+c.dataset.i]);
+      if (!chosen.length) { toast("ติ๊กเลือกอย่างน้อยหนึ่งรายการ"); return; }
+      if (busyRegen) { toast("กำลังจัดตารางอยู่ รอสักครู่"); return; }
+      ap.disabled = true; b.querySelectorAll("input").forEach((c) => (c.disabled = true));
       try {
         const a = await api("/api/assistant/apply", { json: { actions: chosen } });
-        ap.disabled = true; b.querySelectorAll("input").forEach((c) => (c.disabled = true));
-        aiHist.push({ role: "assistant", content: "ใช้เงื่อนไขแล้ว: " + (a.applied.join(" · ") || "ไม่มีรายการที่ใช้ได้") });
-        aiBubble("bot", esc(a.applied.join(" · ") || "ไม่มีรายการที่ใช้ได้") + `<div class="muted" style="font-size:13px">${esc(a.note)}</div>`);
-        loadRules();
-      } catch (e) { toast(e.message); }
+        renderConditions(a.conditions);
+        aiHist.push({ role: "assistant", content: "ตั้งเงื่อนไขแล้ว: " + (a.applied.join(" · ") || "ไม่มีรายการใหม่") });
+        if (!a.applied.length) { aiBubble("bot", esc((a.skipped || []).join(" · ") || "ไม่มีรายการที่ใช้ได้")); return; }
+        aiBubble("bot", "รับเงื่อนไขแล้ว กำลังจัดตารางใหม่ให้ ดูความคืบหน้าในกล่องด้านบน");
+        goTab("grid");
+        await regenerate(a.applied);
+      } catch (e) { ap.disabled = false; toast(e.message); }
     });
   } catch (e) { wait.remove(); aiBubble("bot", esc(e.message)); }
 }

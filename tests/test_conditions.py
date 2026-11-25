@@ -1,0 +1,61 @@
+"""Conditions added from the chat: recorded, undoable, persisted, and a re-run reports what changed."""
+import os, sys, tempfile, time
+os.environ["TT_DATA_DIR"] = tempfile.mkdtemp()
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+from fastapi.testclient import TestClient
+from app.main import app, S
+
+
+def _wait(c, jid):
+    for _ in range(120):
+        j = c.get(f"/api/jobs/{jid}").json()
+        if j["status"] != "running":
+            return j
+        time.sleep(0.5)
+    raise AssertionError("job did not finish")
+
+
+def test_apply_undo_rerun_and_changes():
+    c = TestClient(app)
+    assert c.post("/api/login", json={"username": "admin", "password": "admin1234"}).status_code == 200
+    first = c.get("/api/auto/sample/small").json()
+    j0 = _wait(c, first["job_id"])
+    assert j0["status"] == "done" and j0["changes"] is None  # nothing to compare with the first time
+
+    st = c.get("/api/assistant/status").json()
+    assert len(st["examples"]) == 3 and "ไม่ว่าง" in st["examples"][0]
+
+    t = next(iter(S.problem.teachers.values()))
+    before = set(t.unavailable)
+    act = {"action": "teacher_unavailable", "teacher": t.id, "days": ["จันทร์", "พุธ"], "from": 2, "to": 2}
+    r = c.post("/api/assistant/apply", json={"actions": [act]}).json()
+    assert len(r["applied"]) == 1 and "จันทร์ คาบ 2" in r["applied"][0] and len(r["conditions"]) == 1
+    assert {(0, 1), (2, 1)} <= set(S.problem.teachers[t.id].unavailable)
+
+    again = c.post("/api/assistant/apply", json={"actions": [act]}).json()  # same thing twice: nothing new
+    assert again["applied"] == [] and "มีอยู่แล้ว" in again["skipped"][0] and len(again["conditions"]) == 1
+
+    mx = c.post("/api/assistant/apply", json={"actions": [{"action": "teacher_max_per_day", "teacher": t.id, "value": 2}]}).json()
+    mx2 = c.post("/api/assistant/apply", json={"actions": [{"action": "teacher_max_per_day", "teacher": t.id, "value": 3}]}).json()
+    assert len([x for x in mx2["conditions"] if x["action"] == "teacher_max_per_day"]) == 1  # newer limit replaces older
+    assert c.post("/api/assistant/apply", json={"actions": [{"action": "set_weight", "key": "spread", "value": 3}]}).json()["applied"] == []
+
+    j1 = _wait(c, c.post("/api/generate", json={"method": "cpsat", "seed": 42, "time_limit": 6, "quality": "normal", "stable": True}).json()["job_id"])
+    assert j1["status"] == "done" and j1["changes"]["total"] > 0
+    assert j1["changes"]["moved"] <= 0.3 * j1["changes"]["total"], j1["changes"]  # a changed condition must not reshuffle everything
+    rep = c.get("/api/report").json()
+    assert rep["verification"]["conflicts"] == 0
+    assert next(x for x in rep["verification"]["checks"] if x["key"] == "unavailable")["ok"]
+    assert not any(pl for pl in S.current_run().placements
+                   if S.problem.courses[pl.course_id].teacher_id == t.id and pl.day in (0, 2) and pl.start <= 1 < pl.start + pl.length)
+
+    for cond in list(c.get("/api/conditions").json()):  # undo everything: back to the original data
+        assert c.delete(f"/api/conditions/{cond['id']}").status_code == 200
+    assert c.get("/api/conditions").json() == []
+    assert set(S.problem.teachers[t.id].unavailable) == before
+    assert S.problem.teachers[t.id].max_per_day == next(x for x in [mx["conditions"][-1]] if x["action"] == "teacher_max_per_day")["prev"]
+    assert c.delete("/api/conditions/nope").status_code == 404
+
+    tch = TestClient(app)
+    assert tch.post("/api/login", json={"username": "teacher", "password": "teacher1234"}).status_code == 200
+    assert tch.delete("/api/conditions/x").status_code == 403 and tch.post("/api/assistant/apply", json={"actions": []}).status_code == 403
