@@ -406,3 +406,12 @@ details.more summary{cursor:pointer;min-height:46px;display:flex;align-items:cen
 .gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px;margin-bottom:16px}
 .gallery img{width:100%;height:auto;border:1px solid var(--line);border-radius:var(--r-md);background:var(--mist)}
 @media (max-width:640px){.gbox{padding:12px;border-radius:0}.ghead b{font-size:19px}#guide{max-width:100vw}.gnav .btn{padding:12px 10px;font-size:16px}}
+
+/* ---- timetable cells: centred, readable, never squeezed into slivers ---- */
+.blk{align-items:center;justify-content:center;text-align:center;padding:8px 8px;gap:2px}
+.blk .bname{font-size:16px;line-height:1.35}
+.blk .bcode{font-size:13px}
+.blk .bmeta{font-size:13.5px}
+.tt td.cls{vertical-align:middle}
+.tt td{height:112px}
+.chk{display:flex;align-items:center;gap:8px;font-size:15.5px;color:var(--ink2);min-height:44px;cursor:pointer}.chk input{width:20px;height:20px;accent-color:var(--brand)}

@@ -237,19 +237,25 @@ function cellBlock(c, vw) {
 function renderGrid(g, target, vw, editable = false) {
   const brk = new Set(g.breaks || []);
   const una = new Set((g.unavailable || []).map((x) => x.join(",")));
-  let h = `<table class="tt"><colgroup><col style="width:96px"><col style="width:46px">${g.periods.map((_, i) => `<col${brk.has(i) ? ' style="width:44px"' : ""}>`).join("")}</colgroup>`;
-  h += `<tr><th class="day">วัน</th><th class="pre">ก่อน<br>คาบแรก</th>${g.periods.map((_, i) => {
+  // Empty late periods only make every column narrower: show up to the last used period (at least 16:00),
+  // unless the user asks for the whole day (or is placing classes by hand into the late periods).
+  let lastEnd = 0;
+  g.cells.forEach((row) => row.forEach((c, p) => { if (c) lastEnd = Math.max(lastEnd, p + c.length); }));
+  const N = window.showAllPeriods ? g.periods.length : Math.min(g.periods.length, Math.max(lastEnd, 8));
+  const used = N - brk.size;  // schedulable columns shown
+  let h = `<table class="tt" style="min-width:${150 + used * 100 + brk.size * 44}px"><colgroup><col style="width:96px"><col style="width:46px">${g.periods.slice(0, N).map((_, i) => `<col${brk.has(i) ? ' style="width:44px"' : ""}>`).join("")}</colgroup>`;
+  h += `<tr><th class="day">วัน</th><th class="pre">ก่อน<br>คาบแรก</th>${g.periods.slice(0, N).map((_, i) => {
     const [a, b] = g.times[i].split("-");
     return brk.has(i) ? `<th class="brkh"><span class="pn">พัก</span><span class="pt">${a}</span></th>` : `<th><span class="pn">${i + 1}</span><span class="pt">${a}–${b}</span></th>`;
   }).join("")}</tr>`;
   g.days.forEach((dn, d) => {
     h += `<tr><td class="dn">${esc(dn)}</td><td></td>`;
     let p = 0;
-    while (p < g.periods.length) {
+    while (p < N) {
       const c = g.cells[d][p];
       if (brk.has(p)) { h += `<td class="brk">พัก</td>`; p++; continue; }
       if (c) {
-        h += `<td class="cls ${hueOf(c.subject)}" colspan="${c.length}" data-course="${esc(c.course_id)}" data-index="${c.index}" data-d="${d}" data-p="${p}"${editable ? ' draggable="true"' : ""}>${cellBlock(c, vw)}</td>`;
+        h += `<td class="cls ${hueOf(c.subject)}" colspan="${c.length}" title="${esc([c.code, c.subject, c.teacher, c.group, c.room].filter(Boolean).join(" · "))}" data-course="${esc(c.course_id)}" data-index="${c.index}" data-d="${d}" data-p="${p}"${editable ? ' draggable="true"' : ""}>${cellBlock(c, vw)}</td>`;
         p += c.length;
       } else { const u = una.has(d + "," + p); h += `<td class="${u ? "na" : ""}" data-d="${d}" data-p="${p}">${u ? "ไม่ว่าง" : ""}</td>`; p++; }
     }
@@ -348,6 +354,7 @@ $$("#vm button").forEach((b) => b.addEventListener("click", async () => {
   view = b.dataset.v; $$("#vm button").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false")); entId = ""; await loadEntities(); await loadGrid();
 }));
 $("#ent").addEventListener("change", (e) => { entId = e.target.value; loadGrid(); });
+$("#allperiods").addEventListener("change", (e) => { window.showAllPeriods = e.target.checked; loadGrid(); });
 let st; $("#q").addEventListener("input", () => { clearTimeout(st); st = setTimeout(doSearch, 250); });
 async function doSearch() {
   try {
