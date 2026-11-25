@@ -44,6 +44,10 @@ def check_move(prob: Problem, placements: list[Placement], pl: Placement, day: i
             errs.append(f"ครู {t.name} สอนวิชาอื่นอยู่ {DAY_SHORT[d]}{p + 1}")
         if (g.id, d, p) in g_busy:
             errs.append(f"กลุ่ม {g.name} มีเรียนวิชาอื่นอยู่ {DAY_SHORT[d]}{p + 1}")
+    if cfg.group_max_per_day:
+        g_load = sum(p.length for p in placements if p is not pl and p.day == day and prob.courses[p.course_id].group_id == g.id)
+        if g_load + pl.length > cfg.group_max_per_day:
+            errs.append(f"กลุ่ม {g.name} จะเรียนเกิน {cfg.group_max_per_day} คาบในวัน{DAY_SHORT[day]}")
     if t_day[(t.id, day)] + pl.length > t.max_per_day:
         errs.append(f"ครู {t.name} จะสอนเกิน {t.max_per_day} คาบในวัน{DAY_SHORT[day]}")
     cand = [r for r in sorted(prob.compatible_rooms(c), key=lambda r: (r.capacity, r.id))

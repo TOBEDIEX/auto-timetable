@@ -22,13 +22,17 @@ def solve_greedy(prob: Problem, seed: int = 0, cancel=None) -> SolveResult:
             r_busy.add((r_.id, d_, p_))
     t_week = defaultdict(int)
     t_day = defaultdict(int)
+    g_day = defaultdict(int)
     placements, unplaced = [], []
     for u in order:
         if cancel is not None and cancel.is_set():
             unplaced.append(u.uid)
             continue
         c = prob.courses[u.course_id]
-        t = prob.teachers[c.teacher_id]
+        t = prob.teachers.get(c.teacher_id)
+        if t is None:  # nobody may teach this course: cannot be placed (never give it to a stranger)
+            unplaced.append(u.uid)
+            continue
         times = list(opts[u.uid].times)
         rng.shuffle(times)
         if t.max_per_week is not None and t_week[t.id] + u.length > t.max_per_week:
@@ -38,6 +42,8 @@ def solve_greedy(prob: Problem, seed: int = 0, cancel=None) -> SolveResult:
             slots = [(d, s + i) for i in range(u.length)]
             if t_day[(t.id, d)] + u.length > t.max_per_day:
                 continue
+            if prob.config.group_max_per_day and g_day[(c.group_id, d)] + u.length > prob.config.group_max_per_day:
+                continue
             if any((t.id, *x) in t_busy or (c.group_id, *x) in g_busy for x in slots):
                 continue
             room = next((r for r in opts[u.uid].rooms if all((r, *x) not in r_busy for x in slots)), None)
@@ -46,6 +52,7 @@ def solve_greedy(prob: Problem, seed: int = 0, cancel=None) -> SolveResult:
             for x in slots:
                 t_busy.add((t.id, *x)); g_busy.add((c.group_id, *x)); r_busy.add((room, *x))
             t_day[(t.id, d)] += u.length
+            g_day[(c.group_id, d)] += u.length
             t_week[t.id] += u.length
             placements.append(Placement(c.id, u.index, d, s, u.length, room))
             done = True

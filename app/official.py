@@ -1,0 +1,281 @@
+"""The competition's 7-CSV format (teacher, room, student_group, subject, teach, timeslot, register)
+and its output.csv. Written from the organisers' sample-dataset document:
+
+  teacher.csv        teacher_id, teacher_name
+  room.csv           room_id, room_name                      (no capacity, no type)
+  student_group.csv  group_id, group_name, student_count, advisor
+  subject.csv        subject_id, subject_name, theory, practice, credit
+  teach.csv          teacher_id, subject_id                  (who may teach what)
+  timeslot.csv       timeslot_id, day, period, start, end
+  register.csv       group_id, subject_id                    (what each group studies)
+  output.csv         group_id, timeslot_id, day, period, subject_id, teacher_id, room_id   (one row per period)
+
+Rules in that document: periods per subject = theory + practice; period 5 of every day is a break;
+every registered subject is scheduled in full; at most 10 periods per group per day; a teacher cannot
+be in two places at once; a room hosts one group/subject per period; teachers only teach subjects
+listed in teach.csv.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import re
+from collections import defaultdict
+from typing import Optional
+
+from .loader import Issue, _cellstr, _decode, _to_int
+from .model import Config, Course, Group, Placement, Problem, Room, Teacher
+
+GROUP_MAX_PER_DAY = 10
+BREAK_PERIOD = 5  # 1-based, "คาบที่ 5 ของทุกวันเป็นคาบพัก"
+
+# canonical file -> (header names that identify it)
+SIGNATURE = {
+    "teacher": {"teacher_id", "teacher_name"},
+    "room": {"room_id", "room_name"},
+    "student_group": {"group_id", "group_name", "student_count"},
+    "subject": {"subject_id", "subject_name"},
+    "teach": {"teacher_id", "subject_id"},
+    "timeslot": {"timeslot_id", "day", "period"},
+    "register": {"group_id", "subject_id"},
+}
+DAYS_EN = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+
+
+def _read_csv(data: bytes):
+    text = _decode(data)
+    rows = list(csv.reader(io.StringIO(text)))
+    rows = [r for r in rows if any(c.strip() for c in r)]
+    if not rows:
+        return [], []
+    return [h.strip().lower().replace(" ", "_") for h in rows[0]], rows[1:]
+
+
+def classify(files: list[tuple[str, bytes]]) -> Optional[dict]:
+    """name -> (headers, rows) for the 7 files, or None if this is not the official format."""
+    found = {}
+    for fname, data in files:
+        if not fname.lower().endswith(".csv"):
+            continue
+        headers, rows = _read_csv(data)
+        hs = set(headers)
+        best, score = None, 0
+        for kind, sig in SIGNATURE.items():
+            if sig <= hs and len(sig) > score:
+                best, score = kind, len(sig)
+        # teach.csv and register.csv share subject_id: tell them apart by the other column
+        if best == "teach" and "group_id" in hs:
+            best = "register"
+        if best == "register" and "teacher_id" in hs and "group_id" not in hs:
+            best = "teach"
+        if best and best not in found:
+            found[best] = (headers, rows, fname)
+    need = {"student_group", "subject", "teach", "register", "timeslot", "teacher"}
+    return found if need <= set(found) else None
+
+
+def _col(headers, name):
+    return headers.index(name) if name in headers else None
+
+
+def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]]]:
+    found = classify(files)
+    if found is None:
+        return None
+    issues: list[Issue] = []
+
+    def note(kind, msg, file=""):
+        issues.append(Issue("fix", file, 0, msg, "", kind))
+
+    prob = Problem(config=Config(), source_format="official")
+    cfg = prob.config
+
+    # ---- timeslots -> grid ---------------------------------------------------------------------
+    h, rows, fn = found["timeslot"]
+    ti, di, pi, si, ei = (_col(h, k) for k in ("timeslot_id", "day", "period", "start", "end"))
+    slots = []
+    for r in rows:
+        try:
+            slots.append((_cellstr(r[ti]), _cellstr(r[di]), int(float(r[pi])), _cellstr(r[si]) if si is not None else "",
+                          _cellstr(r[ei]) if ei is not None else ""))
+        except (ValueError, IndexError):
+            continue
+    day_order = []
+    for _, d, *_r in slots:
+        if d not in day_order:
+            day_order.append(d)
+    if not slots:
+        return None
+    day_idx = {d: i for i, d in enumerate(day_order)}
+    # keep calendar order when the file uses Mon..Sun names
+    if all(d.lower()[:3] in DAYS_EN for d in day_order):
+        day_order = sorted(day_order, key=lambda d: DAYS_EN[d.lower()[:3]])
+        day_idx = {d: i for i, d in enumerate(day_order)}
+    cfg.days = len(day_order)
+    cfg.periods = max(p for _, _, p, *_ in slots)
+    cfg.day_labels = day_order
+    cfg.break_after = [BREAK_PERIOD] if cfg.periods >= BREAK_PERIOD else []
+    cfg.group_max_per_day = GROUP_MAX_PER_DAY
+    first = next((s for s in slots if s[2] == 1 and s[3]), None)
+    if first and re.match(r"^\d{1,2}:\d{2}", first[3]):
+        cfg.start = first[3][:5]
+        if re.match(r"^\d{1,2}:\d{2}", first[4]):
+            try:
+                a = [int(x) for x in first[3][:5].split(":")]
+                b = [int(x) for x in first[4][:5].split(":")]
+                mins = (b[0] * 60 + b[1]) - (a[0] * 60 + a[1])
+                if mins > 0:
+                    cfg.minutes = mins
+            except ValueError:
+                pass
+    cfg.timeslot_ids = {f"{day_idx[d]},{p - 1}": tid for tid, d, p, *_ in slots if d in day_idx}
+    note("grid", f"อ่านตารางคาบ: {cfg.days} วัน × {cfg.periods} คาบ เริ่ม {cfg.start} คาบละ {cfg.minutes} นาที "
+                 f"(คาบ {BREAK_PERIOD} = พัก, กลุ่มเรียนไม่เกิน {GROUP_MAX_PER_DAY} คาบ/วัน ตามเอกสาร)", fn)
+
+    # ---- teachers / rooms / groups -------------------------------------------------------------
+    h, rows, fn = found["teacher"]
+    i_id, i_nm = _col(h, "teacher_id"), _col(h, "teacher_name")
+    for n, r in enumerate(rows, start=2):
+        tid = _cellstr(r[i_id]) if i_id is not None and i_id < len(r) else ""
+        if tid and tid not in prob.teachers:
+            nm = _cellstr(r[i_nm]) if i_nm is not None and i_nm < len(r) else tid
+            prob.teachers[tid] = Teacher(tid, nm or tid, cfg.usable_periods, set(), n)
+    if "room" in found:
+        h, rows, fn = found["room"]
+        i_id, i_nm = _col(h, "room_id"), _col(h, "room_name")
+        for n, r in enumerate(rows, start=2):
+            rid = _cellstr(r[i_id]) if i_id is not None and i_id < len(r) else ""
+            if rid and rid not in prob.rooms:
+                nm = _cellstr(r[i_nm]) if i_nm is not None and i_nm < len(r) else rid
+                prob.rooms[rid] = Room(rid, nm or rid, 10 ** 6, "ทั่วไป", n)  # file gives no capacity/type: unconstrained
+        note("rooms_no_capacity", "ห้องในไฟล์ไม่มีความจุและประเภท: ใช้ได้ทุกห้องกับทุกวิชา (ไม่ตรวจความจุ)", fn)
+    h, rows, fn = found["student_group"]
+    i_id, i_nm, i_n = _col(h, "group_id"), _col(h, "group_name"), _col(h, "student_count")
+    for n, r in enumerate(rows, start=2):
+        gid = _cellstr(r[i_id]) if i_id is not None and i_id < len(r) else ""
+        if gid and gid not in prob.groups:
+            size = _to_int(r[i_n]) if i_n is not None and i_n < len(r) else None
+            nm = _cellstr(r[i_nm]) if i_nm is not None and i_nm < len(r) else gid
+            prob.groups[gid] = Group(gid, nm or gid, size or 30, n)
+
+    # ---- subjects, teaching rights, registrations ----------------------------------------------
+    h, rows, fn = found["subject"]
+    i_id, i_nm, i_t, i_p = (_col(h, k) for k in ("subject_id", "subject_name", "theory", "practice"))
+    subj = {}
+    for r in rows:
+        sid = _cellstr(r[i_id]) if i_id is not None and i_id < len(r) else ""
+        if sid:
+            th = _to_int(r[i_t]) if i_t is not None and i_t < len(r) else 0
+            pr = _to_int(r[i_p]) if i_p is not None and i_p < len(r) else 0
+            subj[sid] = (_cellstr(r[i_nm]) if i_nm is not None and i_nm < len(r) else sid, (th or 0) + (pr or 0))
+    h, rows, fn = found["teach"]
+    i_t, i_s = _col(h, "teacher_id"), _col(h, "subject_id")
+    can_teach = defaultdict(list)
+    for r in rows:
+        if i_t is not None and i_s is not None and max(i_t, i_s) < len(r):
+            t, s = _cellstr(r[i_t]), _cellstr(r[i_s])
+            if t in prob.teachers and t not in can_teach[s]:
+                can_teach[s].append(t)
+    h, rows, fn = found["register"]
+    i_g, i_s = _col(h, "group_id"), _col(h, "subject_id")
+    seen, no_teacher, no_periods, unknown_group = set(), set(), set(), set()
+    for n, r in enumerate(rows, start=2):
+        if i_g is None or i_s is None or max(i_g, i_s) >= len(r):
+            continue
+        g, s = _cellstr(r[i_g]), _cellstr(r[i_s])
+        if not g or not s or (g, s) in seen:
+            continue
+        seen.add((g, s))
+        if g not in prob.groups:
+            unknown_group.add(g)
+            prob.groups[g] = Group(g, g, 30, 0)
+        name, periods = subj.get(s, (s, 0))
+        if periods <= 0:
+            no_periods.add(s)
+            continue
+        cands = can_teach.get(s, [])
+        if not cands:
+            no_teacher.add(s)
+        # The data has no "consecutive periods" rule. Real classes are taught in blocks, so split a subject
+        # into blocks of at most 4 periods (5 -> 3+2, 6 -> 3+3, 8 -> 4+4) to avoid scattered single periods.
+        blocks = -(-periods // 4)
+        block = -(-periods // blocks)
+        prob.courses[f"{g}|{s}"] = Course(f"{g}|{s}", name, g, "", periods, "ทั่วไป", block, n, s, list(cands), False)
+    note("register_loaded", f"อ่านการลงทะเบียน {len(prob.courses)} รายการ รวม {sum(c.periods for c in prob.courses.values())} คาบ "
+                            f"(คาบของวิชา = theory + practice)", fn)
+    note("block_assumed", "ข้อมูลไม่ระบุคาบติดกัน: แบ่งแต่ละวิชาเป็นบล็อกไม่เกิน 4 คาบ (เช่น 5 คาบ = 3+2)", fn)
+    if no_teacher:
+        note("subject_no_teacher", f"{len(no_teacher)} วิชาไม่มีครูใน teach.csv: จัดไม่ได้ (ห้ามให้ครูนอกรายการสอน) "
+                                   f"ตัวอย่าง {', '.join(sorted(no_teacher)[:3])}", fn)
+    if no_periods:
+        note("subject_no_periods", f"{len(no_periods)} วิชามี theory+practice = 0 หรือไม่พบใน subject.csv: ข้ามไป "
+                                   f"({', '.join(sorted(no_periods)[:3])})", fn)
+    if unknown_group:
+        note("group_created", f"{len(unknown_group)} กลุ่มที่ลงทะเบียนแต่ไม่อยู่ใน student_group.csv: สร้างให้", fn)
+    if not prob.rooms:
+        prob.notes.append("ไม่มี room.csv: ระบบสร้างห้องให้อัตโนมัติ")
+    return prob, issues
+
+
+# ---------------------------------------------------------------- output.csv
+HEADER = ["group_id", "timeslot_id", "day", "period", "subject_id", "teacher_id", "room_id"]
+
+
+def to_output_csv(prob: Problem, placements: list[Placement]) -> bytes:
+    """One row per (group, period), exactly as in the organisers' output.csv."""
+    cfg = prob.config
+    tid_of = cfg.timeslot_ids or {}
+    days = cfg.day_labels or [f"D{i + 1}" for i in range(cfg.days)]
+    rows = []
+    for pl in placements:
+        c = prob.courses[pl.course_id]
+        for i in range(pl.length):
+            d, p = pl.day, pl.start + i
+            rows.append((c.group_id, d, p, tid_of.get(f"{d},{p}", d * cfg.periods + p + 1), days[d] if d < len(days) else d,
+                         p + 1, c.code or c.id, c.teacher_id, pl.room_id))
+    rows.sort(key=lambda r: (r[0], r[1], r[2]))
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(HEADER)
+    for g, d, p, tid, dl, pn, sid, teacher, room in rows:
+        w.writerow([g, tid, dl, pn, sid, teacher, room])
+    return buf.getvalue().encode("utf-8")
+
+
+# ---------------------------------------------------------------- sample files (for the template/demo)
+def sample_files(groups: int = 6, teachers_per_subject: int = 2, seed: int = 3) -> list[tuple[str, bytes]]:
+    """A small dataset in the organisers' format (invented data, only to try the importer)."""
+    import random
+    rng = random.Random(seed)
+    names = ["ภาษาไทย", "ภาษาอังกฤษ", "คณิตศาสตร์", "การเขียนโปรแกรม", "ฐานข้อมูล", "เครือข่าย", "ปัญญาประดิษฐ์", "เว็บแอปพลิเคชัน", "กิจกรรม", "พลศึกษา"]
+    subjects = [(f"3{i:04d}-{1500 + i}", names[i], (2, 1, 3, 1, 2)[i % 5], (0, 2, 0, 2, 2)[i % 5]) for i in range(len(names))]
+    n_teachers = max(6, len(subjects) * teachers_per_subject // 2)
+
+    def mk(rows, header):
+        b = io.StringIO(); w = csv.writer(b, lineterminator="\n"); w.writerow(header); w.writerows(rows)
+        return b.getvalue().encode("utf-8")
+    teach = []
+    for si, (sid, *_x) in enumerate(subjects):
+        for k in range(teachers_per_subject):
+            teach.append([f"T{(si * teachers_per_subject // 2 + k) % n_teachers + 1:02d}", sid])
+    days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+    ts = []
+    tid = 0
+    for d in days:
+        for p in range(1, 13):
+            tid += 1
+            ts.append([tid, d, p, f"{7 + p:02d}:00", f"{8 + p:02d}:00"])
+    reg = []
+    for g in range(1, groups + 1):
+        for sid, *_x in rng.sample(subjects, 8):
+            reg.append([f"G{g}", sid])
+    return [
+        ("teacher.csv", mk([[f"T{i:02d}", f"ครูคนที่ {i}"] for i in range(1, n_teachers + 1)], ["teacher_id", "teacher_name"])),
+        ("room.csv", mk([[5300 + i, f"ห้อง {5300 + i}"] for i in range(1, groups + 3)], ["room_id", "room_name"])),
+        ("student_group.csv", mk([[f"G{g}", f"กลุ่ม {g}", rng.randint(20, 40), "T01"] for g in range(1, groups + 1)],
+                                 ["group_id", "group_name", "student_count", "advisor"])),
+        ("subject.csv", mk([[sid, nm, th, pr, th + pr] for sid, nm, th, pr in subjects], ["subject_id", "subject_name", "theory", "practice", "credit"])),
+        ("teach.csv", mk(teach, ["teacher_id", "subject_id"])),
+        ("timeslot.csv", mk(ts, ["timeslot_id", "day", "period", "start", "end"])),
+        ("register.csv", mk(reg, ["group_id", "subject_id"])),
+    ]

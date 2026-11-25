@@ -62,6 +62,12 @@ def solve_ga(prob: Problem, seed: int = 0, time_limit: float = 15.0, weights: Op
             cap = prob.teachers[tid].max_per_day
             if n > cap:
                 hard += n - cap
+        gcap = prob.config.group_max_per_day
+        if gcap:
+            g_day = defaultdict(int)
+            for uid, k in genes.items():
+                g_day[(info[uid][1], opts[uid].at(k)[0])] += info[uid][3]
+            hard += sum(n - gcap for n in g_day.values() if n > gcap)
 
         def gaps(m):
             tot = 0

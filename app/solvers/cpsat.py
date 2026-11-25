@@ -145,6 +145,7 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
     tcov, gcov = defaultdict(list), defaultdict(list)
     hall = defaultdict(list)
     tday = defaultdict(list)
+    gday = defaultdict(list)
     cday = defaultdict(list)
     placed_terms = []
     placeable = []
@@ -165,6 +166,7 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
                 gcov[(c.group_id, d, p)].append(v)
                 hall[(c.room_type, g.need, d, p)].append(v)
             tday[(c.teacher_id, d)].append((u.length, v))
+            gday[(c.group_id, d)].append((u.length, v))
             if soft:
                 cday[(c.id, d)].append(v)
                 n_late = sum(1 for i in range(u.length) if s + i >= LATE_FROM)
@@ -190,6 +192,10 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
             if len(lits) > cap_rooms:
                 m.add(sum(lits) <= cap_rooms)
 
+    if cfg.group_max_per_day:  # a student group may study at most N periods per day
+        for (gid, d), terms in gday.items():
+            if sum(l for l, _ in terms) > cfg.group_max_per_day:
+                m.add(sum(l * v for l, v in terms) <= cfg.group_max_per_day)
     tweek = defaultdict(list)
     for (tid, d), terms in tday.items():
         cap = prob.teachers[tid].max_per_day - fixed.t_day.get((tid, d), 0)

@@ -14,6 +14,8 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
     r_use = defaultdict(list)
     t_day = defaultdict(int)
     t_week = defaultdict(int)
+    g_day = defaultdict(int)
+    bad_teach: list = []
     placed_by_course = defaultdict(int)
     bad_room, bad_unavail, bad_block, bad_ref = [], [], [], []
 
@@ -37,7 +39,10 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         if r.type != c.room_type or r.capacity < g.need:
             bad_room.append(f"{c.id} ใช้ห้อง {r.name} ({r.type}, จุ {r.capacity}) แต่ต้องการ {c.room_type} สำหรับ {g.size} คน")
         t_day[(t.id, pl.day)] += pl.length
+        g_day[(g.id, pl.day)] += pl.length
         t_week[t.id] += pl.length
+        if c.candidates and t.id not in c.candidates:
+            bad_teach.append(f"ครู {t.name} สอนวิชา {c.code or c.id} ซึ่งไม่อยู่ในรายการที่สอนได้")
         for (d, p) in pl.slots():
             if (d, p) in r.unavailable:
                 bad_unavail.append(f"ห้อง {r.name} ปิดใช้งาน {DAY_SHORT[d]}{p + 1} แต่ถูกจัด {c.id}")
@@ -72,6 +77,12 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         if t.max_per_week is not None and n > t.max_per_week:
             over_day.append(f"ครู {t.name} สอน {n} คาบ/สัปดาห์ เกินเพดาน {t.max_per_week}")
 
+    over_group = []
+    if cfg.group_max_per_day:
+        for (gid, d), n in g_day.items():
+            if n > cfg.group_max_per_day:
+                over_group.append(f"กลุ่ม {prob.groups[gid].name} เรียน {n} คาบ วัน{DAY_SHORT[d]} เกิน {cfg.group_max_per_day} คาบ")
+
     missing = []
     for c in prob.courses.values():
         got = placed_by_course.get(c.id, 0)
@@ -88,9 +99,12 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         chk("room_fit", "ห้องจุพอและประเภทตรงวิชา", bad_room),
         chk("unavailable", "ไม่จัดในเวลาที่ครู/ห้องไม่ว่าง", bad_unavail),
         chk("max_day", "ครูสอนไม่เกินเพดานต่อวัน/สัปดาห์", over_day),
+        chk("group_day", f"กลุ่มเรียนไม่เกิน {cfg.group_max_per_day} คาบต่อวัน", over_group) if cfg.group_max_per_day else None,
+        chk("eligible", "ครูสอนเฉพาะวิชาที่มีสิทธิ์สอน", bad_teach) if any(c.candidates for c in prob.courses.values()) else None,
         chk("block", "คาบติดกันไม่ข้ามพัก/ไม่เกินวัน", bad_block),
         chk("coverage", "วางครบทุกคาบของทุกวิชา", missing + bad_ref),
     ]
+    checks = [c for c in checks if c]  # optional checks are None when they do not apply
     hard = sum(c["count"] for c in checks if c["key"] != "coverage")
     return {
         "ok": all(c["ok"] for c in checks),

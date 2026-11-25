@@ -214,6 +214,7 @@ async function loadGrid() {
 async function loadSchedule() {
   let rep;
   try { rep = await api("/api/report"); } catch { $("#noschedule").hidden = false; $("#schedbody").hidden = true; return; }
+  try { $("#xofficial").hidden = !(await api("/api/status")).official; } catch { /* ignore */ }
   $("#noschedule").hidden = true; $("#schedbody").hidden = false;
   const m = rep.metrics, v = rep.verification;
   $("#vstats").innerHTML = [

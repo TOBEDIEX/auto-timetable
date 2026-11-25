@@ -24,6 +24,9 @@ class Config:
     start: str = "08:00"
     minutes: int = 60
     period_times: Optional[list] = None  # explicit start times override start/minutes
+    group_max_per_day: Optional[int] = None  # a student group may have at most this many periods per day
+    timeslot_ids: Optional[dict] = None  # "day,period" (0-based) -> timeslot id from the input file (for output.csv)
+    day_labels: Optional[list] = None  # day names as written in the input file (e.g. Mon, Tue)
 
     def time_of(self, p: int) -> str:
         if self.period_times and p < len(self.period_times):
@@ -161,6 +164,7 @@ class Problem:
     students: dict = field(default_factory=dict)
     weights_hint: dict = field(default_factory=dict)  # soft-rule weights found in the input file
     notes: list = field(default_factory=list)  # things the importer noticed but could not model
+    source_format: str = ""  # "official" = the 7-CSV competition format (enables output.csv export)
 
     def units(self) -> list[Unit]:
         out: list[Unit] = []
@@ -195,7 +199,10 @@ class Problem:
         return {
             "config": {"days": self.config.days, "periods": self.config.periods,
                        "break_after": self.config.break_after, "period_times": self.config.period_times,
-                       "start": self.config.start, "minutes": self.config.minutes},
+                       "start": self.config.start, "minutes": self.config.minutes,
+                       "group_max_per_day": self.config.group_max_per_day,
+                       "timeslot_ids": self.config.timeslot_ids, "day_labels": self.config.day_labels},
+            "source_format": self.source_format,
             "teachers": [{"id": t.id, "name": t.name, "max_per_day": t.max_per_day, "unavailable": slots(t.unavailable),
                           "max_per_week": t.max_per_week, "dept": t.dept} for t in self.teachers.values()],
             "rooms": [{"id": r.id, "name": r.name, "capacity": r.capacity, "type": r.type,
@@ -212,8 +219,11 @@ class Problem:
     def from_dict(cls, d: dict) -> "Problem":
         c = d.get("config", {})
         cfg = Config(days=c.get("days", 5), periods=c.get("periods", 12), break_after=list(c.get("break_after", [5])),
-                     start=c.get("start", "08:00"), minutes=c.get("minutes", 60), period_times=c.get("period_times"))
+                     start=c.get("start", "08:00"), minutes=c.get("minutes", 60), period_times=c.get("period_times"),
+                     group_max_per_day=c.get("group_max_per_day"), timeslot_ids=c.get("timeslot_ids"),
+                     day_labels=c.get("day_labels"))
         p = cls(config=cfg)
+        p.source_format = d.get("source_format", "")
         sl = lambda xs: {tuple(x) for x in xs or []}
         for t in d.get("teachers", []):
             p.teachers[t["id"]] = Teacher(t["id"], t["name"], t.get("max_per_day", 6), sl(t.get("unavailable")), 0,

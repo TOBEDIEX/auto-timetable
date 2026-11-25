@@ -539,6 +539,21 @@ def read_files(files: list[tuple[str, bytes]]):
 def auto_load(files: list[tuple[str, bytes]]):
     """Lenient end-to-end load: parse, repair, never block. Returns (problem, issues)."""
     from .autofix import autofix
+    try:  # the organisers' 7-CSV format first: it is the most specific
+        from . import official
+        off = official.build(files)
+    except Exception as e:
+        off = None
+    if off is not None:
+        prob, issues = off
+        autofix(prob, issues)
+        from .assign import assign_teachers
+        st = assign_teachers(prob, seed=0)
+        if st["free"]:
+            issues.append(Issue("fix", "teach.csv", 0,
+                                f"เลือกครูให้ {st['assigned']}/{st['free']} รายวิชาจาก teach.csv ภาระสูงสุด {st['max_util']}% ของเวลาที่ว่าง",
+                                "", "teacher_assigned"))
+        return prob, issues
     raw, cfg, read_issues = read_files(files)
     # a read-time "error" (broken file) only means that file was skipped
     for i in read_issues:

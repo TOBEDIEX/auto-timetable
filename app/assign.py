@@ -126,6 +126,7 @@ def assign_teachers(prob: Problem, seed: int = 0, time_limit: float = 20.0) -> d
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = max(3.0, float(time_limit))
+    solver.parameters.relative_gap_limit = 0.05  # an even-enough load is good enough; do not burn the whole budget
     solver.parameters.random_seed = int(seed)
     solver.parameters.num_workers = 4
     status = solver.solve(m)

@@ -89,7 +89,9 @@ def diagnose(prob: Problem, placements: list[Placement], unplaced_uids: list[int
         t = prob.teachers.get(c.teacher_id)
         g = prob.groups.get(c.group_id)
         reasons = []
-        if not opts[uid]:
+        if t is None:
+            reasons.append("ไม่มีครูที่มีสิทธิ์สอนวิชานี้ในข้อมูล (ห้ามให้ครูนอกรายการสอน)")
+        elif not opts[uid]:
             if not prob.compatible_rooms(c):
                 reasons.append(f"ไม่มีห้องประเภท '{c.room_type}' ที่จุ {g.size if g else '?'} คนได้")
             else:

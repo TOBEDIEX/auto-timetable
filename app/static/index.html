@@ -78,6 +78,7 @@
             <button class="btn sm" data-sample="medium">กลาง</button>
             <button class="btn sm" data-sample="large">ใหญ่</button>
             <a class="btn sm" href="/api/template/xlsx">⬇ แม่แบบ Excel</a>
+            <a class="btn sm" href="/api/template/official" title="ตัวอย่าง 7 ไฟล์ CSV ตามรูปแบบของกรรมการ (ข้อมูลสมมติ)">⬇ ตัวอย่าง CSV 7 ไฟล์ (กรรมการ)</a>
           </div>
           <div id="job" class="job" hidden>
             <div class="bar"><i id="jbar" style="width:0"></i></div>
@@ -112,6 +113,7 @@
           <div class="row">
             <a class="btn sm" id="xpdf" href="#">PDF</a><a class="btn sm" id="xpdfall" href="#">PDF ทั้งหมด</a>
             <a class="btn sm" href="/api/export/xlsx">Excel</a><a class="btn sm" href="/api/export/csv">CSV</a>
+            <a class="btn sm primary" id="xofficial" href="/api/export/official" hidden title="ไฟล์ output.csv ตามรูปแบบของกรรมการ">output.csv (รูปแบบกรรมการ)</a>
           </div>
         </div>
         <p class="note admin-only" style="margin:6px 0">คลิก (หรือลาก) บล็อกวิชาเพื่อย้าย ช่องที่ย้ายได้จะเป็นสีเขียว ระบบตรวจกติกาให้ทุกครั้ง
@@ -195,7 +197,14 @@
       </div></div>
 
       <div class="card" id="manual-2"><div class="cardhead">2. ไฟล์ข้อมูลที่รองรับ</div><div class="cardbody">
-        <h3 class="sub">แบบที่ 1: Excel หลายชีตเชื่อมกันด้วยรหัส (แบบฐานข้อมูลวิทยาลัย)</h3>
+        <h3 class="sub">แบบที่ 0: 7 ไฟล์ CSV ตามรูปแบบของกรรมการ (ชุดข้อมูลการแข่งขัน)</h3>
+        <p>ลากไฟล์ทั้ง 7 มาพร้อมกัน: <span class="mono">teacher.csv, room.csv, student_group.csv, subject.csv, teach.csv, timeslot.csv, register.csv</span> ระบบรู้จากหัวคอลัมน์ ไม่ขึ้นกับชื่อไฟล์ ถ้าอ่านได้จะมีปุ่ม <b>output.csv (รูปแบบกรรมการ)</b> ที่หน้าจัดตารางเรียน</p>
+        <ul>
+          <li>จำนวนคาบของวิชา = theory + practice · ครูถูกเลือกจาก teach.csv เท่านั้น · คาบ 5 ของทุกวันเป็นคาบพัก · กลุ่มเรียนไม่เกิน 10 คาบ/วัน · ห้อง/ครูไม่ซ้อนกัน</li>
+          <li>ไฟล์ห้องไม่มีความจุและประเภท จึงใช้ได้ทุกห้องกับทุกวิชา · ข้อมูลไม่บอกว่าต้องเรียนติดกันกี่คาบ ระบบแบ่งวิชาเป็นบล็อกไม่เกิน 4 คาบ (5 คาบ = 3+2)</li>
+          <li>วิชาที่ไม่มีครูใน teach.csv จะจัดไม่ได้ ระบบรายงานให้ ไม่ยกให้ครูที่ไม่มีสิทธิ์สอน</li>
+        </ul>
+        <h3 class="sub" style="margin-top:14px">แบบที่ 1: Excel หลายชีตเชื่อมกันด้วยรหัส (แบบฐานข้อมูลวิทยาลัย)</h3>
         <p>ระบบดูหัวคอลัมน์เพื่อรู้ว่าแต่ละชีตคืออะไร ไม่ต้องตั้งชื่อชีตตายตัว</p>
         <table class="kv"><tr><th>ชีต</th><th>ใช้ทำอะไร</th></tr>
           <tr><td>แผนการเรียน</td><td><b>หัวใจของข้อมูล</b> บอกว่าแต่ละกลุ่มต้องเรียนวิชาอะไร กี่คาบ/สัปดาห์ ใช้ห้องประเภทไหน ต้องเรียนติดกันกี่คาบ และมีครูที่กำหนดไว้หรือไม่</td></tr>
@@ -249,6 +258,7 @@
           <li><b>PDF</b> ตารางของรายการที่เลือก หรือ <b>PDF ทั้งหมด</b> ทุกกลุ่ม/ครู/ห้อง หน้าละหนึ่งรายการ</li>
           <li><b>Excel</b> มีชีตรายการทั้งหมด และตารางแยกตามกลุ่ม ครู ห้อง</li>
           <li><b>CSV</b> รายการทุกคาบ เปิดต่อใน Excel หรือโปรแกรมอื่นได้</li>
+          <li><b>output.csv (รูปแบบกรรมการ)</b> ปรากฏเมื่อนำเข้าไฟล์ 7 ไฟล์ของกรรมการ: หนึ่งแถวต่อหนึ่งคาบของแต่ละกลุ่ม คอลัมน์ <span class="mono">group_id, timeslot_id, day, period, subject_id, teacher_id, room_id</span></li>
           <li>ตารางที่แก้ด้วยมือแล้วถูกบันทึกไว้ในระบบ และเป็นตัวที่ถูกส่งออก</li>
         </ul>
       </div></div>

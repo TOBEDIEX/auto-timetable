@@ -27,7 +27,7 @@ def autofix(prob: Problem, issues: list) -> None:
 
     # --- 1. courses that name no teacher / group: give each a private placeholder -----------------
     for c in prob.courses.values():
-        if not c.teacher_id and not c.candidates:
+        if not c.teacher_id and not c.candidates and prob.source_format != "official":
             tid = f"ไม่ระบุครู-{c.id}"
             prob.teachers[tid] = Teacher(tid, "(ไม่ระบุครู)", cfg.usable_periods, set(), 0)
             c.teacher_id = tid

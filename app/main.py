@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import assistant, editing, loader, sample, views
+from . import assistant, editing, loader, official, sample, views
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -227,6 +227,13 @@ async def template(fmt: str, _: dict = Depends(user)):
     if fmt == "xlsx":
         return Response(loader.template_xlsx(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": 'attachment; filename="template.xlsx"'})
+    if fmt == "official":  # the 7 CSV files of the organisers' format, filled with invented sample data
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for name, data in official.sample_files():
+                z.writestr(name, data)
+        return Response(buf.getvalue(), media_type="application/zip",
+                        headers={"Content-Disposition": 'attachment; filename="official_format_sample.zip"'})
     if fmt == "json":
         return Response(loader.template_json(), media_type="application/json",
                         headers={"Content-Disposition": 'attachment; filename="template.json"'})
@@ -245,7 +252,7 @@ async def problem(_: dict = Depends(user)):
     if not S.problem:
         return {"loaded": False}
     d = S.problem.to_dict()
-    return {"loaded": True, "summary": S.problem.summary(), "data": d}
+    return {"loaded": True, "summary": S.problem.summary(), "data": d, "official": S.problem.source_format == "official"}
 
 
 # ---------------------------------------------------------------- rules
@@ -416,7 +423,7 @@ async def overview(_: dict = Depends(user)):
     return {
         "loaded": True, "summary": p.summary(), "demand": demand, "placed": placed,
         "pct": round(100 * placed / demand) if demand else 0,
-        "has_schedule": r is not None,
+        "has_schedule": r is not None, "official": p.source_format == "official",
         "run": {"id": r.id, "method": r.method, "seconds": r.seconds, "conflicts": r.verification.get("conflicts"),
                 "ok": r.verification.get("ok"), "unplaced": len(r.unplaced)} if r else None,
         "fixes": getattr(S, "fix_log", {"total": 0, "groups": []}),
@@ -540,6 +547,7 @@ async def assistant_explain(_: dict = Depends(user)):
 async def status(_: dict = Depends(user)):
     r = S.current_run()
     return {"has_problem": S.problem is not None, "has_schedule": r is not None,
+            "official": bool(S.problem and S.problem.source_format == "official"),
             "summary": S.problem.summary() if S.problem else None,
             "run": {"id": r.id, "method": r.method, "seed": r.seed, "seconds": r.seconds} if r else None}
 
@@ -606,6 +614,9 @@ async def export(fmt: str, view: str = "group", id: str = "", _: dict = Depends(
         return Response(views.to_xlsx(p, r.placements),
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": 'attachment; filename="timetable.xlsx"'})
+    if fmt == "official":  # the organisers' output.csv (one row per group per period)
+        return Response(official.to_output_csv(p, r.placements), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="output.csv"'})
     if fmt == "pdf":
         if view not in views.VIEWS:
             raise HTTPException(400)
