@@ -474,7 +474,7 @@ def _freeze_uids(prob, units, opts, keep, fixed, level):
 
     Free (may move): blocks whose old time is no longer allowed, blocks that now clash (e.g. a replaced teacher),
     blocks of teachers who now exceed a daily/weekly cap, and every other block of the teachers involved.
-    level 1 also frees the other blocks of the affected student groups."""
+    Levels grow the free set: 0 only what must move, 1 + the involved teachers' blocks, 2 + the involved groups' blocks."""
     opts = _filter_opts(prob, units, opts, fixed)
     valid = {}
     for u in units:
@@ -501,9 +501,11 @@ def _freeze_uids(prob, units, opts, keep, fixed, level):
     for (t, d), n in load.items():
         wk[t] += n
     bad_t |= {t for t, n in wk.items() if prob.teachers[t].max_per_week is not None and n > prob.teachers[t].max_per_week}
-    teachers = bad_t | {prob.courses[u.course_id].teacher_id for u in units if u.uid in broken}
-    free = set(broken) | {u.uid for u in units if prob.courses[u.course_id].teacher_id in teachers}
-    if level >= 1:
+    free = set(broken) | {u.uid for u in units if prob.courses[u.course_id].teacher_id in bad_t}   # level 0: only what must move
+    if level >= 1:   # also the other blocks of the teachers involved (they may need to make room)
+        teachers = bad_t | {prob.courses[u.course_id].teacher_id for u in units if u.uid in broken}
+        free |= {u.uid for u in units if prob.courses[u.course_id].teacher_id in teachers}
+    if level >= 2:   # and the other blocks of the student groups involved
         groups = {prob.courses[u.course_id].group_id for u in units if u.uid in free}
         free |= {u.uid for u in units if prob.courses[u.course_id].group_id in groups}
     return {uid for uid in valid if uid not in free}, len(free)
@@ -513,11 +515,15 @@ def _solve_keeping(prob, units, opts, w, seed, time_limit, workers, hint, cancel
     """Re-solve with as few moved blocks as possible: first a local repair (everything unaffected is frozen),
     then a wider one, and only then the whole problem with a soft 'stay put' preference."""
     baseline_unplaced = sum(1 for u in units if (u.course_id, u.index) not in keep or not opts[u.uid].times)
-    for level in (0, 1):
+    last_free = -1
+    for level in (0, 1, 2):
         freeze, n_free = _freeze_uids(prob, units, opts, keep, fixed, level)
         if not freeze:
             break
-        res = _solve_subset(prob, units, opts, w, seed, max(3.0, 0.3 * float(time_limit)), workers, hint, cancel, t0, progress,
+        if n_free == last_free:   # this level frees nothing new: it would repeat the failed attempt
+            continue
+        last_free = n_free
+        res = _solve_subset(prob, units, opts, w, seed, max(3.0, 0.2 * float(time_limit)), workers, hint, cancel, t0, progress,
                             fixed, quick, keep, freeze)
         timed, unp, nts, st, obj = res
         if len(unp) <= baseline_unplaced and st != "GREEDY_FALLBACK":
