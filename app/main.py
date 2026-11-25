@@ -412,6 +412,22 @@ async def auto_sample(size: str, _: dict = Depends(admin)):
     return _adopt(prob, issues, f"ตัวอย่าง {size}")
 
 
+@app.get("/api/heat")
+async def heat(_: dict = Depends(user)):
+    """Occupancy per (day, period) for the hero grid. Without a timetable: just the empty grid shape."""
+    if not S.problem:
+        return {"days": ["จ.", "อ.", "พ.", "พฤ.", "ศ."], "periods": 12, "breaks": [4], "times": [f"{8 + i:02d}:00" for i in range(12)],
+                "rooms_total": 0, "groups_total": 0, "rooms": None, "groups": None}
+    r = S.current_run()
+    if not r:
+        cfg = S.problem.config
+        return {"days": [(cfg.day_labels[d] if cfg.day_labels and d < len(cfg.day_labels) else str(d + 1)) for d in range(cfg.days)],
+                "periods": cfg.periods, "breaks": sorted(cfg.break_set()), "times": [cfg.time_of(p) for p in range(cfg.periods)],
+                "rooms_total": len(S.problem.rooms), "groups_total": len(S.problem.groups), "rooms": None, "groups": None}
+    from .metrics import heatmap
+    return heatmap(S.problem, r.placements)
+
+
 @app.get("/api/overview")
 async def overview(_: dict = Depends(user)):
     if not S.problem:

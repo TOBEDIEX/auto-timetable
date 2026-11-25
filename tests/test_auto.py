@@ -85,3 +85,6 @@ def test_one_step_endpoint_imports_and_schedules():
     assert ov["loaded"] and ov["pct"] == 100 and ov["run"]["ok"]
     g = c.get("/api/timetable?view=group").json()
     assert len(g["periods"]) == 12 and g["breaks"] == [4] and g["times"][11] == "19:00-20:00"
+    h = c.get("/api/heat").json()                     # occupancy grid behind the hero of the overview page
+    assert h["periods"] == 12 and h["breaks"] == [4] and len(h["rooms"]) == 5 and len(h["rooms"][0]) == 12
+    assert max(max(r) for r in h["rooms"]) <= h["rooms_total"] and all(h["rooms"][d][4] == 0 for d in range(5))   # nothing in the break

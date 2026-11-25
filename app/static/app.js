@@ -4,7 +4,7 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let me = null, view = "group", entId = "", curJob = null, pollTimer = null, sel = null;
 
-function toast(msg, ms = 3500) {
+function toast(msg, ms = 3800) {
   const t = $("#toast"); t.textContent = msg; t.hidden = false;
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
 }
@@ -18,7 +18,7 @@ async function api(path, opts = {}) {
   return data;
 }
 
-/* ---------- theme (per-viewer convenience only) ---------- */
+/* ---------- theme (a per-viewer convenience; works without storage) ---------- */
 function applyTheme(t) { if (t) document.documentElement.setAttribute("data-theme", t); else document.documentElement.removeAttribute("data-theme"); }
 try { applyTheme(localStorage.getItem("tt-theme")); } catch { /* storage unavailable */ }
 $("#themebtn").addEventListener("click", () => {
@@ -27,23 +27,36 @@ $("#themebtn").addEventListener("click", () => {
   try { localStorage.setItem("tt-theme", next); } catch { /* ignore */ }
 });
 
-/* ---------- auth + routing ---------- */
-function showLogin() { $("#app").hidden = true; $("#login").hidden = false; }
+/* ---------- login ---------- */
+function paintArt() {
+  const g = $("#artgrid"); if (!g || g.children.length) return;
+  const cols = ["var(--h0)", "var(--h1)", "var(--h2)", "var(--h3)", "var(--h4)", "var(--h5)", "var(--h6)", "var(--h7)"];
+  let seed = 7; const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+  let html = "";
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 12; c++) {
+    if (c === 4) { html += `<i style="background:repeating-linear-gradient(135deg,rgba(242,169,0,.35) 0 3px,transparent 3px 6px)"></i>`; continue; }
+    html += rnd() < 0.55 ? `<i style="background:${cols[Math.floor(rnd() * 8)]};opacity:${(0.55 + rnd() * 0.45).toFixed(2)}"></i>` : "<i></i>";
+  }
+  g.innerHTML = html;
+}
+function showLogin() { $("#app").hidden = true; $("#login").hidden = false; paintArt(); }
 $("#loginform").addEventListener("submit", async (e) => {
   e.preventDefault(); const err = $("#lerr"); err.hidden = true;
   try { await api("/api/login", { json: { username: $("#lu").value, password: $("#lp").value } }); await boot(); }
   catch (ex) { err.textContent = ex.message; err.hidden = false; }
 });
 $("#logout").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); location.reload(); });
-$("#burger").addEventListener("click", () => $("#side").classList.toggle("open"));
+$("#burger").addEventListener("click", () => { const o = $("#nav").classList.toggle("open"); $("#burger").setAttribute("aria-expanded", o); });
 
+/* ---------- routing ---------- */
 const PAGES = { overview: "ภาพรวม", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน" };
 function route() {
   const h = location.hash.slice(1);
   const id = h.startsWith("manual") ? "manual" : (PAGES[h] ? h : "overview");   // "#manual-3" = a section of the manual
   Object.keys(PAGES).forEach((p) => { $("#" + p).hidden = p !== id; });
   $$("#nav a").forEach((a) => (a.dataset.t === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
-  $("#pagetitle").textContent = PAGES[id]; $("#side").classList.remove("open");
+  $("#pagetitle").textContent = PAGES[id]; $("#nav").classList.remove("open"); $("#burger").setAttribute("aria-expanded", "false");
+  document.title = PAGES[id] + " · ตารางสอนอัตโนมัติ";
   if (id === "overview") loadOverview(); else if (id === "schedule") loadSchedule();
   else if (h.startsWith("manual-")) { const el = document.getElementById(h); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }
   else window.scrollTo(0, 0);
@@ -74,54 +87,112 @@ const FIX_LABEL = {
   subject_no_teacher: "วิชาไม่มีครูสอนในข้อมูล (จัดไม่ได้)", subject_no_periods: "วิชาไม่มีจำนวนคาบ (ข้าม)", group_created: "สร้างกลุ่มที่ลงทะเบียนแต่ไม่มีในไฟล์",
   unavail_loaded: "อ่านเวลาไม่ว่าง", plan_loaded: "อ่านแผนการเรียน", weights_loaded: "ใช้น้ำหนักเงื่อนไขจากไฟล์", enroll_ok: "ตรวจการลงทะเบียน", enroll_differs: "นักเรียนเรียนต่างจากแผนกลุ่ม",
 };
+
+const TH_DAY = { mon: "จ.", tue: "อ.", wed: "พ.", thu: "พฤ.", fri: "ศ.", sat: "ส.", sun: "อา.", "จันทร์": "จ.", "อังคาร": "อ.", "พุธ": "พ.", "พฤหัสบดี": "พฤ.", "ศุกร์": "ศ.", "เสาร์": "ส.", "อาทิตย์": "อา." };
+const thaiDay = (d) => TH_DAY[String(d).trim().toLowerCase().slice(0, 3)] || TH_DAY[String(d).trim()] || String(d).slice(0, 3);
+/* hero grid = real occupancy per (day, period); also the upload target */
+function renderHeat(h, state) {
+  const grid = $("#herogrid"); if (!grid) return;
+  const P = h.periods, brk = new Set(h.breaks || []);
+  const total = Math.max(1, h.rooms_total || 1);   // shade = share of ALL rooms in use, so a tiny college looks as empty as it is
+  let html = `<span></span>` + Array.from({ length: P }, (_, p) => `<span class="hd">${p + 1}</span>`).join("");
+  let i = 0;
+  h.days.forEach((dn, d) => {
+    html += `<span class="dl">${esc(thaiDay(dn))}</span>`;
+    for (let p = 0; p < P; p++, i++) {
+      if (brk.has(p)) { html += `<span class="hc brk" style="--i:${i}" title="พัก"></span>`; continue; }
+      const n = h.rooms ? h.rooms[d][p] : 0, v = h.rooms ? (n ? Math.min(1, 0.16 + 0.84 * n / total) : 0) : 0;
+      html += `<span class="hc" style="--i:${i};--v:${v.toFixed(2)}" title="${esc(thaiDay(dn))} ${esc(h.times[p])} · ใช้ห้อง ${n}/${h.rooms_total}"></span>`;
+    }
+  });
+  grid.innerHTML = html;
+  grid.classList.toggle("busy", state === "busy");
+  if (state === "settle") { grid.classList.add("settle"); setTimeout(() => grid.classList.remove("settle"), 1800); }
+  $("#drop").classList.toggle("has-data", !!h.rooms || state === "busy");
+}
+async function loadHeat(state) { try { renderHeat(await api("/api/heat"), state); } catch { /* not logged in */ } }
+
+function setRing(pct, label) {
+  const arc = $("#ringarc"), C = 2 * Math.PI * 34;
+  arc.style.strokeDasharray = C.toFixed(1); arc.style.strokeDashoffset = (C * (1 - Math.max(0, Math.min(100, pct)) / 100)).toFixed(1);
+  $("#progpct").textContent = label ?? (pct ? pct + "%" : "–");
+}
 async function loadOverview() {
   let o; try { o = await api("/api/overview"); } catch { return; }
+  $("#howto").hidden = !!o.loaded; $("#tiles").hidden = !o.loaded;
   if (!o.loaded) {
-    ["courses", "teachers", "groups"].forEach((k) => ($("#s_" + k).textContent = "–"));
-    $("#progtext").textContent = "ยังไม่มีข้อมูล วางไฟล์ด้านล่างเพื่อเริ่ม"; setProg(0); $("#fixcard").hidden = true; $("#runline").innerHTML = ""; return;
+    ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = "–"));
+    $("#progtext").textContent = "ยังไม่มีข้อมูล"; setRing(0); $("#fixcard").hidden = true; $("#runline").innerHTML = "";
+    $("#herotitle").innerHTML = "ตารางสอนทั้งวิทยาลัย<br>จากไฟล์เดียว";
+    $("#herotext").textContent = "ลากไฟล์ข้อมูลมาวางบนตารางทางขวา ระบบอ่านไฟล์ เลือกครู จัดห้อง และตรวจให้ครบทุกคาบ ไม่ต้องแก้ข้อผิดพลาดเอง";
+    loadHeat(); return;
   }
-  $("#s_courses").textContent = o.summary.courses; $("#s_teachers").textContent = o.summary.teachers; $("#s_groups").textContent = o.summary.groups;
-  const cfg = o.config;
+  const s = o.summary, cfg = o.config;
+  $("#s_courses").textContent = s.courses; $("#s_teachers").textContent = s.teachers; $("#s_groups").textContent = s.groups; $("#s_rooms").textContent = s.rooms;
   $("#progtext").textContent = o.has_schedule
-    ? `จัดแล้ว ${o.pct}% (${o.placed}/${o.demand} คาบ) · ตาราง ${cfg.days} วัน/สัปดาห์ ${cfg.start}–${cfg.end} น.`
-    : `โหลดข้อมูลแล้ว ${o.demand} คาบ · ยังไม่ได้จัดตาราง`;
-  setProg(o.pct);
-  $("#runline").innerHTML = o.run
-    ? `<span class="pill ${o.run.ok ? "ok" : "bad"}">${o.run.ok ? "ผ่านการตรวจสอบ" : "ยังมีข้อขัดแย้ง"}</span><span class="pill ${o.run.conflicts ? "bad" : "ok"}">conflict ${o.run.conflicts}</span>${o.run.unplaced ? `<span class="pill warn">วางไม่ได้ ${o.run.unplaced} บล็อก</span>` : ""}<span class="muted">ใช้เวลา ${o.run.seconds}s</span><a class="btn sm" href="#schedule">ดูตาราง →</a>` : "";
+    ? `${o.placed.toLocaleString()} จาก ${o.demand.toLocaleString()} คาบ`
+    : `ข้อมูล ${o.demand.toLocaleString()} คาบ ยังไม่ได้จัดตาราง`;
+  setRing(o.pct);
+  const r = o.run;
+  if (o.has_schedule && r) {
+    const clean = r.ok && !r.unplaced;
+    $("#herotitle").innerHTML = clean ? "ตารางพร้อมใช้งาน<br>ไม่มีคาบชนกัน" : `จัดได้ ${o.pct}%<br>ที่เหลือมีสาเหตุบอกไว้`;
+    $("#herotext").textContent = clean
+      ? `วางครบ ${o.demand.toLocaleString()} คาบของ ${s.groups} กลุ่ม ตัวตรวจอิสระไม่พบคาบที่ชนกัน ใช้เวลาจัด ${r.seconds} วินาที`
+      : `มี ${r.unplaced} บล็อกที่ยังวางไม่ได้ ดูสาเหตุที่หน้าจัดตารางเรียน ตารางที่ได้ไม่มีคาบชนกัน`;
+    $("#runline").innerHTML = `<a class="btn primary" href="#schedule">เปิดตาราง</a><span class="pill ${r.ok ? "ok" : "bad"}">${r.ok ? "ผ่านการตรวจสอบ" : "ยังมีข้อขัดแย้ง"}</span><span class="pill ${r.conflicts ? "bad" : "ok"}">ชนกัน ${r.conflicts}</span>${r.unplaced ? `<span class="pill warn">วางไม่ได้ ${r.unplaced} บล็อก</span>` : ""}`;
+  } else {
+    $("#herotitle").innerHTML = "ข้อมูลพร้อมแล้ว<br>รอจัดตาราง"; $("#herotext").textContent = "โหลดข้อมูลแล้ว กดจัดตารางใหม่ได้ที่ ตั้งค่าขั้นสูง ในหน้าจัดตารางเรียน"; $("#runline").innerHTML = "";
+  }
   renderFixes(o.fixes);
+  loadHeat();
 }
-function setProg(p) { $("#progbar").style.width = p + "%"; $("#progpct").textContent = p ? p + "%" : ""; }
 function renderFixes(f) {
   const card = $("#fixcard");
   if (!f || !f.total) { card.hidden = true; return; }
-  card.hidden = false; $("#fixcount").textContent = f.total + " รายการ";
-  $("#fixlist").innerHTML = f.groups.map((g) => `<div class="fixrow"><span class="n">${g.count}</span><div>${esc(FIX_LABEL[g.kind] || g.kind)}<small>${g.examples.map(esc).join(" · ")}</small></div></div>`).join("");
+  card.hidden = false; $("#fixcount").textContent = f.total + " อย่าง";
+  $("#fixlist").innerHTML = f.groups.map((g) => `<div class="fixrow"><span class="n">${g.count > 1 ? g.count : "·"}</span><div>${esc(FIX_LABEL[g.kind] || g.kind)}<small>${g.examples.map(esc).join(" · ")}</small></div></div>`).join("");
 }
 
 /* upload: one step, then watch the job */
-async function sendFiles(files) {
+function sendFiles(files) {
   const fd = new FormData(); [...files].forEach((f) => fd.append("files", f));
   startWatch(api("/api/auto/import", { method: "POST", body: fd }));
 }
 function startWatch(promise) {
-  $("#job").hidden = false; setBar("#jbar", 3); $("#trace").innerHTML = '<li class="muted">กำลังอ่านไฟล์และปรับข้อมูล…</li>';
-  promise.then((r) => { renderFixes(r.fixes); $("#s_courses").textContent = r.summary.courses; $("#s_teachers").textContent = r.summary.teachers; $("#s_groups").textContent = r.summary.groups; watchJob(r.job_id, { bar: "#jbar", trace: "#trace", done: () => { toast("จัดตารางเสร็จแล้ว"); location.hash = "#schedule"; } }); })
-    .catch((e) => { $("#job").hidden = true; toast(e.message, 7000); });
+  $("#howto").hidden = true; $("#tiles").hidden = false;
+  $("#job").hidden = false; setBar("#jbar", 3); setSteps([], "starting"); $("#trace").innerHTML = '<li class="muted">กำลังอ่านไฟล์และปรับข้อมูล…</li>';
+  $("#herogrid").classList.add("busy"); $("#drop").classList.add("has-data");
+  promise.then((r) => {
+    renderFixes(r.fixes);
+    ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = r.summary[k] ?? "–"));
+    watchJob(r.job_id, { bar: "#jbar", trace: "#trace", steps: true, done: async () => { toast("จัดตารางเสร็จแล้ว"); await loadOverview(); loadHeat("settle"); setTimeout(() => { location.hash = "#schedule"; }, 1900); } });
+  }).catch((e) => { $("#job").hidden = true; $("#herogrid").classList.remove("busy"); toast(e.message, 8000); });
 }
 $("#files").addEventListener("change", (e) => { if (e.target.files.length) sendFiles(e.target.files); e.target.value = ""; });
+$("#pickfile").addEventListener("click", () => $("#files").click());
 const drop = $("#drop");
 ["dragover", "dragenter"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
 drop.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) sendFiles(e.dataTransfer.files); });
 $$("[data-sample]").forEach((b) => b.addEventListener("click", () => startWatch(api("/api/auto/sample/" + b.dataset.sample))));
 
-/* ---------- job polling (shared by overview + advanced) ---------- */
+/* ---------- job polling (shared by overview and advanced) ---------- */
 const STEP = { plan: "วางแผน", act: "ลงมือ", check: "ตรวจ" };
+const STEP_ORDER = ["read", "plan", "act", "check"];
 function setBar(sel_, pct) { $(sel_).style.width = pct + "%"; }
 function renderTrace(sel_, t) {
   const el = $(sel_);
-  el.innerHTML = t.length ? t.map((x) => `<li><span class="k">${STEP[x.step] || x.step}</span> ${esc(x.text)} <span class="muted mono">${x.t}s</span></li>`).join("") : '<li class="muted">รอเริ่ม…</li>';
+  el.innerHTML = t.length ? t.map((x) => `<li><span class="k">${STEP[x.step] || x.step}</span>${esc(x.text)} <span class="t">${x.t}s</span></li>`).join("") : '<li class="muted">รอเริ่ม…</li>';
   el.scrollTop = el.scrollHeight;
+}
+function setSteps(trace, status) {
+  let cur = 0;                                   // reading the file
+  if (status !== "starting") cur = Math.max(1, ...trace.map((x) => STEP_ORDER.indexOf(x.step)).filter((i) => i >= 0), 1);
+  $$("#steps li").forEach((li, i) => {
+    li.classList.toggle("done", status === "done" || i < cur);
+    li.classList.toggle("on", status !== "done" && i === cur);
+  });
 }
 function watchJob(id, ui) {
   curJob = id; $("#cancel").disabled = false; $("#go").disabled = true;
@@ -129,9 +200,11 @@ function watchJob(id, ui) {
     try {
       const j = await api("/api/jobs/" + id);
       renderTrace(ui.trace, j.trace);
+      if (ui.steps) setSteps(j.trace, j.status === "running" ? "running" : (j.status === "done" || j.run_id ? "done" : "running"));
       setBar(ui.bar, j.status === "running" ? Math.min(95, 100 * j.elapsed / (j.method === "compare" ? j.limit * 2 : j.limit * 1.1)) : 100);
       if (j.status === "running") { pollTimer = setTimeout(tick, 800); return; }
       $("#go").disabled = false; $("#cancel").disabled = true;
+      const g = $("#herogrid"); if (g) g.classList.remove("busy");
       if (j.status === "error") toast("เกิดข้อผิดพลาด: " + j.error, 8000);
       else if (j.status === "cancelled" && !j.run_id) toast("ยกเลิกแล้ว");
       else if (ui.done) ui.done();
@@ -140,23 +213,27 @@ function watchJob(id, ui) {
 }
 
 /* ---------- schedule page ---------- */
-function cellLines(c, vw) {
+function hueOf(s) { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return "h" + (h % 8); }
+function cellBlock(c, vw) {
   const a = vw === "group" ? c.teacher : c.group, b = vw === "room" ? c.teacher : c.room;
-  return `<span class="sm">${esc(c.code)}</span><span class="nm">${esc(c.subject)}</span><span class="sm">${esc(a)}</span><span class="sm">${esc(b)}</span>`;
+  return `<div class="blk"><span class="bcode">${esc(c.code)}</span><span class="bname">${esc(c.subject)}</span><span class="bmeta">${esc(a)}</span><span class="bmeta">${esc(b)}</span></div>`;
 }
 function renderGrid(g, target, vw, editable = false) {
   const brk = new Set(g.breaks || []);
   const una = new Set((g.unavailable || []).map((x) => x.join(",")));
-  let h =`<table class="tt"><colgroup><col style="width:78px"><col style="width:56px">${g.periods.map((_, i) => `<col${brk.has(i) ? ' style="width:46px"' : ""}>`).join("")}</colgroup>`;
-  h += `<tr><th class="day">วัน/คาบ<br>เรียน</th><th class="pre">ก่อน<br>คาบ<br>แรก</th>${g.periods.map((_, i) => { const [a, b] = g.times[i].split("-"); return `<th>- ${i + 1} -<br>${a}-<br>${b}</th>`; }).join("")}</tr>`;
+  let h = `<table class="tt"><colgroup><col style="width:96px"><col style="width:46px">${g.periods.map((_, i) => `<col${brk.has(i) ? ' style="width:44px"' : ""}>`).join("")}</colgroup>`;
+  h += `<tr><th class="day">วัน</th><th class="pre">ก่อน<br>คาบแรก</th>${g.periods.map((_, i) => {
+    const [a, b] = g.times[i].split("-");
+    return brk.has(i) ? `<th class="brkh"><span class="pn">พัก</span><span class="pt">${a}</span></th>` : `<th><span class="pn">${i + 1}</span><span class="pt">${a}–${b}</span></th>`;
+  }).join("")}</tr>`;
   g.days.forEach((dn, d) => {
-    h += `<tr><th class="day">วัน${esc(dn)}</th><td></td>`;
+    h += `<tr><td class="dn">${esc(dn)}</td><td></td>`;
     let p = 0;
     while (p < g.periods.length) {
       const c = g.cells[d][p];
       if (brk.has(p)) { h += `<td class="brk">พัก</td>`; p++; continue; }
       if (c) {
-        h += `<td class="cls" colspan="${c.length}" data-course="${esc(c.course_id)}" data-index="${c.index}" data-d="${d}" data-p="${p}"${editable ? ' draggable="true"' : ""}>${cellLines(c, vw)}</td>`;
+        h += `<td class="cls ${hueOf(c.subject)}" colspan="${c.length}" data-course="${esc(c.course_id)}" data-index="${c.index}" data-d="${d}" data-p="${p}"${editable ? ' draggable="true"' : ""}>${cellBlock(c, vw)}</td>`;
         p += c.length;
       } else { const u = una.has(d + "," + p); h += `<td class="${u ? "na" : ""}" data-d="${d}" data-p="${p}">${u ? "ไม่ว่าง" : ""}</td>`; p++; }
     }
@@ -166,7 +243,7 @@ function renderGrid(g, target, vw, editable = false) {
   if (editable && !target._wired) { wireEditing(target); target._wired = true; }
 }
 
-function editMsg(text, kind) { const m = $("#editmsg"); m.textContent = text; m.className = "mono " + (kind || ""); }
+function editMsg(text, kind) { const m = $("#editmsg"); m.textContent = text; m.className = kind || ""; }
 function clearSel(root) { sel = null; $$(".pick,.ok-slot", root).forEach((c) => c.classList.remove("pick", "ok-slot")); }
 async function selectUnit(td, root) {
   clearSel(root);
@@ -183,7 +260,7 @@ async function dropOn(td, root) {
   try {
     const r = await api("/api/edit/move", { json: { ...sel, day: +td.dataset.d, start: +td.dataset.p } });
     if (!r.ok) { editMsg(r.errors.join(" / "), "bad"); return; }
-    editMsg(r.conflicts ? `ย้ายแล้ว แต่ยังมี conflict ${r.conflicts}` : "ย้ายแล้ว ไม่มี conflict", r.conflicts ? "bad" : "good");
+    editMsg(r.conflicts ? `ย้ายแล้ว แต่ยังมีคาบชนกัน ${r.conflicts}` : "ย้ายแล้ว ไม่มีคาบชนกัน", r.conflicts ? "bad" : "good");
     clearSel(root); await loadSchedule();
   } catch (e) { editMsg(e.message, "bad"); }
 }
@@ -201,6 +278,11 @@ function wireEditing(root) {
 $("#undo").addEventListener("click", async () => {
   try { await api("/api/edit/undo", { method: "POST" }); editMsg("ย้อนกลับแล้ว", "good"); await loadSchedule(); } catch (e) { editMsg(e.message, "bad"); }
 });
+$("#printbtn").addEventListener("click", () => window.print());
+$$("#subnav button").forEach((b) => b.addEventListener("click", () => {
+  $$("#subnav button").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
+  ["grid", "report", "find", "settings"].forEach((s) => { const el = $("#sec-" + s); if (el) el.hidden = s !== b.dataset.s; });
+}));
 
 async function loadEntities() {
   const list = await api(`/api/entities?view=${view}`);
@@ -210,7 +292,7 @@ async function loadEntities() {
 async function loadGrid() {
   const g = await api(`/api/timetable?view=${view}&id=${encodeURIComponent(entId)}`);
   const name = ($("#ent").selectedOptions[0] || {}).textContent || "";
-  $("#gridhead").textContent = `ตารางสอน ${{ group: "กลุ่มเรียน", teacher: "ครู", room: "ห้อง" }[view]}: ${name}`;
+  $("#gridhead").textContent = `ตารางสอน${{ group: "กลุ่มเรียน", teacher: "ครู", room: "ห้อง" }[view]} ${name}`;
   renderGrid(g, $("#grid"), view, me.role === "admin");
   $("#xpdf").href = `/api/export/pdf?view=${view}&id=${encodeURIComponent(entId)}`;
   $("#xpdfall").href = `/api/export/pdf?view=${view}`;
@@ -221,17 +303,25 @@ async function loadSchedule() {
   try { $("#xofficial").hidden = !(await api("/api/status")).official; } catch { /* ignore */ }
   $("#noschedule").hidden = true; $("#schedbody").hidden = false;
   const m = rep.metrics, v = rep.verification;
+  const full = m.placed_periods >= m.demand_periods;
+  $("#sum").innerHTML = [
+    v.conflicts ? ["bad", "!", `พบคาบชนกัน ${v.conflicts} จุด`, "ดูรายละเอียดที่หมวดรายงาน"] : ["", "✓", "ไม่มีคาบชนกัน", `ตัวตรวจอิสระผ่านทุกข้อ (${v.checks.length - 1} ข้อ)`],
+    full ? ["", "✓", `วางครบ ${m.demand_periods.toLocaleString()} คาบ`, "ทุกวิชามีคาบครบตามหลักสูตร"] : ["warn", "!", `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ`, "ที่เหลือมีสาเหตุบอกไว้ในหมวดรายงาน"],
+    ["", "⏱", m.latest_end ? `เลิกช้าสุด ${m.latest_end} น.` : "เลิกช้าสุด –", m.late_group_days ? `${m.late_group_days} วันเรียนของกลุ่มเลิกหลัง 16:00${m.late_forced_min ? " (เลี่ยงไม่ได้อย่างน้อย " + m.late_forced_min + ")" : ""}` : "ไม่มีวันเรียนที่เลิกหลัง 16:00"],
+  ].map(([c, ic, t, s]) => `<div class="sumi ${c}"><i>${ic}</i><div><b>${esc(t)}</b><span>${esc(s)}</span></div></div>`).join("");
   $("#vstats").innerHTML = [
-    [v.conflicts, "conflict", v.conflicts ? "bad" : "ok"], [`${m.placed_periods}/${m.demand_periods}`, "คาบที่วางได้", m.placed_periods < m.demand_periods ? "bad" : "ok"],
+    [v.conflicts, "คาบที่ชนกัน", v.conflicts ? "bad" : "ok"],
+    [`${m.placed_periods}/${m.demand_periods}`, "คาบที่วางได้", m.placed_periods < m.demand_periods ? "bad" : "ok"],
     [m.room_utilization_pct + "%", "อัตราใช้ห้อง"], [m.idle_periods, "คาบว่างของกลุ่มรวม"],
-    [`${m.late_group_days}/${m.group_days}`, m.late_forced_min ? `วันเรียนที่เลิกดึก (เลี่ยงไม่ได้ ≥ ${m.late_forced_min})` : "วันเรียนที่เลิกดึก (หลัง 16:00)"], [m.avg_teacher_per_day, "คาบ/วัน ครูเฉลี่ย"], [rep.run.seconds + "s", "เวลาคำนวณ"],
-  ].map(([b, k, c]) => `<div class="stat"><b ${c ? `class="pill ${c}" style="font-size:20px;padding:0 8px"` : ""}>${esc(b)}</b><small>${k}</small></div>`).join("");
+    [`${m.late_group_days}/${m.group_days}`, m.late_forced_min ? `วันที่เลิกดึก (เลี่ยงไม่ได้อย่างน้อย ${m.late_forced_min})` : "วันที่เลิกหลัง 16:00"],
+    [m.avg_teacher_per_day, "คาบ/วัน ครูเฉลี่ย"], [rep.run.seconds + " วิ", "เวลาคำนวณ"],
+  ].map(([b, k, c]) => `<div class="kpi ${c || ""}"><b>${esc(b)}</b><span>${k}</span></div>`).join("");
   $("#checks").innerHTML = v.checks.map((c) => `<div class="check"><span class="pill ${c.ok ? "ok" : "bad"}">${c.ok ? "ผ่าน" : c.count}</span><span>${esc(c.label)}</span></div>` +
     (c.ok ? "" : `<details open><summary>รายละเอียด</summary>${c.details.slice(0, 8).map((d) => `<div>${esc(d)}</div>`).join("")}</details>`)).join("");
-  $("#unplaced").innerHTML = rep.unplaced.length ? `<h3 class="sub" style="margin-top:12px">วางไม่ได้ ${rep.unplaced.length} บล็อก (พร้อมสาเหตุ)</h3>` +
+  $("#unplaced").innerHTML = rep.unplaced.length ? `<h4 style="margin:14px 0 8px">วางไม่ได้ ${rep.unplaced.length} บล็อก พร้อมสาเหตุ</h4>` +
     rep.unplaced.slice(0, 20).map((u) => `<div class="msg w"><b>${esc(u.subject)}</b> · ${esc(u.group)} · ${esc(u.teacher)} · ${u.length} คาบ<small>${esc(u.reasons.join(" / "))}</small></div>`).join("") : "";
-  $("#roomutil").innerHTML = m.rooms.slice(0, 12).map((r) => `<div class="hbar"><span>${esc(r.name)}</span><div class="bar"><i style="width:${r.pct}%"></i></div><span class="mono">${r.pct}%</span></div>`).join("")
-    + (m.rooms.length > 12 ? `<p class="note">แสดง 12 ห้องที่ใช้มากที่สุดจาก ${m.rooms.length}</p>` : "");
+  $("#roomutil").innerHTML = m.rooms.slice(0, 12).map((r) => `<div class="hbar"><span>${esc(r.name)}</span><div class="bar2"><i style="width:${r.pct}%"></i></div><span>${r.pct}%</span></div>`).join("")
+    + (m.rooms.length > 12 ? `<p class="muted" style="font-size:13px">แสดง 12 ห้องที่ใช้มากที่สุดจาก ${m.rooms.length}</p>` : "");
   $("#teachload").innerHTML = `<table><tr><th>ครู</th><th>คาบ/สัปดาห์</th><th>วันที่สอน</th><th>คาบ/วัน</th></tr>` +
     m.teachers.slice(0, 200).map((t) => `<tr><td>${esc(t.name)}</td><td class="mono">${t.periods}</td><td class="mono">${t.days}</td><td class="mono">${t.avg_per_day}</td></tr>`).join("") + "</table>";
   renderCompare(rep.comparison);
@@ -246,8 +336,8 @@ async function doSearch() {
   try {
     const rows = await api("/api/search?q=" + encodeURIComponent($("#q").value));
     $("#qres").innerHTML = rows.length ? `<table><tr><th>วัน</th><th>คาบ</th><th>วิชา</th><th>กลุ่ม</th><th>ครู</th><th>ห้อง</th></tr>` +
-      rows.map((r) => `<tr><td>${esc(r["วัน"])}</td><td class="mono">${r["คาบเริ่ม"]}-${r["คาบสุดท้าย"]}</td><td>${esc(r["วิชา"])}</td><td>${esc(r["กลุ่มเรียน"])}</td><td>${esc(r["ครู"])}</td><td>${esc(r["ห้อง"])}</td></tr>`).join("") + "</table>"
-      : '<p class="note">ไม่พบรายการ</p>';
+      rows.map((r) => `<tr><td>${esc(r["วัน"])}</td><td class="mono">${r["คาบเริ่ม"]}–${r["คาบสุดท้าย"]}</td><td>${esc(r["วิชา"])}</td><td>${esc(r["กลุ่มเรียน"])}</td><td>${esc(r["ครู"])}</td><td>${esc(r["ห้อง"])}</td></tr>`).join("") + "</table>"
+      : '<p class="muted">ไม่พบรายการ</p>';
   } catch { /* ignore */ }
 }
 $("#ai_explain").addEventListener("click", async () => {
@@ -258,7 +348,7 @@ async function studentLookup() {
   const id = $("#sid").value.trim(); if (!id) return;
   try {
     const r = await api("/api/student/" + encodeURIComponent(id));
-    $("#sres").innerHTML = `<h3 class="sub">${esc(r.student.name)} · กลุ่ม ${esc(r.group)}</h3><div class="tablewrap" id="sgrid"></div>`;
+    $("#sres").innerHTML = `<h4 style="margin-bottom:10px">${esc(r.student.name)} <span class="muted">กลุ่ม ${esc(r.group)}</span></h4><div class="board" style="margin:0"><div class="tablewrap" id="sgrid"></div></div>`;
     renderGrid(r.grid, $("#sgrid"), "group");
   } catch (e) { $("#sres").innerHTML = `<div class="msg">${esc(e.message)}</div>`; }
 }
@@ -275,9 +365,9 @@ $("#go").addEventListener("click", async () => {
 $("#cancel").addEventListener("click", async () => { if (curJob) { try { await api(`/api/jobs/${curJob}/cancel`, { method: "POST" }); toast("กำลังยกเลิก…"); } catch (e) { toast(e.message); } } });
 function renderCompare(list) {
   const NAME = { greedy: "Greedy (baseline)", ga: "Genetic Algorithm", cpsat: "CP-SAT" };
-  $("#compare").innerHTML = list && list.length > 1 ? `<table><tr><th>วิธี</th><th>วางได้</th><th>Conflict</th><th>โทษ soft</th><th>เวลา</th></tr>` +
+  $("#compare").innerHTML = list && list.length > 1 ? `<table><tr><th>วิธี</th><th>วางได้</th><th>ชนกัน</th><th>โทษ soft</th><th>เวลา</th></tr>` +
     list.map((c) => `<tr><td>${NAME[c.method] || c.method}</td><td class="mono">${c.placed}/${c.demand}</td><td><span class="pill ${c.conflicts ? "bad" : "ok"}">${c.conflicts}</span></td><td class="mono">${c.soft}</td><td class="mono">${c.seconds}s</td></tr>`).join("") + "</table>"
-    : '<p class="note" style="margin:0">รันแบบ “เทียบทุกวิธี” เพื่อดูตารางนี้</p>';
+    : '<p class="muted" style="margin:0">เลือกวิธี “เทียบทุกวิธี” แล้วจัดตารางใหม่ เพื่อดูตารางนี้</p>';
 }
 async function loadRules() {
   try {
@@ -298,10 +388,10 @@ $("#ai_go").addEventListener("click", async () => {
   try {
     const r = await api("/api/assistant/propose", { json: { text: $("#ai_text").value } });
     window._aiActions = r.actions;
-    out.innerHTML = `<p class="note" style="margin:0 0 6px">โหมด: ${esc(r.mode)} · ตรวจกับข้อมูลจริงแล้ว ยังไม่ได้ใช้จนกว่าจะกดยืนยัน</p>` +
-      r.actions.map((a, i) => `<label style="display:flex;gap:8px;align-items:center;color:var(--fg);font-size:13px"><input type="checkbox" data-i="${i}" checked> ${esc(a.text)}</label>`).join("") +
+    out.innerHTML = `<p class="muted" style="margin:0 0 6px;font-size:13px">โหมด: ${esc(r.mode)} · ตรวจกับข้อมูลจริงแล้ว ยังไม่ได้ใช้จนกว่าจะกดยืนยัน</p>` +
+      r.actions.map((a, i) => `<label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" data-i="${i}" checked> ${esc(a.text)}</label>`).join("") +
       r.rejected.map((x) => `<div class="msg w">${esc(x.error)}</div>`).join("") +
-      (r.actions.length ? '<button class="btn primary sm" id="ai_apply" style="margin-top:8px">ใช้เงื่อนไขที่เลือก</button>' : "");
+      (r.actions.length ? '<button class="btn primary sm" id="ai_apply" type="button" style="margin-top:8px">ใช้เงื่อนไขที่เลือก</button>' : "");
     const b = $("#ai_apply");
     if (b) b.addEventListener("click", async () => {
       const chosen = $$("#ai_out input[type=checkbox]").filter((c) => c.checked).map((c) => window._aiActions[+c.dataset.i]);

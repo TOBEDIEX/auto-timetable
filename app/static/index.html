@@ -3,173 +3,215 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>จัดตารางสอนอัตโนมัติ</title>
+<meta name="color-scheme" content="light dark">
+<title>ตารางสอนอัตโนมัติ</title>
+<link rel="preload" href="/static/fonts/IBMPlexSansThai-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/BaiJamjuree-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
 
-<!-- ============ LOGIN ============ -->
-<div id="login" class="loginbox" hidden>
-  <form id="loginform" class="card">
-    <div class="brand big"><span class="logo" aria-hidden="true">📅</span><div><b>จัดตารางสอนอัตโนมัติ</b><small>Auto Timetable</small></div></div>
+<!-- ============ เข้าสู่ระบบ ============ -->
+<div id="login" class="entry" hidden>
+  <section class="entry-art" aria-hidden="true">
+    <div class="art-grid" id="artgrid"></div>
+    <p class="art-line">ห้องเรียน ครู และกลุ่มเรียน<br>ไม่ชนกัน ตั้งแต่ครั้งแรก</p>
+  </section>
+  <form id="loginform" class="entry-form">
+    <div class="brand lg"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><use href="#i-mark"/></svg><span>ตารางสอน<small>อัตโนมัติ</small></span></div>
+    <h1>เข้าสู่ระบบ</h1>
     <label for="lu">ชื่อผู้ใช้</label><input id="lu" autocomplete="username" required>
     <label for="lp">รหัสผ่าน</label><input id="lp" type="password" autocomplete="current-password" required>
     <div id="lerr" class="msg" hidden></div>
     <button class="btn primary block">เข้าสู่ระบบ</button>
-    <p class="note">บัญชีทดสอบ: <span class="mono">admin / admin1234</span> · <span class="mono">teacher / teacher1234</span> · <span class="mono">student / student1234</span> (ดูอย่างเดียว)</p>
+    <dl class="accounts">
+      <dt>ผู้ดูแล</dt><dd>admin / admin1234</dd>
+      <dt>ครู</dt><dd>teacher / teacher1234</dd>
+      <dt>นักเรียน</dt><dd>student / student1234</dd>
+    </dl>
   </form>
 </div>
 
-<!-- ============ APP SHELL ============ -->
-<div id="app" class="shell" hidden>
-  <aside class="side" id="side">
-    <div class="brand"><span class="logo" aria-hidden="true">📅</span><div><b>จัดตารางสอน</b><small>อัตโนมัติ</small></div></div>
+<!-- ชุดไอคอน -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-mark" viewBox="0 0 32 32"><rect x="2" y="2" width="12" height="12" rx="3" fill="var(--brand)"/><rect x="18" y="2" width="12" height="12" rx="3" fill="var(--h2)"/><rect x="2" y="18" width="12" height="12" rx="3" fill="var(--h4)"/><rect x="18" y="18" width="12" height="12" rx="3" fill="var(--ink)"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 16V5m0 0-4.5 4.5M12 5l4.5 4.5M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z" fill="currentColor"/></symbol>
+  <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5a1 1 0 0 1-1 1h-2M7 14h10v6H7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+</svg>
+
+<!-- ============ ตัวระบบ ============ -->
+<div id="app" hidden>
+  <header class="bar">
+    <a class="brand" href="#overview"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><use href="#i-mark"/></svg><span>ตารางสอน<small>อัตโนมัติ</small></span></a>
+    <button class="iconbtn menu" id="burger" aria-label="เปิดเมนู" aria-expanded="false"><svg width="20" height="20"><use href="#i-menu"/></svg></button>
     <nav id="nav" aria-label="เมนูหลัก">
-      <small class="navhead">เมนู</small>
-      <a href="#overview" data-t="overview"><span class="ico">▦</span> ภาพรวม</a>
-      <a href="#schedule" data-t="schedule"><span class="ico">▤</span> จัดตารางเรียน</a>
-      <a href="#manual" data-t="manual"><span class="ico">?</span> คู่มือการใช้งาน</a>
+      <a href="#overview" data-t="overview">ภาพรวม</a>
+      <a href="#schedule" data-t="schedule">จัดตารางเรียน</a>
+      <a href="#manual" data-t="manual">คู่มือการใช้งาน</a>
     </nav>
-    <div class="who">
-      <div class="avatar" id="avatar">A</div>
-      <div class="whoinfo"><b id="whoname">admin</b><small id="whorole"></small></div>
-      <button class="link" id="logout" title="ออกจากระบบ">ออก</button>
+    <div class="bar-right">
+      <button class="iconbtn" id="themebtn" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง"><svg width="18" height="18"><use href="#i-moon"/></svg></button>
+      <div class="who"><span class="avatar" id="avatar">A</span><span class="whoinfo"><b id="whoname">admin</b><small id="whorole"></small></span><button class="link" id="logout">ออกจากระบบ</button></div>
     </div>
-  </aside>
+  </header>
+  <h1 id="pagetitle" class="sr">ภาพรวม</h1>
+  <div id="toast" class="toast" role="status" hidden></div>
 
-  <div class="main">
-    <header class="top">
-      <button class="iconbtn" id="burger" aria-label="เปิดเมนู">☰</button>
-      <h1 id="pagetitle">ภาพรวม</h1>
-      <span class="spacer"></span>
-      <button class="iconbtn" id="themebtn" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง">☾</button>
-    </header>
-    <div id="toast" class="toast" hidden></div>
-
+  <main>
     <!-- ============ ภาพรวม ============ -->
     <section id="overview" class="page">
-      <div class="stat3">
-        <div class="stat"><span class="sico">🎓</span><div><b id="s_courses">–</b><small>รายวิชาทั้งหมด</small></div></div>
-        <div class="stat"><span class="sico">👤</span><div><b id="s_teachers">–</b><small>ครูผู้สอนทั้งหมด</small></div></div>
-        <div class="stat"><span class="sico">👥</span><div><b id="s_groups">–</b><small>กลุ่มเรียนทั้งหมด</small></div></div>
-      </div>
-
-      <div class="card">
-        <div class="cardhead">ความคืบหน้าการจัดตาราง</div>
-        <div class="cardbody">
-          <p id="progtext" class="muted">ยังไม่มีข้อมูล วางไฟล์ด้านล่างเพื่อเริ่ม</p>
-          <div class="bar big"><i id="progbar" style="width:0"><span id="progpct"></span></i></div>
-          <p class="row" style="margin-top:10px" id="runline"></p>
+      <div class="hero">
+        <div class="hero-copy">
+          <h2 id="herotitle">ตารางสอนทั้งวิทยาลัย<br>จากไฟล์เดียว</h2>
+          <p id="herotext">ลากไฟล์ข้อมูลมาวางบนตารางทางขวา ระบบจะอ่านไฟล์ เลือกครู จัดห้อง และตรวจให้ครบทุกคาบ โดยไม่ต้องแก้ข้อผิดพลาดเอง</p>
+          <div class="hero-actions admin-only">
+            <button class="btn primary big" id="pickfile" type="button"><svg width="20" height="20"><use href="#i-up"/></svg>เลือกไฟล์</button>
+          </div>
+          <p class="hero-sample admin-only"><span>ลองกับข้อมูลตัวอย่าง</span><button class="chip" data-sample="small">เล็ก</button><button class="chip" data-sample="medium">กลาง</button><button class="chip" data-sample="large">ใหญ่</button></p>
+          <div class="runline" id="runline"></div>
         </div>
-      </div>
-
-      <div class="card admin-only">
-        <div class="cardhead">เริ่มจัดตาราง</div>
-        <div class="cardbody">
-          <label class="drop" id="drop" for="files">
-            <span class="dropico">⬆</span>
-            <b>วางไฟล์ที่นี่ หรือกดเลือกไฟล์</b>
-            <span class="muted">Excel / CSV / JSON ไฟล์เดียวหรือหลายไฟล์ ระบบอ่าน แปลง เติมค่าที่ขาด และจัดตารางให้เองทั้งหมด</span>
+        <div class="hero-board">
+          <label class="drop" id="drop" for="files" tabindex="-1">
+            <div class="hg" id="herogrid" role="img" aria-label="ความหนาแน่นการใช้ห้องตามวันและคาบ"></div>
+            <span class="drop-hint admin-only"><svg width="20" height="20"><use href="#i-up"/></svg><b>วางไฟล์ที่นี่</b><span>Excel · CSV · JSON หลายไฟล์พร้อมกันได้</span></span>
           </label>
           <input id="files" type="file" multiple accept=".csv,.xlsx,.xlsm,.json,.tsv,.txt" hidden>
-          <div class="row" style="margin-top:10px">
-            <span class="muted">ยังไม่มีไฟล์? ลองข้อมูลตัวอย่าง:</span>
-            <button class="btn sm" data-sample="small">เล็ก</button>
-            <button class="btn sm" data-sample="medium">กลาง</button>
-            <button class="btn sm" data-sample="large">ใหญ่</button>
-            <a class="btn sm" href="/api/template/xlsx">⬇ แม่แบบ Excel</a>
-            <a class="btn sm" href="/api/template/official" title="ตัวอย่าง 7 ไฟล์ CSV ตามรูปแบบของกรรมการ (ข้อมูลสมมติ)">⬇ ตัวอย่าง CSV 7 ไฟล์ (กรรมการ)</a>
-          </div>
-          <div id="job" class="job" hidden>
-            <div class="bar"><i id="jbar" style="width:0"></i></div>
-            <ol class="trace" id="trace"></ol>
-          </div>
+          <p class="legend"><span><i class="lg0"></i>ว่าง</span><span><i class="lg1"></i>ใช้ห้องปานกลาง</span><span><i class="lg2"></i>แน่น</span><span><i class="lgb"></i>พัก</span></p>
         </div>
       </div>
 
-      <div class="card" id="fixcard" hidden>
-        <div class="cardhead">ระบบปรับข้อมูลให้อัตโนมัติ <span class="pill" id="fixcount"></span></div>
-        <div class="cardbody">
-          <p class="muted" style="margin-top:0">ไม่ต้องแก้อะไร รายการนี้ไว้ดูว่าระบบเติม/แปลงอะไรให้บ้าง</p>
-          <div id="fixlist"></div>
-        </div>
+      <div id="job" class="job" hidden>
+        <ol class="steps" id="steps">
+          <li data-s="read"><i></i>อ่านไฟล์</li>
+          <li data-s="plan"><i></i>วางแผน</li>
+          <li data-s="act"><i></i>จัดตาราง</li>
+          <li data-s="check"><i></i>ตรวจสอบ</li>
+        </ol>
+        <div class="bar2"><i id="jbar" style="width:0"></i></div>
+        <details class="trace-wrap"><summary>ดูรายละเอียดการทำงาน</summary><ol class="trace" id="trace"></ol></details>
       </div>
+
+      <section class="howto" id="howto">
+        <h3>ใช้งานง่าย 3 ขั้น</h3>
+        <ol>
+          <li><span class="hn">1</span><div><b>วางไฟล์ข้อมูล</b><p>รายวิชา ครู ห้อง กลุ่มเรียน ตามไฟล์ที่วิทยาลัยมี ไม่ต้องจัดรูปแบบใหม่</p></div></li>
+          <li><span class="hn">2</span><div><b>ระบบจัดให้เอง</b><p>เลือกครู จัดห้อง และเรียงคาบ ไม่ให้ครู ห้อง หรือกลุ่มเรียนชนกัน</p></div></li>
+          <li><span class="hn">3</span><div><b>ตรวจและส่งออก</b><p>ดูตารางตามกลุ่ม ครู หรือห้อง ย้ายด้วยมือได้ แล้วส่งออก PDF หรือ Excel</p></div></li>
+        </ol>
+      </section>
+
+      <div class="tiles" id="tiles" hidden>
+        <div class="tile prog">
+          <div class="ring-wrap"><svg class="ring" viewBox="0 0 80 80" aria-hidden="true"><circle class="ring-bg" cx="40" cy="40" r="34"/><circle class="ring-arc" id="ringarc" cx="40" cy="40" r="34" stroke-dasharray="213.6" stroke-dashoffset="213.6"/></svg><b class="ring-n" id="progpct">–</b></div>
+          <div><b>วางตารางได้</b><span id="progtext" class="muted">ยังไม่มีข้อมูล</span></div>
+        </div>
+        <div class="tile"><b id="s_groups">–</b><span>กลุ่มเรียน</span></div>
+        <div class="tile"><b id="s_courses">–</b><span>รายวิชา</span></div>
+        <div class="tile"><b id="s_teachers">–</b><span>ครู</span></div>
+        <div class="tile"><b id="s_rooms">–</b><span>ห้อง</span></div>
+      </div>
+
+      <details class="fixes" id="fixcard" hidden>
+        <summary><span>ระบบปรับข้อมูลให้เอง <span class="pill" id="fixcount"></span></span><span class="muted">ดูรายละเอียด</span></summary>
+        <div id="fixlist"></div>
+      </details>
     </section>
 
     <!-- ============ จัดตารางเรียน ============ -->
     <section id="schedule" class="page" hidden>
-      <div id="noschedule" class="card" hidden><div class="cardbody">ยังไม่มีตารางสอน ไปที่ <a href="#overview">ภาพรวม</a> แล้ววางไฟล์ข้อมูล</div></div>
+      <div id="noschedule" class="empty" hidden>
+        <h2>ยังไม่มีตารางสอน</h2>
+        <p>วางไฟล์ข้อมูลที่หน้า <a href="#overview">ภาพรวม</a> แล้วตารางจะมาปรากฏที่นี่</p>
+      </div>
       <div id="schedbody" hidden>
-        <div class="stats" id="vstats"></div>
+        <div class="sum" id="sum"></div>
+        <div class="subnav" id="subnav" role="tablist" aria-label="หมวดในหน้านี้">
+          <button role="tab" data-s="grid" aria-selected="true">ตารางสอน</button>
+          <button role="tab" data-s="report" aria-selected="false">รายงาน</button>
+          <button role="tab" data-s="find" aria-selected="false">ค้นหา</button>
+          <button role="tab" data-s="settings" aria-selected="false" class="admin-only">จัดตารางใหม่</button>
+        </div>
 
-        <div class="toolbar">
-          <div class="seg" id="vm" role="group" aria-label="มุมมอง">
-            <button data-v="group" aria-pressed="true">กลุ่มเรียน</button>
-            <button data-v="teacher" aria-pressed="false">ครู</button>
-            <button data-v="room" aria-pressed="false">ห้อง</button>
+        <div id="sec-grid">
+          <div class="toolbar">
+            <div class="seg" id="vm" role="group" aria-label="มุมมอง">
+              <button data-v="group" aria-pressed="true">กลุ่มเรียน</button>
+              <button data-v="teacher" aria-pressed="false">ครู</button>
+              <button data-v="room" aria-pressed="false">ห้อง</button>
+            </div>
+            <select id="ent" aria-label="เลือกรายการ"></select>
+            <span class="spacer"></span>
+            <div class="row">
+              <a class="btn primary" id="xofficial" href="/api/export/official" hidden title="ไฟล์ output.csv ตามรูปแบบของกรรมการ">output.csv</a>
+              <a class="btn" id="xpdf" href="#">PDF</a><a class="btn" id="xpdfall" href="#">PDF ทั้งหมด</a>
+              <a class="btn" href="/api/export/xlsx">Excel</a><a class="btn" href="/api/export/csv">CSV</a>
+              <button class="btn" id="printbtn" type="button"><svg width="17" height="17"><use href="#i-print"/></svg>พิมพ์</button>
+            </div>
           </div>
-          <select id="ent" aria-label="เลือกรายการ"></select>
-          <span class="spacer"></span>
-          <div class="row">
-            <a class="btn sm" id="xpdf" href="#">PDF</a><a class="btn sm" id="xpdfall" href="#">PDF ทั้งหมด</a>
-            <a class="btn sm" href="/api/export/xlsx">Excel</a><a class="btn sm" href="/api/export/csv">CSV</a>
-            <a class="btn sm primary" id="xofficial" href="/api/export/official" hidden title="ไฟล์ output.csv ตามรูปแบบของกรรมการ">output.csv (รูปแบบกรรมการ)</a>
+          <p class="editbar admin-only">คลิกหรือลากบล็อกวิชาเพื่อย้าย ช่องที่ย้ายได้จะเป็นสีเขียว
+            <button class="btn sm" id="undo" type="button">ย้อนกลับ</button> <span id="editmsg"></span></p>
+          <div class="board">
+            <div class="board-head" id="gridhead"></div>
+            <div class="tablewrap" id="grid"></div>
           </div>
         </div>
-        <p class="note admin-only" style="margin:6px 0">คลิก (หรือลาก) บล็อกวิชาเพื่อย้าย ช่องที่ย้ายได้จะเป็นสีเขียว ระบบตรวจกติกาให้ทุกครั้ง
-          <button class="btn sm" id="undo">↶ ย้อนกลับ</button> <span id="editmsg" class="mono"></span></p>
 
-        <div class="card flush"><div class="gridhead" id="gridhead"></div><div class="tablewrap" id="grid"></div></div>
-
-        <div class="grid2">
-          <div class="card"><div class="cardhead">ผลตรวจสอบ (ตัวตรวจอิสระ)</div><div class="cardbody">
-            <div id="checks"></div><div id="unplaced"></div>
-            <button class="btn sm" id="ai_explain">อธิบายผลด้วย AI</button>
-            <pre id="ai_explain_out" class="explain"></pre></div></div>
-          <div class="card"><div class="cardhead">ค้นหา</div><div class="cardbody">
-            <input id="q" type="search" placeholder="ค้นหาวิชา ครู ห้อง หรือวัน" aria-label="ค้นหา">
-            <div class="tablewrap" id="qres" style="margin-top:8px;max-height:280px;overflow:auto"></div></div></div>
-        </div>
-        <div class="grid2">
-          <div class="card"><div class="cardhead">อัตราการใช้ห้อง</div><div class="cardbody" id="roomutil"></div></div>
-          <div class="card"><div class="cardhead">ภาระครู</div><div class="cardbody tablewrap" id="teachload" style="max-height:320px;overflow:auto"></div></div>
+        <div id="sec-report" hidden>
+          <div class="kpis" id="vstats"></div>
+          <div class="two">
+            <section class="panel"><h3>ผลตรวจสอบ</h3>
+              <div id="checks"></div><div id="unplaced"></div>
+              <button class="btn sm" id="ai_explain" type="button">อธิบายผลเป็นภาษาคน</button>
+              <pre id="ai_explain_out" class="explain"></pre></section>
+            <section class="panel"><h3>อัตราการใช้ห้อง</h3><div id="roomutil"></div></section>
+          </div>
+          <section class="panel"><h3>ภาระของครูแต่ละคน</h3><div class="tablewrap" id="teachload" style="max-height:420px;overflow:auto"></div></section>
         </div>
 
-        <details class="card admin-only" id="adv">
-          <summary class="cardhead">ตั้งค่าขั้นสูง (ไม่จำเป็นต้องใช้)</summary>
-          <div class="cardbody">
-            <div class="grid2">
+        <div id="sec-find" hidden>
+          <div class="two">
+            <section class="panel"><h3>ค้นหารายการสอน</h3>
+              <input id="q" type="search" placeholder="พิมพ์ชื่อวิชา ครู ห้อง หรือวัน" aria-label="ค้นหา">
+              <div class="tablewrap" id="qres" style="margin-top:12px;max-height:420px;overflow:auto"></div></section>
+            <section class="panel"><h3>ดูตารางด้วยรหัสนักเรียน</h3>
+              <div class="row"><input id="sid" placeholder="รหัสนักเรียน" style="flex:1;min-width:0"><button class="btn primary" id="sgo" type="button">ดูตาราง</button></div>
+              <div id="sres" style="margin-top:14px"></div></section>
+          </div>
+        </div>
+
+        <div id="sec-settings" hidden class="admin-only">
+          <section class="panel adv" id="adv">
+            <div class="two">
               <div>
-                <div class="field"><label for="alg">วิธีจัด</label>
-                  <select id="alg"><option value="cpsat">CP-SAT (แนะนำ)</option><option value="compare">เทียบทุกวิธี (greedy, GA, CP-SAT)</option><option value="ga">Genetic Algorithm</option><option value="greedy">Greedy (baseline)</option></select></div>
+                <h3>จัดตารางใหม่</h3>
                 <div class="field"><label for="quality">ความละเอียด (ยิ่งนาน ตารางยิ่งโปร่งและเลิกเร็วขึ้น)</label>
                   <select id="quality"><option value="fast">เร็ว (เวลา ½ เท่า)</option><option value="normal" selected>ปกติ</option><option value="best">ละเอียด (เวลา 3 เท่า)</option></select></div>
-                <div class="field"><label for="seed">Seed</label><input id="seed" type="number" value="42"></div>
-                <div class="field"><label for="tl">เวลาจำกัด (วินาที, เว้นว่าง = อัตโนมัติ)</label><input id="tl" type="number" min="2" max="300" placeholder="อัตโนมัติ"></div>
-                <div class="field"><label><input id="det" type="checkbox"> ทำซ้ำได้แน่นอน (1 เธรด ช้ากว่า)</label></div>
-                <div class="row"><button class="btn primary" id="go">▶ จัดตารางใหม่</button><button class="btn" id="cancel" disabled>ยกเลิก</button></div>
-                <div class="bar" style="margin-top:10px"><i id="jbar2" style="width:0"></i></div>
+                <div class="field"><label for="alg">วิธีจัด</label>
+                  <select id="alg"><option value="cpsat">CP-SAT (แนะนำ)</option><option value="compare">เทียบทุกวิธี (greedy, GA, CP-SAT)</option><option value="ga">Genetic Algorithm</option><option value="greedy">Greedy (baseline)</option></select></div>
+                <div class="field"><label for="seed">Seed (เลขเดิมได้ผลเดิม)</label><input id="seed" type="number" value="42"></div>
+                <div class="field"><label for="tl">เวลาจำกัด (วินาที เว้นว่างให้ระบบเลือก)</label><input id="tl" type="number" min="2" max="600" placeholder="อัตโนมัติ"></div>
+                <div class="field check"><label><input id="det" type="checkbox"> ทำซ้ำได้แน่นอน (ช้ากว่า)</label></div>
+                <div class="row"><button class="btn primary" id="go" type="button">จัดตารางใหม่</button><button class="btn" id="cancel" type="button" disabled>ยกเลิก</button></div>
+                <div class="bar2" style="margin-top:14px"><i id="jbar2" style="width:0"></i></div>
                 <ol class="trace" id="trace2"></ol>
               </div>
               <div>
-                <h3 class="sub">น้ำหนักเงื่อนไขเสริม</h3>
+                <h3>น้ำหนักเงื่อนไขเสริม</h3>
                 <ul class="rules" id="softlist"></ul>
-                <button class="btn sm" id="saverules">บันทึกน้ำหนัก</button>
-                <h3 class="sub" style="margin-top:16px">เงื่อนไขบังคับ (ผิดไม่ได้)</h3>
+                <button class="btn sm" id="saverules" type="button">บันทึกน้ำหนัก</button>
+                <h3 style="margin-top:22px">เงื่อนไขบังคับ (ผิดไม่ได้)</h3>
                 <ul class="rules" id="hardlist"></ul>
               </div>
             </div>
-            <h3 class="sub" style="margin-top:16px">ผู้ช่วย AI: สั่งเงื่อนไขด้วยข้อความ <span class="pill" id="llmmode">rule-based</span></h3>
-            <div class="row"><input id="ai_text" type="text" placeholder="เช่น ครูสมศรี ไม่ว่างวันศุกร์ / ครูวิชัย สอนไม่เกิน 4 คาบ / เพิ่มน้ำหนักคาบว่างครู 10" style="flex:1;min-width:240px" aria-label="คำสั่งเงื่อนไข"><button class="btn" id="ai_go">แปลเป็นเงื่อนไข</button></div>
-            <div id="ai_out" style="margin-top:10px"></div>
-            <h3 class="sub" style="margin-top:16px">เปรียบเทียบวิธี</h3>
-            <div class="tablewrap" id="compare"><p class="note" style="margin:0">รันแบบ “เทียบทุกวิธี” เพื่อดูตารางนี้</p></div>
-          </div>
-        </details>
-
-        <div class="card"><div class="cardhead">ค้นหาตารางด้วยรหัสนักเรียน</div><div class="cardbody">
-          <div class="row"><input id="sid" placeholder="รหัสนักเรียน" style="flex:1;min-width:0;max-width:320px"><button class="btn primary" id="sgo">ดูตาราง</button></div>
-          <div id="sres" style="margin-top:12px"></div></div></div>
+          </section>
+          <section class="panel"><h3>ผู้ช่วย AI สั่งเงื่อนไขด้วยข้อความ <span class="pill" id="llmmode">rule-based</span></h3>
+            <div class="row"><input id="ai_text" type="text" placeholder="เช่น ครูสมศรี ไม่ว่างวันศุกร์ / ครูวิชัย สอนไม่เกิน 4 คาบ / เพิ่มน้ำหนักคาบว่างครู 10" style="flex:1;min-width:240px" aria-label="คำสั่งเงื่อนไข"><button class="btn" id="ai_go" type="button">แปลเป็นเงื่อนไข</button></div>
+            <div id="ai_out" style="margin-top:12px"></div></section>
+          <section class="panel"><h3>เปรียบเทียบวิธีจัดตาราง</h3><div class="tablewrap" id="compare"></div></section>
+        </div>
       </div>
     </section>
 
@@ -295,7 +337,7 @@
         </table>
       </div></div>
     </section>
-  </div>
+  </main>
 </div>
 <script src="/static/app.js"></script>
 </body>

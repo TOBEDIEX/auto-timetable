@@ -32,6 +32,26 @@ def forced_late_group_days(prob: Problem) -> int:
     return total
 
 
+def heatmap(prob: Problem, placements: list[Placement]) -> dict:
+    """How busy the college is at each (day, period): rooms in use and groups in class."""
+    cfg = prob.config
+    rooms = [[set() for _ in range(cfg.periods)] for _ in range(cfg.days)]
+    groups = [[set() for _ in range(cfg.periods)] for _ in range(cfg.days)]
+    for pl in placements:
+        c = prob.courses[pl.course_id]
+        for (d, p) in pl.slots():
+            rooms[d][p].add(pl.room_id)
+            groups[d][p].add(c.group_id)
+    return {
+        "days": [(cfg.day_labels[d] if cfg.day_labels and d < len(cfg.day_labels) else str(d + 1)) for d in range(cfg.days)],
+        "periods": cfg.periods, "breaks": sorted(cfg.break_set()),
+        "times": [cfg.time_of(p) for p in range(cfg.periods)],
+        "rooms_total": len(prob.rooms), "groups_total": len(prob.groups),
+        "rooms": [[len(x) for x in row] for row in rooms],
+        "groups": [[len(x) for x in row] for row in groups],
+    }
+
+
 def compute_metrics(prob: Problem, placements: list[Placement], weights=None) -> dict:
     cfg = prob.config
     total_slots = cfg.total_slots
@@ -69,7 +89,9 @@ def compute_metrics(prob: Problem, placements: list[Placement], weights=None) ->
     from .solvers.common import LATE_FROM
     late_gd = {(prob.courses[pl.course_id].group_id, pl.day) for pl in placements if pl.start + pl.length > LATE_FROM}
     group_days = {(prob.courses[pl.course_id].group_id, pl.day) for pl in placements}
+    latest = max((pl.start + pl.length for pl in placements), default=0)
     return {
+        "latest_end": cfg.time_of(latest) if latest else "",
         "late_group_days": len(late_gd), "group_days": len(group_days),
         "late_forced_min": forced_late_group_days(prob),
         "placed_periods": placed, "demand_periods": demand,
