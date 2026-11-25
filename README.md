@@ -43,7 +43,7 @@ Excel: หนึ่งชีตต่อหนึ่งตาราง (+ ชี
 - **Agent loop**: Plan (วิเคราะห์คอขวด, greedy เป็นจุดตั้งต้น) → Act (รัน solver) → Check (ตัวตรวจอิสระ `verify.py` ที่ไม่ใช้โค้ดร่วมกับ solver; ถ้ายังวางไม่ครบ ลองรอบสอง)
 - **Baseline**: Greedy (most-constrained-first) และ Genetic Algorithm เทียบผลกับ CP-SAT ใน "ตั้งค่าขั้นสูง" (ข้อมูลเกิน 4,000 บล็อกข้าม GA)
 - **ซ่อมข้อมูลอัตโนมัติ** (`app/autofix.py`): ทุกการซ่อมจดเป็นรายการ `fix` ไม่บล็อกผู้ใช้ · เวลาจำกัดเลือกจากขนาดข้อมูลเอง (`10 + บล็อก/8` วินาที สูงสุด 240) · ถ้าอัปโหลดไฟล์ใหม่ขณะงานเก่ายังรัน งานเก่าถูกยกเลิก
-- **ผู้ช่วย AI**: ทำงานได้โดยไม่ต้องมี key (แปลงคำสั่งภาษาไทยแบบ rule-based, อธิบายผลแบบ rule-based) ถ้าตั้ง `ANTHROPIC_API_KEY` จะใช้ LLM แปลคำสั่ง/อธิบายผล **LLM เสนอเท่านั้น** ทุกคำสั่งถูกตรวจกับข้อมูลจริงและต้องกดยืนยัน ถ้าเรียก LLM ไม่ได้จะถอยกลับ rule-based เอง (ข้อมูลที่ส่งให้ LLM: รหัส/ชื่อครู และคำสั่งที่พิมพ์ ตอนแปลคำสั่ง; ตัวเลขสรุปและสาเหตุที่วางไม่ได้ ตอนอธิบายผล)
+- **ผู้ช่วย AI**: ทำงานได้โดยไม่ต้องมี key (แปลงคำสั่งภาษาไทยแบบ rule-based, อธิบายผลแบบ rule-based) ถ้าตั้ง `ANTHROPIC_API_KEY` หรือ `TT_LLM_BASE_URL`+`TT_LLM_API_KEY` (เช่น Groq/OpenRouter รุ่น `openai/gpt-oss-120b`) จะใช้ LLM แปลคำสั่ง/อธิบายผล **LLM เสนอเท่านั้น** ทุกคำสั่งถูกตรวจกับข้อมูลจริงและต้องกดยืนยัน ถ้าเรียก LLM ไม่ได้จะถอยกลับ rule-based เอง (ข้อมูลที่ส่งให้ LLM: รหัส/ชื่อครู และคำสั่งที่พิมพ์ ตอนแปลคำสั่ง; ตัวเลขสรุปและสาเหตุที่วางไม่ได้ ตอนอธิบายผล)
 - **ทำซ้ำได้**: seed เดียวกัน → greedy/GA ผลเดิม · CP-SAT ติ๊ก “ทำซ้ำได้แน่นอน” (1 เธรด) ผลเดิม; หลายเธรดเร็วกว่าแต่ผลอาจต่างเล็กน้อย
 - ข้อจำกัดที่ทราบ: ผู้ใช้ 1 โครงการต่อเซิร์ฟเวอร์ (state เก็บใน `data/state.json`), แก้ด้วยมือย้ายได้ทีละบล็อก (ยังไม่มีสลับบล็อก/วางบล็อกที่ยังไม่ได้ลง), ต้องการ CPU หลายคอร์สำหรับข้อมูลใหญ่
 
@@ -71,7 +71,7 @@ docker compose up --build        # แก้รหัสผ่านใน docke
 docker build -t timetable . && docker run -p 8000:8000 -e TT_SECRET=change-me -e TT_ADMIN_PASSWORD=... -v ttdata:/srv/data timetable
 ```
 `render.yaml` เป็น blueprint สำหรับ Render (เขียนตามเอกสาร ยังไม่ได้ลอง deploy จริง) · Dockerfile ใช้ `$PORT` ตามที่โฮสต์ส่งมา
-ตัวแปรสภาพแวดล้อม: `TT_SECRET`, `TT_ADMIN_PASSWORD`, `TT_TEACHER_PASSWORD`, `TT_STUDENT_PASSWORD`, `TT_DATA_DIR`, `ANTHROPIC_API_KEY` (ไม่บังคับ), `TT_LLM_MODEL`, `PORT` · health check: `/healthz`
+ตัวแปรสภาพแวดล้อม: `TT_SECRET`, `TT_ADMIN_PASSWORD`, `TT_TEACHER_PASSWORD`, `TT_STUDENT_PASSWORD`, `TT_DATA_DIR`, `ANTHROPIC_API_KEY` (ไม่บังคับ), `TT_LLM_BASE_URL` + `TT_LLM_API_KEY` (LLM แบบ OpenAI-compatible เช่น gpt-oss-120b), `TT_LLM_MODEL`, `TT_LLM_EFFORT` (low/medium/high), `PORT` · health check: `/healthz`
 **ก่อนแชร์ URL ให้คนอื่น ให้เปลี่ยนรหัสผ่านและ `TT_SECRET`** ค่าเริ่มต้นเป็นของทดสอบ
 
 ## โครงสร้างโค้ด

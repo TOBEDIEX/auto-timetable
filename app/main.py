@@ -524,7 +524,7 @@ async def edit_undo(_: dict = Depends(admin)):
 
 @app.get("/api/assistant/status")
 async def assistant_status(_: dict = Depends(user)):
-    return {"llm": assistant.llm_available()}
+    return {"llm": assistant.llm_available(), **assistant.llm_info()}
 
 
 @app.post("/api/assistant/propose")

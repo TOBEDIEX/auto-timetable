@@ -382,7 +382,7 @@ $("#saverules").addEventListener("click", async () => {
   const body = {}; $$("#softlist input").forEach((i) => (body[i.dataset.k] = +i.value));
   try { await api("/api/rules", { method: "PUT", json: body }); toast("บันทึกน้ำหนักแล้ว มีผลกับการจัดตารางรอบถัดไป"); } catch (e) { toast(e.message); }
 });
-async function loadLlm() { try { const s = await api("/api/assistant/status"); $("#llmmode").textContent = s.llm ? "LLM + rule-based" : "rule-based (ไม่มี API key)"; } catch { /* ignore */ } }
+async function loadLlm() { try { const s = await api("/api/assistant/status"); $("#llmmode").textContent = s.llm ? `LLM (${s.model}) + rule-based` : "rule-based (ไม่มี API key)"; } catch { /* ignore */ } }
 $("#ai_go").addEventListener("click", async () => {
   const out = $("#ai_out"); out.innerHTML = '<span class="muted">กำลังแปล…</span>';
   try {

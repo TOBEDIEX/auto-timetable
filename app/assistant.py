@@ -1,7 +1,7 @@
 """Optional AI assistant.
 
 * Works without any key: rule-based Thai parsing and rule-based explanations.
-* With ANTHROPIC_API_KEY set, a language model is used for (a) turning free-text
+* With a key set (TT_LLM_BASE_URL+TT_LLM_API_KEY for e.g. gpt-oss-120b, or ANTHROPIC_API_KEY), a language model is used for (a) turning free-text
   requests into structured constraint changes and (b) writing the result explanation.
 
 The model never changes anything by itself. It only *proposes* actions; every action is
@@ -22,13 +22,51 @@ LLM_URL = "https://api.anthropic.com/v1/messages"
 SOFT_KEYS = {"group_gaps": "คาบว่างของกลุ่มเรียน", "teacher_gaps": "คาบว่างของครู", "spread": "วิชาเดียวกันซ้ำวันเดียวกัน",
              "late": "คาบดึก (หลัง 16:00)"}
 
+# Provider selection (first match wins):
+#   1. TT_LLM_BASE_URL + TT_LLM_API_KEY  -> any OpenAI-compatible /chat/completions endpoint
+#      (Groq, OpenRouter, Cerebras, Together, a local vLLM/Ollama ... e.g. model openai/gpt-oss-120b)
+#   2. ANTHROPIC_API_KEY                 -> Anthropic Messages API
+DEFAULT_OPENAI_MODEL = "openai/gpt-oss-120b"
+
+
+def _openai_cfg() -> Optional[tuple[str, str]]:
+    base, key = os.environ.get("TT_LLM_BASE_URL", "").strip(), os.environ.get("TT_LLM_API_KEY", "").strip()
+    return (base.rstrip("/"), key) if base and key else None
+
 
 def llm_available() -> bool:
-    return bool(os.environ.get("ANTHROPIC_API_KEY"))
+    return bool(_openai_cfg() or os.environ.get("ANTHROPIC_API_KEY"))
+
+
+def llm_info() -> dict:
+    if _openai_cfg():
+        return {"provider": "openai-compatible", "model": os.environ.get("TT_LLM_MODEL", DEFAULT_OPENAI_MODEL)}
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return {"provider": "anthropic", "model": os.environ.get("TT_LLM_MODEL", "claude-haiku-5-5")}
+    return {"provider": None, "model": None}
 
 
 def call_llm(system: str, user: str, max_tokens: int = 900) -> str:
     import httpx
+    cfg = _openai_cfg()
+    if cfg:
+        base, key = cfg
+        # gpt-oss is a reasoning model: hidden reasoning tokens count against max_tokens, so leave headroom.
+        body = {"model": os.environ.get("TT_LLM_MODEL", DEFAULT_OPENAI_MODEL), "max_tokens": max_tokens + 1500,
+                "temperature": 0.2,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        effort = os.environ.get("TT_LLM_EFFORT", "low").strip()
+        if effort:
+            body["reasoning_effort"] = effort
+        r = httpx.post(f"{base}/chat/completions", timeout=60, json=body,
+                       headers={"Authorization": f"Bearer {key}", "content-type": "application/json"})
+        r.raise_for_status()
+        msg = (r.json().get("choices") or [{}])[0].get("message") or {}
+        text = (msg.get("content") or "").strip()
+        text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()  # some hosts inline the reasoning
+        if not text:
+            raise ValueError("empty LLM reply")
+        return text
     r = httpx.post(
         LLM_URL, timeout=40,
         headers={"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01",
