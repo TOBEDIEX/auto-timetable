@@ -84,3 +84,7 @@ app/editing.py assistant.py               แก้ด้วยมือ / ผ�
 app/views.py main.py static/              กริดตาราง+export / API / หน้าเว็บ
 tests/                                    ทดสอบ solver, validator, นำเข้าไฟล์เละ, API, ผู้ช่วย
 ```
+
+
+## ไฟล์บีบอัด
+หน้าอัปโหลดรับ `.zip` (ไม่ต้องติดตั้งอะไรเพิ่ม) และ `.rar` / `.7z` / `.tar` / `.tar.gz` (ผ่าน libarchive: `pip install libarchive-c` และไลบรารีระบบ `libarchive13` ซึ่ง Dockerfile ติดตั้งให้แล้ว) ทุกอย่างแตกในหน่วยความจำ ไม่เขียนลงดิสก์ มีเพดานขนาดและตรวจ zip bomb ถ้าเครื่องไม่มี libarchive ระบบจะแจ้งให้ใช้ `.zip` แทน

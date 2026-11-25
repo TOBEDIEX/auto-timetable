@@ -63,3 +63,70 @@ def test_upload_of_a_zip_through_the_api():
     assert j["job_id"] is None and j["summary"]["groups"] > 0 and len(j["files"]) == 7
     rar = c.post("/api/auto/import", files=[("files", ("dataset.rar", b"Rar!\x1a\x07", "application/x-rar"))], data={"start": "false"})
     assert rar.status_code == 422 and "zip" in rar.json()["detail"]
+
+
+# ---------------- rar / 7z / tar via libarchive ----------------
+FIXTURE_RAR = os.path.join(os.path.dirname(__file__), "fixtures", "official_dataset.rar")
+needs_libarchive = pytest.mark.skipif(archives.libarchive is None, reason="libarchive not installed on this machine")
+
+
+@needs_libarchive
+def test_real_rar_from_the_organisers_files():
+    out, _ = archives.expand([("dataset.rar", open(FIXTURE_RAR, "rb").read())])
+    assert sorted(n for n, _ in out) == ["register.csv", "room.csv", "student_group.csv", "subject.csv", "teach.csv", "teacher.csv", "timeslot.csv"]
+    assert all(len(d) > 100 for _, d in out)
+
+
+@needs_libarchive
+def test_tar_gz_and_single_gz_and_traversal():
+    import gzip
+    import tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for n, d in official.sample_files():
+            ti = tarfile.TarInfo("data/" + n)
+            ti.size = len(d)
+            t.addfile(ti, io.BytesIO(d))
+        evil = tarfile.TarInfo("../../evil.csv")
+        evil.size = 3
+        t.addfile(evil, io.BytesIO(b"a,b"))
+        link = tarfile.TarInfo("link.csv")
+        link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
+        t.addfile(link)
+    out, _ = archives.expand([("d.tar.gz", buf.getvalue())])
+    names = [n for n, _ in out]
+    assert "evil.csv" in names and all("/" not in n for n in names) and "link.csv" not in names and len(names) == 8
+    one, _ = archives.expand([("teacher.csv.gz", gzip.compress(official.sample_files()[0][1]))])
+    assert one[0][0] == "teacher" or one[0][0].startswith("teacher")  # single compressed file keeps its stem
+
+
+@needs_libarchive
+def test_7z_when_the_tool_exists(tmp_path):
+    import shutil
+    import subprocess
+    if not shutil.which("7z"):
+        pytest.skip("no 7z tool to build a fixture")
+    d = tmp_path / "dataset"
+    d.mkdir()
+    for n, data in official.sample_files():
+        (d / n).write_bytes(data)
+    subprocess.run(["7z", "a", "-bd", str(tmp_path / "x.7z"), str(d)], check=True, capture_output=True)
+    out, _ = archives.expand([("x.7z", (tmp_path / "x.7z").read_bytes())])
+    assert len(out) == 7
+
+
+def test_without_libarchive_the_user_is_told_to_send_a_zip(monkeypatch):
+    monkeypatch.setattr(archives, "libarchive", None)
+    with pytest.raises(archives.ArchiveError) as e:
+        archives.expand([("dataset.rar", b"Rar!")])
+    assert "zip" in str(e.value) and "เซิร์ฟเวอร์นี้ยังไม่รองรับ" in str(e.value)
+
+
+@needs_libarchive
+def test_upload_of_the_real_rar_through_the_api():
+    c = TestClient(app)
+    assert c.post("/api/login", json={"username": "admin", "password": "admin1234"}).status_code == 200
+    r = c.post("/api/auto/import", files=[("files", ("dataset.rar", open(FIXTURE_RAR, "rb").read(), "application/x-rar"))], data={"start": "false"})
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert len(j["files"]) == 7 and all(f["status"] == "ok" for f in j["files"]) and j["summary"]["groups"] > 0
