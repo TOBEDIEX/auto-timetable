@@ -34,7 +34,7 @@ def grid(prob: Problem, placements: list[Placement], view: str, ent_id: str) -> 
             continue
         c = prob.courses[pl.course_id]
         info = {
-            "course_id": c.id, "subject": c.subject,
+            "course_id": c.id, "code": c.id, "subject": c.subject,
             "group": prob.groups[c.group_id].name, "teacher": prob.teachers[c.teacher_id].name,
             "room": prob.rooms[pl.room_id].name, "start": pl.start, "length": pl.length, "index": pl.index,
         }
@@ -46,7 +46,9 @@ def grid(prob: Problem, placements: list[Placement], view: str, ent_id: str) -> 
         "view": view, "id": ent_id,
         "days": [DAY_NAMES[d] for d in range(cfg.days)],
         "periods": [cfg.period_label(p) for p in range(cfg.periods)],
-        "break_after": cfg.break_after, "cells": cells, "unavailable": unavailable,
+        "break_after": cfg.break_after, "breaks": sorted(cfg.break_set()),
+        "times": [f"{cfg.time_of(p)}-{cfg.time_of(p + 1)}" for p in range(cfg.periods)],
+        "cells": cells, "unavailable": unavailable,
     }
 
 
@@ -55,7 +57,7 @@ def flat_rows(prob: Problem, placements: list[Placement]) -> list[list]:
     rows = []
     for pl in sorted(placements, key=lambda p: (p.day, p.start, p.course_id)):
         c = prob.courses[pl.course_id]
-        t0 = cfg.period_times[pl.start] if pl.start < len(cfg.period_times) else ""
+        t0 = cfg.time_of(pl.start)
         rows.append([DAY_NAMES[pl.day], pl.start + 1, pl.start + pl.length, t0, c.id, c.subject,
                      prob.groups[c.group_id].name, prob.teachers[c.teacher_id].name, prob.rooms[pl.room_id].name])
     return rows
@@ -72,20 +74,16 @@ def to_csv(prob, placements) -> bytes:
     return ("﻿" + buf.getvalue()).encode("utf-8")
 
 
-def _cell_text(info) -> str:
-    if not info:
-        return ""
-    return f"{info['subject']}\n{info['teacher'] if info.get('_view') != 'teacher' else info['group']} · {info['room']}"
-
-
 def _text_for(view, info):
+    """Same four lines the college's printout uses: code, name, teacher/group, room."""
     if not info:
         return ""
+    head = f"{info['code']}\n{info['subject']}\n"
     if view == "group":
-        return f"{info['subject']}\n{info['teacher']} · {info['room']}"
+        return head + f"{info['teacher']}\n{info['room']}"
     if view == "teacher":
-        return f"{info['subject']}\n{info['group']} · {info['room']}"
-    return f"{info['subject']}\n{info['group']} · {info['teacher']}"
+        return head + f"{info['group']}\n{info['room']}"
+    return head + f"{info['group']}\n{info['teacher']}"
 
 
 def to_xlsx(prob, placements) -> bytes:
@@ -119,6 +117,10 @@ def to_xlsx(prob, placements) -> bytes:
                 p = 0
                 while p < prob.config.periods:
                     info = g["cells"][d][p]
+                    if p in g["breaks"]:
+                        sh.cell(row=row, column=2 + p, value="พัก").alignment = Alignment(horizontal="center", vertical="center")
+                        p += 1
+                        continue
                     cell = sh.cell(row=row, column=2 + p, value=_text_for(view, info))
                     cell.alignment = Alignment(wrap_text=True, vertical="top")
                     step = 1
@@ -153,7 +155,7 @@ def to_pdf(prob, placements, view: str = "group", ent_id: str | None = None) -> 
         pdfmetrics.registerFont(TTFont("Sarabun", os.path.join(fdir, "Sarabun-Regular.ttf")))
         pdfmetrics.registerFont(TTFont("Sarabun-Bold", os.path.join(fdir, "Sarabun-Bold.ttf")))
     h = ParagraphStyle("h", fontName="Sarabun-Bold", fontSize=15, leading=20)
-    cs = ParagraphStyle("c", fontName="Sarabun", fontSize=7.5, leading=9.5)
+    cs = ParagraphStyle("c", fontName="Sarabun", fontSize=6.5, leading=8, alignment=1)
     hs = ParagraphStyle("hh", fontName="Sarabun-Bold", fontSize=8, leading=10, alignment=1)
 
     buf = io.BytesIO()
@@ -165,7 +167,7 @@ def to_pdf(prob, placements, view: str = "group", ent_id: str | None = None) -> 
         g = grid(prob, placements, view, e["id"])
         story.append(Paragraph(f"ตารางสอน {kind}: {e['name']}", h))
         story.append(Spacer(1, 6))
-        data = [[Paragraph("วัน / คาบ", hs)] + [Paragraph(p.replace(" ", "<br/>", 1), hs) for p in g["periods"]]]
+        data = [[Paragraph("วัน / คาบ", hs)] + [Paragraph(f"- {i + 1} -<br/>{g['times'][i]}", hs) for i in range(len(g["periods"]))]]
         style = [("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#8aa")),
                  ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#dcefef")),
                  ("BACKGROUND", (0, 1), (0, -1), colors.HexColor("#dcefef")),
@@ -175,7 +177,12 @@ def to_pdf(prob, placements, view: str = "group", ent_id: str | None = None) -> 
             p = 0
             while p < prob.config.periods:
                 info = g["cells"][d][p]
-                if info:
+                if p in g["breaks"]:
+                    row.append(Paragraph("พัก", hs))
+                    style.append(("BACKGROUND", (1 + p, 1 + d), (1 + p, 1 + d), colors.HexColor("#f0f3f6")))
+                    style.append(("VALIGN", (1 + p, 1 + d), (1 + p, 1 + d), "MIDDLE"))
+                    p += 1
+                elif info:
                     t = _text_for(view, info).replace("\n", "<br/>")
                     row.append(Paragraph(t, cs))
                     if info["length"] > 1:
@@ -188,7 +195,7 @@ def to_pdf(prob, placements, view: str = "group", ent_id: str | None = None) -> 
                     p += 1
             data.append(row)
         colw = [52] + [(landscape(A4)[0] - 48 - 52) / prob.config.periods] * prob.config.periods
-        tb = Table(data, colWidths=colw, rowHeights=[28] + [52] * prob.config.days)
+        tb = Table(data, colWidths=colw, rowHeights=[28] + [56] * prob.config.days)
         tb.setStyle(TableStyle(style))
         story.append(tb)
         if i < len(ents) - 1:

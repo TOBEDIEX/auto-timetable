@@ -58,6 +58,7 @@ class State:
         self.current: Optional[str] = None
         self.jobs: dict[str, dict] = {}
         self.undo: list = []
+        self.fix_log: dict = {"total": 0, "groups": []}
 
     def current_run(self) -> Optional[RunResult]:
         return self.runs.get(self.current) if self.current else None
@@ -264,6 +265,7 @@ SOFT_RULES = [
     ("group_gaps", "S1", "ลดคาบว่างระหว่างวันของกลุ่มเรียน"),
     ("teacher_gaps", "S2", "ลดคาบว่างระหว่างวันของครู"),
     ("spread", "S3", "กระจายวิชาเดียวกันไม่ให้ลงวันเดียวกัน"),
+    ("late", "S4", "หลีกเลี่ยงคาบดึก (หลัง 16:00)"),
 ]
 
 
@@ -287,24 +289,36 @@ async def set_rules(request: Request, _: dict = Depends(admin)):
 
 
 # ---------------------------------------------------------------- generate
+def auto_time_limit(prob: Problem) -> float:
+    """Time budget chosen from problem size so the user never has to think about it."""
+    n = len(prob.units())
+    return float(max(10, min(240, 10 + n / 8)))
+
+
 @app.post("/api/generate")
 async def generate(request: Request, _: dict = Depends(admin)):
     body = await request.json()
     if not S.problem:
         raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
-    running = [j for j in S.jobs.values() if j["status"] == "running"]
-    if running:
-        raise HTTPException(409, "มีงานจัดตารางกำลังทำงานอยู่")
     method = body.get("method", "cpsat")
     if method not in ("greedy", "ga", "cpsat", "compare"):
         raise HTTPException(400, "วิธีไม่ถูกต้อง")
     try:
         seed = int(body.get("seed", 42))
-        tl = float(body.get("time_limit", 30))
+        tl = float(body["time_limit"]) if body.get("time_limit") not in (None, "", 0) else auto_time_limit(S.problem)
     except (TypeError, ValueError):
         raise HTTPException(400, "seed/เวลาต้องเป็นตัวเลข")
-    tl = max(2.0, min(300.0, tl))
-    det = bool(body.get("deterministic", False))
+    return {"job_id": _start_job(method, seed, max(2.0, min(300.0, tl)), bool(body.get("deterministic", False)))}
+
+
+def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = False) -> str:
+    running = [j for j in S.jobs.values() if j["status"] == "running"]
+    if running and not replace:
+        raise HTTPException(409, "มีงานจัดตารางกำลังทำงานอยู่")
+    for j in running:  # a newer upload supersedes the old job: stop it and ignore its result
+        j["superseded"] = True
+        j["cancel"].set()
+        j["status"] = "cancelled"
     job_id = uuid.uuid4().hex[:8]
     job = {"id": job_id, "status": "running", "trace": [], "cancel": threading.Event(), "started": time.time(),
            "run_id": None, "error": None, "limit": tl, "method": method}
@@ -317,6 +331,8 @@ async def generate(request: Request, _: dict = Depends(admin)):
                 job["trace"].append({"step": kind, "text": text, "t": round(time.time() - job["started"], 1)})
             run = run_agent(prob, method, seed, tl, det, weights, job["cancel"], log)
             with S.lock:
+                if job.get("superseded"):
+                    return
                 if job["cancel"].is_set() and not run.placements:
                     job["status"] = "cancelled"
                 else:
@@ -333,7 +349,74 @@ async def generate(request: Request, _: dict = Depends(admin)):
             job["status"], job["error"] = "error", f"{type(e).__name__}: {e}"
 
     threading.Thread(target=work, daemon=True).start()
-    return {"job_id": job_id}
+    return job_id
+
+
+# ---------------------------------------------------------------- one-step flow (drop a file -> timetable)
+def _fix_groups(issues: list) -> dict:
+    groups: dict = {}
+    for i in issues:
+        if i.level not in ("fix", "warn"):
+            continue
+        g = groups.setdefault(i.kind or i.level, {"kind": i.kind or i.level, "count": 0, "examples": []})
+        g["count"] += 1
+        if len(g["examples"]) < 3:
+            g["examples"].append(i.message)
+    return {"total": sum(g["count"] for g in groups.values()), "groups": list(groups.values())}
+
+
+def _adopt(prob: Problem, issues: list, source: str) -> dict:
+    with S.lock:
+        S.problem = prob
+        S.fix_log = _fix_groups(issues)
+        S.fix_log["source"] = source
+        S.runs.clear()
+        S.current = None
+        S.undo.clear()
+        S.pending = None
+    save_state()
+    job_id = _start_job("cpsat", 42, auto_time_limit(prob), False, replace=True)
+    return {"job_id": job_id, "summary": prob.summary(), "fixes": S.fix_log}
+
+
+@app.post("/api/auto/import")
+async def auto_import(files: list[UploadFile] = File(...), _: dict = Depends(admin)):
+    """Any file(s) in -> repaired -> timetable job started. Never asks the user to fix anything."""
+    data = [(f.filename or "file", await f.read()) for f in files]
+    if not data:
+        raise HTTPException(400, "ไม่พบไฟล์")
+    prob, issues = loader.auto_load(data)
+    if not prob.courses:
+        raise HTTPException(422, "อ่านรายวิชาจากไฟล์นี้ไม่ได้เลย (ไม่พบตารางที่มีรหัสวิชา/ครู/กลุ่ม/จำนวนคาบ) ลองส่งไฟล์ที่มีรายวิชา")
+    return _adopt(prob, issues, ", ".join(n for n, _ in data))
+
+
+@app.get("/api/auto/sample/{size}")
+async def auto_sample(size: str, _: dict = Depends(admin)):
+    if size not in sample.SIZES:
+        raise HTTPException(404, "ไม่มีชุดตัวอย่างนี้")
+    prob, issues = loader.auto_load(sample.sample_files(size))
+    return _adopt(prob, issues, f"ตัวอย่าง {size}")
+
+
+@app.get("/api/overview")
+async def overview(_: dict = Depends(user)):
+    if not S.problem:
+        return {"loaded": False}
+    p = S.problem
+    r = S.current_run()
+    demand = sum(c.periods for c in p.courses.values())
+    placed = sum(pl.length for pl in r.placements) if r else 0
+    return {
+        "loaded": True, "summary": p.summary(), "demand": demand, "placed": placed,
+        "pct": round(100 * placed / demand) if demand else 0,
+        "has_schedule": r is not None,
+        "run": {"id": r.id, "method": r.method, "seconds": r.seconds, "conflicts": r.verification.get("conflicts"),
+                "ok": r.verification.get("ok"), "unplaced": len(r.unplaced)} if r else None,
+        "fixes": getattr(S, "fix_log", {"total": 0, "groups": []}),
+        "config": {"days": p.config.days, "periods": p.config.periods, "break_after": p.config.break_after,
+                   "start": p.config.start, "end": p.config.end_time()},
+    }
 
 
 @app.get("/api/jobs/{job_id}")

@@ -24,7 +24,7 @@ from typing import Optional
 from ortools.sat.python import cp_model
 
 from ..model import Placement, Problem
-from .common import BIG, DEFAULT_WEIGHTS, SolveResult, build_options
+from .common import BIG, DEFAULT_WEIGHTS, LATE_FROM, SolveResult, build_options
 
 
 class Fixed:
@@ -62,14 +62,14 @@ def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int 
     cache = {}
     for u, d, s in timed:
         c = prob.courses[u.course_id]
-        key = (c.room_type, prob.groups[c.group_id].size)
+        key = (c.room_type, prob.groups[c.group_id].need)
         if key not in cache:
             cache[key] = sorted(prob.compatible_rooms(c), key=lambda r: (r.capacity, r.id))
         rooms_of[u.uid] = cache[key]
     busy: set = set(busy0 or ())
     assign: dict[int, str] = {}
     failed = []
-    order = sorted(timed, key=lambda t: (-(prob.groups[prob.courses[t[0].course_id].group_id].size), -t[0].length, t[0].uid))
+    order = sorted(timed, key=lambda t: (-(prob.groups[prob.courses[t[0].course_id].group_id].need), -t[0].length, t[0].uid))
     for u, d, s in order:
         slots = [(d, s + i) for i in range(u.length)]
         for r in rooms_of[u.uid]:
@@ -143,6 +143,7 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
     cday = defaultdict(list)
     placed_terms = []
     placeable = []
+    late_terms = []
     for u in units:
         o = opts[u.uid]
         if not o.times:
@@ -157,10 +158,13 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
             for p in range(s, s + u.length):
                 tcov[(c.teacher_id, d, p)].append(v)
                 gcov[(c.group_id, d, p)].append(v)
-                hall[(c.room_type, g.size, d, p)].append(v)
+                hall[(c.room_type, g.need, d, p)].append(v)
             tday[(c.teacher_id, d)].append((u.length, v))
             if soft:
                 cday[(c.id, d)].append(v)
+                n_late = sum(1 for i in range(u.length) if s + i >= LATE_FROM)
+                if n_late:
+                    late_terms.append(n_late * v)
         m.add_at_most_one(vs)
         placed_terms.append((u.length, sum(vs)))
         placeable.append(u.uid)
@@ -215,8 +219,11 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
                 for p, b in occ.items():
                     m.add(used >= b)
                     run = m.new_bool_var(f"r_{tag}_{res}_{d}_{p}")
-                    if (p - 1) in occ:
-                        m.add(run >= b - occ[p - 1])
+                    pp = p - 1
+                    if cfg.is_break(pp):
+                        pp -= 1  # a break (lunch) between two classes is not an idle gap
+                    if pp in occ:
+                        m.add(run >= b - occ[pp])
                     else:
                         m.add(run >= b)
                     runs.append(run)
@@ -226,6 +233,8 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
 
         add_gap_terms(gcov, w["group_gaps"], "g")
         add_gap_terms(tcov, w["teacher_gaps"], "t")
+        if late_terms and w["late"] > 0:
+            penalties.append(w["late"] * sum(late_terms))
 
     placed_len = sum(l * s for l, s in placed_terms) if placed_terms else 0
     M.m, M.x, M.placed_len, M.penalties, M.placeable = m, x, placed_len, penalties, placeable
@@ -398,8 +407,9 @@ def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights:
     fixed = Fixed()
     all_timed, all_unplaced, notes = [], [], [f"workers={workers} seed={seed} blocks={len(units)}"]
     statuses = []
+    a_opt: list = []
 
-    groups = _batches(prob, units, batch_units) if len(units) > batch_units else [units]
+    groups =_batches(prob, units, batch_units) if len(units) > batch_units else [units]
     batched = len(groups) > 1
     if batched:
         notes.append(f"ข้อมูลใหญ่ ({len(units)} บล็อก): แบ่งจัดเป็น {len(groups)} ชุดตามกลุ่มเรียน แล้วต่อกัน")
@@ -418,6 +428,7 @@ def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights:
             sub_hint = [h for h in hint if (h.course_id, h.index) in ids]
         timed, unp, nts, st, _obj = _solve_subset(prob, sub, opts, w, seed, share, workers, sub_hint, cancel, t0,
                                                   progress, fixed)
+        a_opt.append(any(n.startswith("A=OPTIMAL") for n in nts))
         statuses.append(st)
         notes += [f"[{bi + 1}/{len(groups)}] " + n for n in nts] if batched else nts
         if timed:
@@ -444,4 +455,5 @@ def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights:
     else:
         status = statuses[0] if statuses else "UNKNOWN"
     res = SolveResult("cpsat", placements, all_unplaced, status, time.time() - t0, progress=progress, notes=notes)
+    res.placement_optimal = bool(a_opt) and all(a_opt)
     return res

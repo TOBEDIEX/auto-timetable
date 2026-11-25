@@ -19,7 +19,7 @@ def small():
 
 def test_parse_slots():
     s, bad = parse_slots("จ.1;อ.2;ศ;xx", Config())
-    assert (0, 0) in s and (1, 1) in s and all((4, p) in s for p in range(8)) and bad == ["xx"]
+    assert (0, 0) in s and (1, 1) in s and all((4, p) in s for p in range(Config().periods) if p != 4) and (4, 4) not in s and bad == ["xx"]  # period 5 = lunch break
 
 
 def test_thai_headers_alias():

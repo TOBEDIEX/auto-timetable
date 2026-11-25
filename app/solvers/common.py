@@ -7,7 +7,8 @@ from typing import Optional
 
 from ..model import Placement, Problem, Unit
 
-DEFAULT_WEIGHTS = {"group_gaps": 7, "teacher_gaps": 3, "spread": 5}
+DEFAULT_WEIGHTS = {"group_gaps": 7, "teacher_gaps": 3, "spread": 5, "late": 2}
+LATE_FROM = 8  # 0-based period index: period 9 (16:00) onwards counts as "late"
 BIG = 10_000  # reward per placed period; far above any soft cost
 
 
@@ -44,9 +45,9 @@ def build_options(prob: Problem, units: list[Unit]) -> dict[int, Opt]:
         if t is None or g is None:
             out[u.uid] = Opt([], [])
             continue
-        rk = (c.room_type, g.size)
+        rk = (c.room_type, g.need)
         if rk not in room_cache:
-            rs = [r for r in prob.rooms.values() if r.type == c.room_type and r.capacity >= g.size]
+            rs = [r for r in prob.rooms.values() if r.type == c.room_type and r.capacity >= g.need]
             room_cache[rk] = [r.id for r in sorted(rs, key=lambda r: (r.capacity, r.id))]
         tk = (t.id, u.length)
         if tk not in time_cache:
@@ -64,12 +65,15 @@ def soft_cost(prob: Problem, placements: list[Placement], weights: Optional[dict
     g_occ = defaultdict(set)
     t_occ = defaultdict(set)
     course_day = defaultdict(int)
+    late = 0
     for pl in placements:
         c = prob.courses[pl.course_id]
         course_day[(c.id, pl.day)] += 1
         for (d, p) in pl.slots():
-            g_occ[(c.group_id, d)].add(p)
-            t_occ[(c.teacher_id, d)].add(p)
+            g_occ[(c.group_id, d)].add(cfg.rank(p))   # rank: a break between two classes is not a gap
+            t_occ[(c.teacher_id, d)].add(cfg.rank(p))
+            if p >= LATE_FROM:
+                late += 1
 
     def runs_extra(occ_map):
         total = 0
@@ -83,8 +87,8 @@ def soft_cost(prob: Problem, placements: list[Placement], weights: Optional[dict
     tg = runs_extra(t_occ)
     sp = sum(n - 1 for n in course_day.values() if n > 1)
     return {
-        "group_gaps": gg, "teacher_gaps": tg, "spread": sp,
-        "total": w["group_gaps"] * gg + w["teacher_gaps"] * tg + w["spread"] * sp,
+        "group_gaps": gg, "teacher_gaps": tg, "spread": sp, "late": late,
+        "total": w["group_gaps"] * gg + w["teacher_gaps"] * tg + w["spread"] * sp + w["late"] * late,
     }
 
 
@@ -97,5 +101,6 @@ class SolveResult:
     seconds: float
     objective: Optional[float] = None
     bound: Optional[float] = None
+    placement_optimal: bool = False  # True when the solver proved no better *placement count* exists
     progress: list = field(default_factory=list)  # [(seconds, objective)]
     notes: list = field(default_factory=list)

@@ -10,7 +10,7 @@ from .model import Problem
 def validate(prob: Problem) -> list[Issue]:
     issues: list[Issue] = []
     cfg = prob.config
-    total_slots = cfg.days * cfg.periods
+    total_slots = cfg.total_slots
 
     # --- references --------------------------------------------------------
     for c in prob.courses.values():
@@ -20,9 +20,10 @@ def validate(prob: Problem) -> list[Issue]:
         if c.teacher_id not in prob.teachers:
             issues.append(Issue("error", "courses.csv", c.row, f"วิชา {c.id}: ไม่พบครู '{c.teacher_id}'",
                                 "เพิ่มครูใน teachers.csv หรือแก้รหัสครู"))
-        if c.block > cfg.periods:
-            issues.append(Issue("error", "courses.csv", c.row, f"วิชา {c.id}: คาบติดกัน {c.block} เกินจำนวนคาบต่อวัน",
-                                f"ลดเหลือไม่เกิน {cfg.periods}"))
+        if not any(cfg.can_start_block(s, c.block) for s in range(cfg.periods)):
+            issues.append(Issue("error", "courses.csv", c.row,
+                                f"วิชา {c.id}: คาบติดกัน {c.block} ไม่มีช่วงเวลาที่ลงได้ (คาบพักคั่นอยู่)",
+                                "ลดจำนวนคาบติดกัน หรือแก้ตั้งค่าคาบพัก"))
         elif c.periods % c.block != 0:
             issues.append(Issue("warn", "courses.csv", c.row,
                                 f"วิชา {c.id}: {c.periods} คาบ หารด้วยบล็อก {c.block} ไม่ลงตัว",

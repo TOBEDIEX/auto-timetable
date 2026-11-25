@@ -1,37 +1,73 @@
 """Data model for the timetabling problem.
 
-Time is a grid of (day, period) slots. Lunch is modelled as `break_after`:
-a multi-period block may not straddle a break.
+Time is a grid of (day, period) slots. Lunch is a break period (`break_after`, default period 5,
+12:00-13:00, shown as "พัก"): nothing can be scheduled in it, so no block can span it.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Optional
 
 DAY_NAMES = ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์", "อาทิตย์"]
 DAY_SHORT = ["จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส.", "อา."]
 
-DEFAULT_TIMES = ["08:00", "09:00", "10:00", "11:00", "13:00", "14:00", "15:00", "16:00"]
+DEFAULT_TIMES = [f"{8 + i:02d}:00" for i in range(12)]  # 08:00 .. 19:00 -> last period ends 20:00
 
 
 @dataclass
 class Config:
+    """Default grid: Mon-Fri, 12 one-hour periods 08:00-20:00 (the latest a college timetable runs).
+    `break_after` lists the 1-based break periods (lunch)."""
     days: int = 5
-    periods: int = 8
-    break_after: list[int] = field(default_factory=lambda: [4])  # lunch after period 4 (1-based)
-    period_times: list[str] = field(default_factory=lambda: list(DEFAULT_TIMES))
+    periods: int = 12
+    break_after: list[int] = field(default_factory=lambda: [5])  # 1-based periods that are breaks ("พัก"): not schedulable
+    start: str = "08:00"
+    minutes: int = 60
+    period_times: Optional[list] = None  # explicit start times override start/minutes
+
+    def time_of(self, p: int) -> str:
+        if self.period_times and p < len(self.period_times):
+            return str(self.period_times[p])
+        try:
+            h, m = (int(x) for x in str(self.start).split(":")[:2])
+        except ValueError:
+            h, m = 8, 0
+        t = h * 60 + m + p * int(self.minutes)
+        return f"{(t // 60) % 24:02d}:{t % 60:02d}"
+
+    def end_time(self) -> str:
+        return self.time_of(self.periods)
 
     def period_label(self, p: int) -> str:
-        t = self.period_times[p] if p < len(self.period_times) else ""
-        return f"คาบ {p + 1}" + (f" {t}" if t else "")
+        return f"คาบ {p + 1} {self.time_of(p)}"
+
+    @property
+    def usable_periods(self) -> int:
+        """Schedulable periods per day (breaks excluded)."""
+        return self.periods - sum(1 for b in self.break_after if 1 <= b <= self.periods)
+
+    @property
+    def total_slots(self) -> int:
+        return self.days * self.usable_periods
+
+    def break_set(self) -> set:
+        """0-based indexes of break periods."""
+        return {b - 1 for b in self.break_after}
+
+    def is_break(self, p: int) -> bool:
+        return (p + 1) in self.break_after
+
+    def rank(self, p: int) -> int:
+        """Position among schedulable periods; consecutive classes have consecutive ranks
+        even when a break sits between them (so lunch never counts as an idle gap)."""
+        return p - sum(1 for b in self.break_after if b - 1 < p)
 
     def can_start_block(self, start: int, length: int) -> bool:
-        """0-based start; block must fit in the day and must not cross a break."""
+        """0-based start; the block must fit in the day and must not touch a break period."""
         if start < 0 or start + length > self.periods:
             return False
-        for b in self.break_after:  # break after 1-based period b => between index b-1 and b
-            if start < b <= start + length - 1:
-                return False
-        return True
+        br = self.break_set()
+        return not any((start + i) in br for i in range(length))
 
 
 @dataclass
@@ -58,6 +94,12 @@ class Group:
     name: str
     size: int
     row: int = 0
+    relax_to: Optional[int] = None  # set by auto-fix when no room is big enough: match rooms as if this many
+
+    @property
+    def need(self) -> int:
+        """Head-count used when matching rooms (== size unless auto-fix relaxed it)."""
+        return self.relax_to if self.relax_to else self.size
 
 
 @dataclass
@@ -123,7 +165,7 @@ class Problem:
 
     def compatible_rooms(self, course: Course) -> list[Room]:
         g = self.groups.get(course.group_id)
-        size = g.size if g else 0
+        size = g.need if g else 0
         return [r for r in self.rooms.values() if r.type == course.room_type and r.capacity >= size]
 
     def summary(self) -> dict:
@@ -145,7 +187,8 @@ class Problem:
                     "unavailable": sorted([list(x) for x in t.unavailable])}
         return {
             "config": {"days": self.config.days, "periods": self.config.periods,
-                       "break_after": self.config.break_after, "period_times": self.config.period_times},
+                       "break_after": self.config.break_after, "period_times": self.config.period_times,
+                       "start": self.config.start, "minutes": self.config.minutes},
             "teachers": [tj(t) for t in self.teachers.values()],
             "rooms": [{"id": r.id, "name": r.name, "capacity": r.capacity, "type": r.type} for r in self.rooms.values()],
             "groups": [{"id": g.id, "name": g.name, "size": g.size} for g in self.groups.values()],

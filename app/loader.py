@@ -19,11 +19,12 @@ from .model import (Config, Course, Group, Problem, Room, Student, Teacher,
 
 @dataclass
 class Issue:
-    level: str  # "error" | "warn"
+    level: str  # "error" | "warn" | "fix" (lenient mode: value was repaired automatically)
     file: str
     row: int  # 1-based sheet row incl. header; 0 = whole file
     message: str
     hint: str = ""
+    kind: str = ""  # groups similar fixes together in the UI
 
     def to_dict(self):
         return asdict(self)
@@ -32,8 +33,8 @@ class Issue:
 # canonical field -> accepted header names (lower-cased, spaces stripped)
 ALIASES = {
     "teachers": {
-        "id": ["id", "teacher_id", "รหัสครู", "รหัส", "รหัสผู้สอน"],
-        "name": ["name", "teacher_name", "ชื่อ", "ชื่อครู", "ชื่อผู้สอน"],
+        "id": ["id", "teacher_id", "รหัสครู", "รหัส", "รหัสผู้สอน", "รหัสอาจารย์"],
+        "name": ["name", "teacher_name", "ชื่อ", "ชื่อครู", "ชื่อผู้สอน", "ชื่อสกุล", "ครู", "อาจารย์", "ผู้สอน"],
         "max_per_day": ["max_per_day", "max_hours_per_day", "ชั่วโมงสอนสูงสุด", "คาบสูงสุดต่อวัน", "สอนสูงสุดต่อวัน"],
         "unavailable": ["unavailable", "ไม่ว่าง", "เวลาไม่สะดวก", "เวลาที่ไม่ว่าง"],
     },
@@ -49,12 +50,12 @@ ALIASES = {
         "size": ["size", "students", "จำนวนนักเรียน", "จำนวน", "จำนวนคน"],
     },
     "courses": {
-        "id": ["id", "course_id", "รหัสรายวิชา", "รหัสวิชา", "รหัส"],
-        "subject": ["subject", "name", "ชื่อวิชา", "รายวิชา", "วิชา"],
-        "group_id": ["group_id", "group", "รหัสกลุ่ม", "กลุ่มเรียน", "กลุ่ม"],
-        "teacher_id": ["teacher_id", "teacher", "รหัสครู", "ครู", "ครูผู้สอน"],
-        "periods": ["periods", "hours", "จำนวนคาบ", "คาบต่อสัปดาห์", "ชั่วโมงต่อสัปดาห์", "จำนวนคาบต่อสัปดาห์"],
-        "room_type": ["room_type", "type", "ประเภทห้อง", "ห้องที่ต้องใช้"],
+        "id": ["id", "course_id", "รหัสรายวิชา", "รหัสวิชา", "รหัส", "code", "course_code"],
+        "subject": ["subject", "name", "ชื่อวิชา", "รายวิชา", "วิชา", "ชื่อรายวิชา", "course_name"],
+        "group_id": ["group_id", "group", "รหัสกลุ่ม", "กลุ่มเรียน", "กลุ่ม", "ชั้นเรียน", "ห้องเรียน", "class", "classroom"],
+        "teacher_id": ["teacher_id", "teacher", "รหัสครู", "ครู", "ครูผู้สอน", "ผู้สอน", "อาจารย์", "อาจารย์ผู้สอน", "lecturer", "instructor"],
+        "periods": ["periods", "hours", "จำนวนคาบ", "คาบต่อสัปดาห์", "ชั่วโมงต่อสัปดาห์", "จำนวนคาบต่อสัปดาห์", "คาบ", "ชั่วโมง", "ชม", "hrs", "จำนวนชั่วโมง"],
+        "room_type": ["room_type", "type", "ประเภทห้อง", "ห้องที่ต้องใช้", "ห้อง", "roomtype", "ประเภท"],
         "block": ["block", "consecutive", "คาบต่อเนื่อง", "คาบติดกัน", "จำนวนคาบติดกัน"],
     },
     "students": {
@@ -195,7 +196,8 @@ def parse_slots(text: str, cfg: Config) -> tuple[set, list[str]]:
                 bad.append(tok)
             else:
                 for p in range(a - 1, b):
-                    slots.add((d, p))
+                    if not cfg.is_break(p):
+                        slots.add((d, p))
             continue
         m = re.match(r"^(.*?)[\s\-:_]*(\d+)?$", tok)
         day_s, per_s = (m.group(1), m.group(2)) if m else (tok, None)
@@ -205,11 +207,13 @@ def parse_slots(text: str, cfg: Config) -> tuple[set, list[str]]:
             continue
         if per_s is None:
             for p in range(cfg.periods):
-                slots.add((d, p))
+                if not cfg.is_break(p):
+                    slots.add((d, p))
         else:
             p = int(per_s) - 1
             if 0 <= p < cfg.periods:
-                slots.add((d, p))
+                if not cfg.is_break(p):
+                    slots.add((d, p))
             else:
                 bad.append(tok)
     return slots, bad
@@ -236,20 +240,62 @@ def _cellstr(v) -> str:
     return str(v).strip()
 
 
-def build_problem(tables: dict, cfg: Optional[Config] = None, mapping: Optional[dict] = None):
+def _infer_columns(table: str, headers: list[str], rows: list, cmap: dict) -> list[str]:
+    """Lenient mode: guess still-missing required columns from the *content* of unmapped columns.
+    Mutates cmap, returns the list of fields guessed."""
+    guessed = []
+    used = set(cmap.values())
+    sample = rows[:200]
+
+    def col(i):
+        return [_cellstr(r[i]) for r in sample if i < len(r) and _cellstr(r[i])]
+
+    def small_ints(vals, lo=1, hi=120):
+        ok = [v for v in vals if _to_int(v) is not None and lo <= _to_int(v) <= hi]
+        return len(vals) > 0 and len(ok) >= 0.8 * len(vals)
+
+    for f in REQUIRED[table]:
+        if f in cmap:
+            continue
+        cands = [i for i in range(len(headers)) if i not in used]
+        pick = None
+        if f == "id":
+            for i in cands:
+                v = col(i)
+                if v and len(set(v)) == len(v):
+                    pick = i
+                    break
+        elif f in ("periods", "capacity", "size"):
+            lo, hi = (1, 40) if f == "periods" else (1, 400)
+            for i in cands:
+                if small_ints(col(i), lo, hi):
+                    pick = i
+                    break
+        if pick is not None:
+            cmap[f] = pick
+            used.add(pick)
+            guessed.append(f)
+    return guessed
+
+
+def build_problem(tables: dict, cfg: Optional[Config] = None, mapping: Optional[dict] = None, lenient: bool = False):
     """tables: {table: (filename, headers, rows, first_row)}.
     mapping: optional {table: {canonical_field: header_text}} chosen by the user.
+    lenient: never block on a bad value - apply a default/skip, and record it as a 'fix'.
     Returns (problem, issues, unmapped)."""
     issues: list[Issue] = []
     unmapped: list[dict] = []
     mapping = mapping or {}
     prob = Problem(config=cfg or Config())
 
+    def bad(kind, fname, n, msg, hint=""):
+        issues.append(Issue("fix" if lenient else "error", fname, n, msg, hint, kind))
+
     for table in TABLES:
         if table not in tables:
             if table in ("teachers", "groups"):
                 continue  # can be derived from courses (see below)
-            if table in ("rooms", "courses"):
+            if table == "courses" or (table == "rooms" and not lenient):
                 issues.append(Issue("error", FILE_NAMES[table], 0, f"ไม่พบไฟล์/ชีต {table}",
                                     "อัปโหลดไฟล์นี้หรือใช้ไฟล์แม่แบบ"))
             continue
@@ -257,6 +303,15 @@ def build_problem(tables: dict, cfg: Optional[Config] = None, mapping: Optional[
         headers = [_cellstr(h) for h in headers]
         cmap = _map_headers(table, headers, mapping.get(table))
         missing = [f for f in REQUIRED[table] if f not in cmap]
+        if missing and lenient:
+            guessed = _infer_columns(table, headers, rows, cmap)
+            for f in guessed:
+                issues.append(Issue("fix", fname, first_row - 1,
+                                    f"เดาคอลัมน์ '{headers[cmap[f]]}' เป็น {f} จากเนื้อหา", "", "guess_column"))
+            missing = [f for f in REQUIRED[table] if f not in cmap]
+            for f in missing:
+                issues.append(Issue("fix", fname, first_row - 1, f"ไม่พบคอลัมน์ {f} ใช้ค่าเริ่มต้นแทน", "", "missing_column"))
+            missing = []
         if missing:
             issues.append(Issue("error", fname, first_row - 1, f"ไม่พบคอลัมน์ที่จำเป็น: {', '.join(missing)}",
                                 f"หัวคอลัมน์ที่อ่านได้: {', '.join(h for h in headers if h)} · เลือกจับคู่คอลัมน์ด้านล่าง"))
@@ -277,44 +332,65 @@ def build_problem(tables: dict, cfg: Optional[Config] = None, mapping: Optional[
                 continue
             rid = cell(row, "id")
             if not rid:
-                issues.append(Issue("error", fname, n, "ไม่มีรหัส (id)", "ใส่รหัสที่ไม่ซ้ำกัน"))
-                continue
+                if lenient:
+                    rid = cell(row, "name") or cell(row, "subject") or f"{table[0].upper()}{n}"
+                    bad("gen_id", fname, n, f"แถว {n} ไม่มีรหัส ใช้ '{rid}' แทน")
+                else:
+                    bad("", fname, n, "ไม่มีรหัส (id)", "ใส่รหัสที่ไม่ซ้ำกัน")
+                    continue
             if rid in seen:
-                issues.append(Issue("error", fname, n, f"รหัส {rid} ซ้ำในไฟล์เดียวกัน", "เปลี่ยนรหัสหรือลบแถวซ้ำ"))
-                continue
+                if lenient and table == "courses":
+                    new_id = f"{rid}_{n}"
+                    bad("dup_id", fname, n, f"รหัสวิชา {rid} ซ้ำ เก็บทั้งสองแถว (แถวนี้ใช้รหัส {new_id})")
+                    rid = new_id
+                elif lenient:
+                    bad("dup_id", fname, n, f"รหัส {rid} ซ้ำ ใช้แถวแรก ข้ามแถวนี้")
+                    continue
+                else:
+                    bad("", fname, n, f"รหัส {rid} ซ้ำในไฟล์เดียวกัน", "เปลี่ยนรหัสหรือลบแถวซ้ำ")
+                    continue
             seen.add(rid)
 
             if table == "teachers":
-                mpd = _to_int(cell(row, "max_per_day"), prob.config.periods)
+                mpd = _to_int(cell(row, "max_per_day"), prob.config.usable_periods)
                 if mpd is None or mpd <= 0:
-                    issues.append(Issue("error", fname, n, f"ชั่วโมงสอนสูงสุด/วัน ของ {rid} ไม่ถูกต้อง", "ใส่จำนวนเต็มบวก เช่น 6"))
-                    mpd = prob.config.periods
-                un, bad = parse_slots(cell(row, "unavailable"), prob.config)
-                for b_ in bad:
-                    issues.append(Issue("error", fname, n, f"อ่านเวลาไม่ว่าง '{b_}' ของ {rid} ไม่ได้",
-                                        "ใช้รูปแบบ จ.1;อ.2;พ.1-3 หรือ ศ (ทั้งวัน)"))
+                    bad("default_value", fname, n, f"ชั่วโมงสอนสูงสุด/วัน ของ {rid} ไม่ถูกต้อง"
+                        + (f" ใช้ {prob.config.usable_periods}" if lenient else ""), "ใส่จำนวนเต็มบวก เช่น 6")
+                    mpd = prob.config.usable_periods
+                un, bad_tokens = parse_slots(cell(row, "unavailable"), prob.config)
+                for b_ in bad_tokens:
+                    bad("bad_slot", fname, n, f"อ่านเวลาไม่ว่าง '{b_}' ของ {rid} ไม่ได้" + (" ข้ามไป" if lenient else ""),
+                        "ใช้รูปแบบ จ.1;อ.2;พ.1-3 หรือ ศ (ทั้งวัน)")
                 prob.teachers[rid] = Teacher(rid, cell(row, "name") or rid, mpd, un, n)
             elif table == "rooms":
                 cap = _to_int(cell(row, "capacity"))
                 if cap is None or cap <= 0:
-                    issues.append(Issue("error", fname, n, f"ความจุห้อง {rid} ต้องเป็นจำนวนเต็มบวก", "เช่น 40"))
-                    continue
+                    bad("default_value", fname, n, f"ความจุห้อง {rid} ไม่ถูกต้อง" + (" ใช้ 40" if lenient else ""), "เช่น 40")
+                    if not lenient:
+                        continue
+                    cap = 40
                 prob.rooms[rid] = Room(rid, cell(row, "name") or rid, cap, cell(row, "type") or "ทั่วไป", n)
             elif table == "groups":
                 size = _to_int(cell(row, "size"))
                 if size is None or size <= 0:
-                    issues.append(Issue("error", fname, n, f"จำนวนนักเรียนกลุ่ม {rid} ต้องเป็นจำนวนเต็มบวก", "เช่น 30"))
-                    continue
+                    bad("default_value", fname, n, f"จำนวนนักเรียนกลุ่ม {rid} ไม่ถูกต้อง" + (" ใช้ 30" if lenient else ""), "เช่น 30")
+                    if not lenient:
+                        continue
+                    size = 30
                 prob.groups[rid] = Group(rid, cell(row, "name") or rid, size, n)
             elif table == "courses":
                 per = _to_int(cell(row, "periods"))
                 blk = _to_int(cell(row, "block"), 1)
                 if per is None or per <= 0:
-                    issues.append(Issue("error", fname, n, f"จำนวนคาบของวิชา {rid} ต้องเป็นจำนวนเต็มบวก", "เช่น 3"))
-                    continue
+                    bad("default_value", fname, n, f"จำนวนคาบของวิชา {rid} ไม่ถูกต้อง" + (" ใช้ 2 คาบ" if lenient else ""), "เช่น 3")
+                    if not lenient:
+                        continue
+                    per = 2
                 if blk is None or blk <= 0:
-                    issues.append(Issue("error", fname, n, f"จำนวนคาบติดกันของวิชา {rid} ไม่ถูกต้อง", "ใช้ 1, 2 หรือ 3"))
-                    continue
+                    bad("default_value", fname, n, f"จำนวนคาบติดกันของวิชา {rid} ไม่ถูกต้อง" + (" ใช้ 1" if lenient else ""), "ใช้ 1, 2 หรือ 3")
+                    if not lenient:
+                        continue
+                    blk = 1
                 prob.courses[rid] = Course(rid, cell(row, "subject") or rid, cell(row, "group_id"),
                                            cell(row, "teacher_id"), per, cell(row, "room_type") or "ทั่วไป", blk, n)
             elif table == "students":
@@ -351,22 +427,22 @@ def _resolve_references(prob: Problem, tables: dict, issues: list[Issue]) -> Non
 
     if fixed_t:
         issues.append(Issue("warn", "courses", 0, f"แปลงชื่อครูเป็นรหัสให้อัตโนมัติ {len(fixed_t)} ชื่อ",
-                            "ตัวอย่าง: " + ", ".join(sorted(fixed_t)[:3])))
+                            "ตัวอย่าง: " + ", ".join(sorted(fixed_t)[:3]), "name_to_id"))
     if fixed_g:
         issues.append(Issue("warn", "courses", 0, f"แปลงชื่อกลุ่มเรียนเป็นรหัสให้อัตโนมัติ {len(fixed_g)} ชื่อ",
-                            "ตัวอย่าง: " + ", ".join(sorted(fixed_g)[:3])))
+                            "ตัวอย่าง: " + ", ".join(sorted(fixed_g)[:3]), "name_to_id"))
     for tid, row in made_t.items():
-        prob.teachers[tid] = Teacher(tid, tid, prob.config.periods, set(), 0)
+        prob.teachers[tid] = Teacher(tid, tid, prob.config.usable_periods, set(), 0)
     if made_t:
         issues.append(Issue("warn", "teachers", 0,
-                            f"ไม่มีไฟล์ครู: สร้างครู {len(made_t)} คนจากคอลัมน์ครูในรายวิชา (เพดานสอน {prob.config.periods} คาบ/วัน ไม่มีเวลาไม่ว่าง)",
-                            "ถ้ามีข้อมูลเวลาไม่ว่างหรือเพดานสอน ให้เพิ่มไฟล์ teachers"))
+                            f"ไม่มีไฟล์ครู: สร้างครู {len(made_t)} คนจากคอลัมน์ครูในรายวิชา (เพดานสอน {prob.config.usable_periods} คาบ/วัน ไม่มีเวลาไม่ว่าง)",
+                            "ถ้ามีข้อมูลเวลาไม่ว่างหรือเพดานสอน ให้เพิ่มไฟล์ teachers", "derived_table"))
     for gid, row in made_g.items():
         prob.groups[gid] = Group(gid, gid, 30, 0)
     if made_g:
         issues.append(Issue("warn", "groups", 0,
                             f"ไม่มีไฟล์กลุ่มเรียน: สร้างกลุ่ม {len(made_g)} กลุ่มจากรายวิชา สมมติกลุ่มละ 30 คน",
-                            "ถ้ามีจำนวนนักเรียนจริง ให้เพิ่มไฟล์ groups เพื่อให้ตรวจความจุห้องถูกต้อง"))
+                            "ถ้ามีจำนวนนักเรียนจริง ให้เพิ่มไฟล์ groups เพื่อให้ตรวจความจุห้องถูกต้อง", "derived_table"))
 
 
 # ---- readers ------------------------------------------------------------
@@ -417,8 +493,9 @@ def _add_grid(raw: dict, label: str, name_hint: str, grid: list[list], issues: l
         return
     table = _table_from_name(name_hint) or detect_table(grid)
     if table is None:
-        issues.append(Issue("warn", label, 0, "ไม่รู้ว่าไฟล์/ชีตนี้คือข้อมูลอะไร ข้ามไป",
-                            "ตั้งชื่อ teachers, rooms, groups, courses, students หรือใช้หัวคอลัมน์ตามแม่แบบ"))
+        raw.setdefault("_unknown", []).append((label, grid))
+        issues.append(Issue("warn", label, 0, "ไม่รู้ว่าไฟล์/ชีตนี้คือข้อมูลอะไร",
+                            "ตั้งชื่อ teachers, rooms, groups, courses, students หรือใช้หัวคอลัมน์ตามแม่แบบ", "unknown_sheet"))
         return
     if table in raw:
         issues.append(Issue("warn", label, 0, f"มี {table} มากกว่าหนึ่งไฟล์/ชีต ใช้อันแรก", ""))
@@ -459,6 +536,29 @@ def read_files(files: list[tuple[str, bytes]]):
     return raw, cfg, issues
 
 
+def auto_load(files: list[tuple[str, bytes]]):
+    """Lenient end-to-end load: parse, repair, never block. Returns (problem, issues)."""
+    from .autofix import autofix
+    raw, cfg, read_issues = read_files(files)
+    # a read-time "error" (broken file) only means that file was skipped
+    for i in read_issues:
+        if i.level == "error":
+            i.level, i.kind = "warn", "unreadable_file"
+    unknown = raw.pop("_unknown", [])
+    if "courses" not in raw and unknown:
+        # last resort: the biggest sheet we could not classify is probably the course list,
+        # but only if it looks like a table (several columns and rows), never for stray text
+        label, grid = max(unknown, key=lambda x: len(x[1]) * (len(x[1][0]) if x[1] else 0))
+        width = max((len(r) for r in grid), default=0)
+        if width >= 3 and len(grid) >= 3:
+            h = find_header_row("courses", grid)
+            raw["courses"] = (label, grid[h], grid[h + 1:], h + 2)
+            read_issues.append(Issue("fix", label, 0, "ไม่ทราบชนิดชีต: ใช้เป็นรายวิชา", "", "guess_sheet"))
+    prob, issues, _un = build_problem(raw, cfg, None, lenient=True)
+    autofix(prob, issues)
+    return prob, read_issues + issues
+
+
 def load_files_ex(files: list[tuple[str, bytes]], mapping: Optional[dict] = None):
     raw, cfg, issues = read_files(files)
     prob, more, unmapped = build_problem(raw, cfg, mapping)
@@ -481,8 +581,14 @@ def _config_from_rows(rows) -> Config:
         cfg.days = _to_int(kv["days"])
     if _to_int(kv.get("periods")):
         cfg.periods = _to_int(kv["periods"])
-    if "break_after" in kv:
-        cfg.break_after = [int(x) for x in re.findall(r"\d+", str(kv["break_after"]))]
+    for key in ("break_after", "break_periods", "lunch", "พัก", "คาบพัก"):
+        if key in kv:
+            cfg.break_after = [int(x) for x in re.findall(r"\d+", str(kv[key]))]
+            break
+    if kv.get("start") and re.match(r"^\d{1,2}:\d{2}", str(kv["start"])):
+        cfg.start = str(kv["start"])[:5]
+    if _to_int(kv.get("minutes")):
+        cfg.minutes = _to_int(kv["minutes"])
     return cfg
 
 
@@ -493,9 +599,10 @@ def _raw_from_json(data: bytes, fname: str):
         return {}, Config(), [Issue("error", fname, 0, f"อ่าน JSON ไม่ได้: {e}", "ตรวจเครื่องหมาย , และ \" ให้ครบ")]
     cfgd = doc.get("config", {}) or {}
     cfg = Config(
-        days=int(cfgd.get("days", 5)), periods=int(cfgd.get("periods", 8)),
-        break_after=list(cfgd.get("break_after", [4])),
-        period_times=list(cfgd.get("period_times", DEFAULT_TIMES)),
+        days=int(cfgd.get("days", 5)), periods=int(cfgd.get("periods", 12)),
+        break_after=list(cfgd.get("break_after", cfgd.get("break_periods", [5]))),
+        start=str(cfgd.get("start", "08:00")), minutes=int(cfgd.get("minutes", 60)),
+        period_times=list(cfgd["period_times"]) if cfgd.get("period_times") else None,
     )
     raw = {}
     for t in TABLES:
@@ -546,15 +653,17 @@ def template_xlsx() -> bytes:
             ws.append(r)
     ws = wb.create_sheet("config")
     ws.append(["days", 5])
-    ws.append(["periods", 8])
-    ws.append(["break_after", "4"])
+    ws.append(["periods", 12])
+    ws.append(["start", "08:00"])
+    ws.append(["minutes", 60])
+    ws.append(["break_periods", "5"])
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
 
 
 def template_json() -> str:
-    doc = {"config": {"days": 5, "periods": 8, "break_after": [4], "period_times": DEFAULT_TIMES}}
+    doc = {"config": {"days": 5, "periods": 12, "break_after": [5], "start": "08:00", "minutes": 60}}
     for t in TABLES:
         doc[t] = [dict(zip(TEMPLATE_HEADERS[t], r)) for r in TEMPLATE_EXAMPLE[t]]
     return json.dumps(doc, ensure_ascii=False, indent=2)

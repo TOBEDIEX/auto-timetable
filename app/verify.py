@@ -33,7 +33,7 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         placed_by_course[c.id] += pl.length
         if not (0 <= pl.day < cfg.days) or not cfg.can_start_block(pl.start, pl.length):
             bad_block.append(f"{c.id} ({c.subject}) วาง {lab(pl.day, pl.start)} ยาว {pl.length} คาบ ข้ามพักหรือเกินวัน")
-        if r.type != c.room_type or r.capacity < g.size:
+        if r.type != c.room_type or r.capacity < g.need:
             bad_room.append(f"{c.id} ใช้ห้อง {r.name} ({r.type}, จุ {r.capacity}) แต่ต้องการ {c.room_type} สำหรับ {g.size} คน")
         t_day[(t.id, pl.day)] += pl.length
         for (d, p) in pl.slots():

@@ -9,7 +9,7 @@ from .solvers.common import soft_cost
 
 def compute_metrics(prob: Problem, placements: list[Placement], weights=None) -> dict:
     cfg = prob.config
-    total_slots = cfg.days * cfg.periods
+    total_slots = cfg.total_slots
     r_used = defaultdict(int)
     t_load = defaultdict(int)
     t_days = defaultdict(set)

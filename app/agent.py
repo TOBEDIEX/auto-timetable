@@ -42,7 +42,7 @@ def preflight(prob: Problem) -> dict:
     """PLAN: how hard is this instance and where is the bottleneck?"""
     units = prob.units()
     opts = build_options(prob, units)
-    total = prob.config.days * prob.config.periods
+    total = prob.config.total_slots
     t_load = defaultdict(int)
     for c in prob.courses.values():
         t_load[c.teacher_id] += c.periods
@@ -71,7 +71,7 @@ def diagnose(prob: Problem, placements: list[Placement], unplaced_uids: list[int
     units = {u.uid: u for u in prob.units()}
     opts = build_options(prob, list(units.values()))
     cfg = prob.config
-    total = cfg.days * cfg.periods
+    total = cfg.total_slots
     t_used = defaultdict(int)
     g_used = defaultdict(int)
     r_used = defaultdict(int)
@@ -193,7 +193,7 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
         return run
     v = verify(prob, primary.placements)
     step("check", f"ตรวจด้วยตัวตรวจอิสระ: conflict {v['conflicts']} จุด, วางไม่ครบ {v['unplaced_courses']} วิชา")
-    if (primary.unplaced or v["unplaced_courses"]) and primary.method == "cpsat" and primary.status not in ("OPTIMAL", "BATCHED", "BATCHED_PARTIAL") \
+    if (primary.unplaced or v["unplaced_courses"]) and primary.method == "cpsat" and not primary.placement_optimal and primary.status not in ("OPTIMAL", "BATCHED", "BATCHED_PARTIAL") \
             and not cancelled() and time.time() - t0 < time_limit * 3:
         step("act", "ยังวางไม่ครบ: ลองรอบสองด้วยเวลาเพิ่มอีก 50% โดยใช้ผลรอบแรกเป็นจุดเริ่มต้น")
         tl_bak = time_limit

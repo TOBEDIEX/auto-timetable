@@ -2,13 +2,12 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-let me = null, view = "group", entId = "", job = null, pollTimer = null, hasSchedule = false;
+let me = null, view = "group", entId = "", curJob = null, pollTimer = null, sel = null;
 
 function toast(msg, ms = 3500) {
   const t = $("#toast"); t.textContent = msg; t.hidden = false;
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
 }
-
 async function api(path, opts = {}) {
   const o = { credentials: "same-origin", ...opts };
   if (o.json !== undefined) { o.method = o.method || "POST"; o.headers = { "Content-Type": "application/json" }; o.body = JSON.stringify(o.json); delete o.json; }
@@ -19,199 +18,140 @@ async function api(path, opts = {}) {
   return data;
 }
 
-/* ---------- auth ---------- */
+/* ---------- theme (per-viewer convenience only) ---------- */
+function applyTheme(t) { if (t) document.documentElement.setAttribute("data-theme", t); else document.documentElement.removeAttribute("data-theme"); }
+try { applyTheme(localStorage.getItem("tt-theme")); } catch { /* storage unavailable */ }
+$("#themebtn").addEventListener("click", () => {
+  const cur = document.documentElement.getAttribute("data-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  const next = cur === "dark" ? "light" : "dark"; applyTheme(next);
+  try { localStorage.setItem("tt-theme", next); } catch { /* ignore */ }
+});
+
+/* ---------- auth + routing ---------- */
 function showLogin() { $("#app").hidden = true; $("#login").hidden = false; }
-async function boot() {
-  try { me = await api("/api/me"); } catch { return showLogin(); }
-  $("#login").hidden = true; $("#app").hidden = false;
-  $("#who").textContent = `${me.username} · ${{ admin: "ผู้ดูแล", teacher: "ครู", student: "นักเรียน" }[me.role] || me.role}`;
-  $$(".admin-only").forEach((e) => { e.hidden = me.role !== "admin"; });
-  show(me.role === "student" ? "stu" : location.hash.slice(1) || "import");
-  loadActive(); loadRules(); refreshStatus();
-}
 $("#loginform").addEventListener("submit", async (e) => {
   e.preventDefault(); const err = $("#lerr"); err.hidden = true;
   try { await api("/api/login", { json: { username: $("#lu").value, password: $("#lp").value } }); await boot(); }
   catch (ex) { err.textContent = ex.message; err.hidden = false; }
 });
 $("#logout").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); location.reload(); });
+$("#burger").addEventListener("click", () => $("#side").classList.toggle("open"));
 
-/* ---------- tabs ---------- */
-const TABS = ["import", "rules", "gen", "view", "stu"];
-function show(id) {
-  if (!TABS.includes(id)) id = "import";
-  $$("#nav button").forEach((b) => b.setAttribute("aria-selected", b.dataset.t === id ? "true" : "false"));
-  TABS.forEach((t) => { $("#" + t).hidden = t !== id; });
-  history.replaceState(null, "", "#" + id);
-  if (id === "view") loadView();
+const PAGES = { overview: "ภาพรวม", schedule: "จัดตารางเรียน" };
+function route() {
+  const id = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : "overview";
+  Object.keys(PAGES).forEach((p) => { $("#" + p).hidden = p !== id; });
+  $$("#nav a").forEach((a) => (a.dataset.t === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
+  $("#pagetitle").textContent = PAGES[id]; $("#side").classList.remove("open");
+  if (id === "overview") loadOverview(); else loadSchedule();
 }
-$$("#nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.t)));
+window.addEventListener("hashchange", route);
 
-async function refreshStatus() {
-  try { const s = await api("/api/status"); hasSchedule = s.has_schedule; } catch { /* ignore */ }
+async function boot() {
+  try { me = await api("/api/me"); } catch { return showLogin(); }
+  $("#login").hidden = true; $("#app").hidden = false;
+  $("#whoname").textContent = me.username; $("#avatar").textContent = me.username.slice(0, 1).toUpperCase();
+  $("#whorole").textContent = { admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" }[me.role] || me.role;
+  $$(".admin-only").forEach((e) => { e.hidden = me.role !== "admin"; });
+  loadRules(); loadLlm();
+  route();
 }
 
-/* ---------- import ---------- */
-function renderPending(p) {
-  $("#pending").hidden = false;
-  $("#psrc").textContent = p.source || "";
-  $("#pcount").innerHTML = `<span class="pill ${p.errors ? "bad" : "ok"}">${p.errors} error</span> <span class="pill warn">${p.warnings} คำเตือน</span>`;
-  const box = $("#issues");
-  if (!p.issues.length) box.innerHTML = '<p style="margin:0"><span class="pill ok">ผ่านทั้งหมด</span> ไม่พบปัญหา</p>';
-  else box.innerHTML = p.issues.slice(0, 60).map((i) =>
-    `<div class="msg ${i.level === "warn" ? "w" : ""}"><b>${esc(i.file)}${i.row ? " แถว " + i.row : ""}:</b> ${esc(i.message)}${i.hint ? `<small>แนะนำ: ${esc(i.hint)}</small>` : ""}</div>`).join("")
-    + (p.issues.length > 60 ? `<p class="note">และอีก ${p.issues.length - 60} รายการ</p>` : "");
-  renderMapping(p.unmapped || []);
-  const s = p.summary;
-  $("#psum").innerHTML = s ? [["ครู", s.teachers], ["ห้อง", s.rooms], ["กลุ่มเรียน", s.groups], ["วิชา", s.courses], ["คาบรวม/สัปดาห์", s.periods_total], ["นักเรียน", s.students]]
-    .map(([k, v]) => `<div class="stat"><b>${v}</b><span>${k}</span></div>`).join("") : "";
-  const pv = p.preview || {};
-  $("#ppreview").innerHTML = Object.keys(pv).filter((k) => pv[k].length).map((k) => {
-    const cols = Object.keys(pv[k][0]).filter((c) => c !== "unavailable" || true);
-    return `<p class="note" style="margin:8px 0 2px">${k} (5 แถวแรก)</p><table><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>` +
-      pv[k].map((r) => `<tr>${cols.map((c) => `<td>${esc(Array.isArray(r[c]) ? r[c].length + " ช่อง" : r[c])}</td>`).join("")}</tr>`).join("") + "</table>";
-  }).join("");
-  const btn = $("#commit"); btn.disabled = !p.can_commit;
-  $("#commitnote").textContent = p.can_commit ? "" : "แก้ error ให้หมดก่อนจึงจะบันทึกได้";
+/* ---------- overview ---------- */
+const FIX_LABEL = {
+  default_value: "ใช้ค่าเริ่มต้นแทนค่าที่อ่านไม่ได้", missing_column: "ไม่พบคอลัมน์: ใช้ค่าเริ่มต้น", guess_column: "เดาคอลัมน์จากเนื้อหา",
+  gen_id: "สร้างรหัสให้แถวที่ไม่มีรหัส", dup_id: "รหัสซ้ำ", bad_slot: "เวลาไม่ว่างที่อ่านไม่ได้ (ข้าม)", no_teacher: "วิชาไม่มีครู (สร้างครูสมมติ)",
+  no_group: "วิชาไม่มีกลุ่ม (สร้างกลุ่มสมมติ)", ref_created: "สร้างครู/กลุ่มที่ถูกอ้างถึงแต่ไม่มีในไฟล์", name_to_id: "แปลงชื่อเป็นรหัส",
+  derived_table: "สร้างตารางครู/กลุ่มจากรายวิชา", rooms_generated: "สร้างห้องให้พอกับจำนวนคาบ", room_type_remap: "ย้ายไปใช้ห้องประเภทที่มีอยู่",
+  capacity_relaxed: "กลุ่มใหญ่กว่าห้อง: ใช้ห้องใหญ่สุด", block_clamped: "ลดคาบติดกันให้พอดีช่วงเวลา", avail_cleared: "ยกเลิกการไม่ว่างทุกคาบ",
+  cap_raised: "ปรับเพดานคาบสอนต่อวันของครู", overload: "ครูมีคาบเกินเวลาที่มี (จัดเท่าที่ลงได้)", unknown_sheet: "ชีตที่ไม่รู้จัก", guess_sheet: "เดาชีตเป็นรายวิชา",
+  unreadable_file: "อ่านไฟล์ไม่ได้ (ข้าม)", warn: "คำเตือน", fix: "ปรับอัตโนมัติ",
+};
+async function loadOverview() {
+  let o; try { o = await api("/api/overview"); } catch { return; }
+  if (!o.loaded) {
+    ["courses", "teachers", "groups"].forEach((k) => ($("#s_" + k).textContent = "–"));
+    $("#progtext").textContent = "ยังไม่มีข้อมูล วางไฟล์ด้านล่างเพื่อเริ่ม"; setProg(0); $("#fixcard").hidden = true; $("#runline").innerHTML = ""; return;
+  }
+  $("#s_courses").textContent = o.summary.courses; $("#s_teachers").textContent = o.summary.teachers; $("#s_groups").textContent = o.summary.groups;
+  const cfg = o.config;
+  $("#progtext").textContent = o.has_schedule
+    ? `จัดแล้ว ${o.pct}% (${o.placed}/${o.demand} คาบ) · ตาราง ${cfg.days} วัน/สัปดาห์ ${cfg.start}–${cfg.end} น.`
+    : `โหลดข้อมูลแล้ว ${o.demand} คาบ · ยังไม่ได้จัดตาราง`;
+  setProg(o.pct);
+  $("#runline").innerHTML = o.run
+    ? `<span class="pill ${o.run.ok ? "ok" : "bad"}">${o.run.ok ? "ผ่านการตรวจสอบ" : "ยังมีข้อขัดแย้ง"}</span><span class="pill ${o.run.conflicts ? "bad" : "ok"}">conflict ${o.run.conflicts}</span>${o.run.unplaced ? `<span class="pill warn">วางไม่ได้ ${o.run.unplaced} บล็อก</span>` : ""}<span class="muted">ใช้เวลา ${o.run.seconds}s</span><a class="btn sm" href="#schedule">ดูตาราง →</a>` : "";
+  renderFixes(o.fixes);
 }
-const FIELD_TH = { id: "รหัส", name: "ชื่อ", subject: "ชื่อวิชา", group_id: "รหัส/ชื่อกลุ่ม", teacher_id: "รหัส/ชื่อครู", periods: "จำนวนคาบ/สัปดาห์", capacity: "ความจุ", size: "จำนวนนักเรียน", type: "ประเภทห้อง", room_type: "ประเภทห้องที่ใช้", block: "คาบติดกัน", max_per_day: "สอนสูงสุด/วัน", unavailable: "เวลาไม่ว่าง" };
-function renderMapping(list) {
-  const box = $("#mapping");
-  if (!list.length) { box.hidden = true; box.innerHTML = ""; return; }
-  box.hidden = false;
-  box.innerHTML = "<h3>จับคู่คอลัมน์ (ระบบอ่านหัวคอลัมน์ไม่ออก เลือกเองได้)</h3>" + list.map((u) =>
-    `<p class="note" style="margin:6px 0 4px"><b>${esc(u.table)}</b> · ${esc(u.file)}</p>` + u.missing.map((f) =>
-      `<div class="field"><label for="map_${u.table}_${f}">${esc(FIELD_TH[f] || f)} <span class="mono">(${f})</span></label>
-       <select id="map_${u.table}_${f}" data-table="${u.table}" data-field="${f}"><option value="">— เลือกคอลัมน์ —</option>${u.headers.map((h) => `<option>${esc(h)}</option>`).join("")}</select></div>`).join("")).join("")
-    + '<button class="btn primary" id="applymap">จับคู่แล้วตรวจใหม่</button>';
-  $("#applymap").addEventListener("click", async () => {
-    const mapping = {};
-    $$("#mapping select").forEach((sel_) => { if (sel_.value) (mapping[sel_.dataset.table] ||= {})[sel_.dataset.field] = sel_.value; });
-    try { renderPending(await api("/api/import/mapping", { json: { mapping } })); } catch (e) { toast(e.message); }
-  });
+function setProg(p) { $("#progbar").style.width = p + "%"; $("#progpct").textContent = p ? p + "%" : ""; }
+function renderFixes(f) {
+  const card = $("#fixcard");
+  if (!f || !f.total) { card.hidden = true; return; }
+  card.hidden = false; $("#fixcount").textContent = f.total + " รายการ";
+  $("#fixlist").innerHTML = f.groups.map((g) => `<div class="fixrow"><span class="n">${g.count}</span><div>${esc(FIX_LABEL[g.kind] || g.kind)}<small>${g.examples.map(esc).join(" · ")}</small></div></div>`).join("");
 }
-async function doImport(files) {
+
+/* upload: one step, then watch the job */
+async function sendFiles(files) {
   const fd = new FormData(); [...files].forEach((f) => fd.append("files", f));
-  try { renderPending(await api("/api/import", { method: "POST", body: fd })); } catch (e) { toast(e.message); }
+  startWatch(api("/api/auto/import", { method: "POST", body: fd }));
 }
-$("#files").addEventListener("change", (e) => e.target.files.length && doImport(e.target.files));
+function startWatch(promise) {
+  $("#job").hidden = false; setBar("#jbar", 3); $("#trace").innerHTML = '<li class="muted">กำลังอ่านไฟล์และปรับข้อมูล…</li>';
+  promise.then((r) => { renderFixes(r.fixes); $("#s_courses").textContent = r.summary.courses; $("#s_teachers").textContent = r.summary.teachers; $("#s_groups").textContent = r.summary.groups; watchJob(r.job_id, { bar: "#jbar", trace: "#trace", done: () => { toast("จัดตารางเสร็จแล้ว"); location.hash = "#schedule"; } }); })
+    .catch((e) => { $("#job").hidden = true; toast(e.message, 7000); });
+}
+$("#files").addEventListener("change", (e) => { if (e.target.files.length) sendFiles(e.target.files); e.target.value = ""; });
 const drop = $("#drop");
 ["dragover", "dragenter"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
-drop.addEventListener("drop", (e) => e.dataTransfer.files.length && doImport(e.dataTransfer.files));
-$$("[data-sample]").forEach((b) => b.addEventListener("click", async () => {
-  try { renderPending(await api(`/api/sample/${b.dataset.sample}${b.dataset.err ? "?errors=true" : ""}`)); } catch (e) { toast(e.message); }
-}));
-$("#commit").addEventListener("click", async () => {
-  try { await api("/api/import/commit", { method: "POST" }); toast("บันทึกข้อมูลแล้ว ไปแท็บ ③ เพื่อจัดตาราง"); $("#pending").hidden = true; hasSchedule = false; loadActive(); }
-  catch (e) { toast(e.message); }
-});
-async function loadActive() {
-  try {
-    const p = await api("/api/problem");
-    $("#active").hidden = !p.loaded; if (!p.loaded) return;
-    const s = p.summary;
-    $("#asum").innerHTML = [["ครู", s.teachers], ["ห้อง", s.rooms], ["กลุ่มเรียน", s.groups], ["วิชา", s.courses], ["คาบรวม/สัปดาห์", s.periods_total], ["นักเรียน", s.students]]
-      .map(([k, v]) => `<div class="stat"><b>${v}</b><span>${k}</span></div>`).join("");
-  } catch { /* ignore */ }
+drop.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) sendFiles(e.dataTransfer.files); });
+$$("[data-sample]").forEach((b) => b.addEventListener("click", () => startWatch(api("/api/auto/sample/" + b.dataset.sample))));
+
+/* ---------- job polling (shared by overview + advanced) ---------- */
+const STEP = { plan: "วางแผน", act: "ลงมือ", check: "ตรวจ" };
+function setBar(sel_, pct) { $(sel_).style.width = pct + "%"; }
+function renderTrace(sel_, t) {
+  const el = $(sel_);
+  el.innerHTML = t.length ? t.map((x) => `<li><span class="k">${STEP[x.step] || x.step}</span> ${esc(x.text)} <span class="muted mono">${x.t}s</span></li>`).join("") : '<li class="muted">รอเริ่ม…</li>';
+  el.scrollTop = el.scrollHeight;
+}
+function watchJob(id, ui) {
+  curJob = id; $("#cancel").disabled = false; $("#go").disabled = true;
+  (async function tick() {
+    try {
+      const j = await api("/api/jobs/" + id);
+      renderTrace(ui.trace, j.trace);
+      setBar(ui.bar, j.status === "running" ? Math.min(95, 100 * j.elapsed / (j.method === "compare" ? j.limit * 2 : j.limit * 1.1)) : 100);
+      if (j.status === "running") { pollTimer = setTimeout(tick, 800); return; }
+      $("#go").disabled = false; $("#cancel").disabled = true;
+      if (j.status === "error") toast("เกิดข้อผิดพลาด: " + j.error, 8000);
+      else if (j.status === "cancelled" && !j.run_id) toast("ยกเลิกแล้ว");
+      else if (ui.done) ui.done();
+    } catch (e) { $("#go").disabled = false; $("#cancel").disabled = true; }
+  })();
 }
 
-/* ---------- rules ---------- */
-async function loadRules() {
-  try {
-    const r = await api("/api/rules");
-    $("#hardlist").innerHTML = r.hard.map((h) => `<li><span class="pill bad">${h.id}</span><span class="grow">${esc(h.text)}</span><span class="pill ok">บังคับ</span></li>`).join("");
-    $("#softlist").innerHTML = r.soft.map((s) => `<li><span class="pill warn">${s.id}</span><span class="grow">${esc(s.text)}
-      <input type="range" min="0" max="20" value="${s.weight}" data-k="${s.key}" aria-label="น้ำหนัก ${esc(s.text)}" ${me.role !== "admin" ? "disabled" : ""}></span><span class="mono" id="w_${s.key}">${s.weight}</span></li>`).join("");
-    $$("#softlist input").forEach((i) => i.addEventListener("input", () => { $("#w_" + i.dataset.k).textContent = i.value; }));
-  } catch { /* ignore */ }
+/* ---------- schedule page ---------- */
+function cellLines(c, vw) {
+  const a = vw === "group" ? c.teacher : c.group, b = vw === "room" ? c.teacher : c.room;
+  return `<span class="sm">${esc(c.code)}</span><span class="nm">${esc(c.subject)}</span><span class="sm">${esc(a)}</span><span class="sm">${esc(b)}</span>`;
 }
-$("#saverules").addEventListener("click", async () => {
-  const body = {}; $$("#softlist input").forEach((i) => (body[i.dataset.k] = +i.value));
-  try { await api("/api/rules", { method: "PUT", json: body }); toast("บันทึกน้ำหนักแล้ว (มีผลกับการจัดตารางรอบถัดไป)"); } catch (e) { toast(e.message); }
-});
-
-/* ---------- generate ---------- */
-const STEP_LABEL = { plan: "วางแผน", act: "ลงมือ", check: "ตรวจ" };
-function renderTrace(t) {
-  $("#trace").innerHTML = t.length ? t.map((x) => `<li><span class="k">${STEP_LABEL[x.step] || x.step}</span> ${esc(x.text)} <span class="muted mono">${x.t}s</span></li>`).join("") : '<li class="muted">รอเริ่ม…</li>';
-  const el = $("#trace"); el.scrollTop = el.scrollHeight;
-}
-$("#go").addEventListener("click", async () => {
-  try {
-    const r = await api("/api/generate", { json: { method: $("#alg").value, seed: +$("#seed").value, time_limit: +$("#tl").value, deterministic: $("#det").checked } });
-    job = r.job_id; $("#go").disabled = true; $("#cancel").disabled = false; renderTrace([]); poll();
-  } catch (e) { toast(e.message); }
-});
-$("#cancel").addEventListener("click", async () => { if (job) { try { await api(`/api/jobs/${job}/cancel`, { method: "POST" }); toast("กำลังยกเลิก…"); } catch (e) { toast(e.message); } } });
-async function poll() {
-  clearTimeout(pollTimer);
-  try {
-    const j = await api(`/api/jobs/${job}`);
-    renderTrace(j.trace);
-    const total = j.method === "compare" ? j.limit * 2 : j.limit * 1.1;
-    $("#jbar").style.width = (j.status === "running" ? Math.min(95, 100 * j.elapsed / total) : 100) + "%";
-    $("#jstat").textContent = j.status === "running" ? `กำลังคำนวณ ${j.elapsed}s` : j.status;
-    if (j.status === "running") { pollTimer = setTimeout(poll, 800); return; }
-    $("#go").disabled = false; $("#cancel").disabled = true;
-    if (j.status === "error") toast("เกิดข้อผิดพลาด: " + j.error, 8000);
-    else if (j.status === "cancelled" && !j.run_id) toast("ยกเลิกแล้ว");
-    else { hasSchedule = true; toast("จัดตารางเสร็จแล้ว"); await loadCompare(); }
-  } catch (e) { $("#go").disabled = false; $("#cancel").disabled = true; toast(e.message); }
-}
-const MNAME = { greedy: "Greedy (baseline)", ga: "Genetic Algorithm", cpsat: "CP-SAT" };
-async function loadCompare() {
-  try {
-    const r = await api("/api/report");
-    renderTrace(r.trace);
-    $("#compare").innerHTML = `<table><tr><th>วิธี</th><th>วางได้ (คาบ)</th><th>Conflict</th><th>โทษ soft</th><th>เวลา</th><th>สถานะ</th></tr>` +
-      r.comparison.map((c) => `<tr><td>${MNAME[c.method] || c.method}</td><td class="mono">${c.placed}/${c.demand}</td>
-      <td><span class="pill ${c.conflicts ? "bad" : "ok"}">${c.conflicts}</span></td><td class="mono">${c.soft}</td><td class="mono">${c.seconds}s</td><td class="mono">${esc(c.status)}</td></tr>`).join("") +
-      `</table><p class="note">โทษ soft = Σ(น้ำหนัก × คาบว่างกลุ่ม/ครู + วิชาซ้ำวันเดียวกัน) ยิ่งต่ำยิ่งดี · วางไม่ครบหรือมี conflict ถือว่าด้อยกว่าเสมอ</p>`;
-  } catch { /* no run yet */ }
-}
-
-/* ---------- AI assistant ---------- */
-(async () => { try { const s = await api("/api/assistant/status"); $("#llmmode").textContent = s.llm ? "LLM + rule-based" : "rule-based (ไม่มี API key)"; } catch { /* not logged in yet */ } })();
-$("#ai_go").addEventListener("click", async () => {
-  const out = $("#ai_out"); out.innerHTML = '<span class="muted">กำลังแปล…</span>';
-  try {
-    const r = await api("/api/assistant/propose", { json: { text: $("#ai_text").value } });
-    window._aiActions = r.actions;
-    out.innerHTML = `<p class="note" style="margin:0 0 6px">โหมด: ${esc(r.mode)} · ระบบตรวจกับข้อมูลจริงแล้ว ยังไม่ได้ใช้จนกว่าจะกดยืนยัน</p>` +
-      r.actions.map((a, i) => `<label style="display:flex;gap:8px;align-items:center;color:var(--fg);font-size:13px"><input type="checkbox" data-i="${i}" checked> ${esc(a.text)}</label>`).join("") +
-      r.rejected.map((x) => `<div class="msg w">${esc(x.error)}</div>`).join("") +
-      (r.actions.length ? '<button class="btn primary" id="ai_apply" style="margin-top:8px">ใช้เงื่อนไขที่เลือก</button>' : "");
-    const b = $("#ai_apply");
-    if (b) b.addEventListener("click", async () => {
-      const chosen = $$("#ai_out input[type=checkbox]").filter((c) => c.checked).map((c) => window._aiActions[+c.dataset.i]);
-      try { const a = await api("/api/assistant/apply", { json: { actions: chosen } }); out.innerHTML = `<div class="msg" style="border-color:var(--ok);background:var(--ok-soft)">${esc(a.applied.join(" · ") || "ไม่มีรายการที่ใช้ได้")}<small>${esc(a.note)}</small></div>`; loadRules(); loadActive(); }
-      catch (e) { toast(e.message); }
-    });
-  } catch (e) { out.innerHTML = `<div class="msg">${esc(e.message)}</div>`; }
-});
-$("#ai_explain").addEventListener("click", async () => {
-  const o = $("#ai_explain_out"); o.textContent = "กำลังเขียนคำอธิบาย…";
-  try { const r = await api("/api/assistant/explain"); o.textContent = r.text + `\n(โหมด: ${r.mode})`; } catch (e) { o.textContent = e.message; }
-});
-
-/* ---------- view ---------- */
-function colorOf(s) { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return "c" + (h % 6); }
 function renderGrid(g, target, vw, editable = false) {
-  const brk = new Set(g.break_after || []);
+  const brk = new Set(g.breaks || []);
   const una = new Set((g.unavailable || []).map((x) => x.join(",")));
-  let h = `<table class="tt"><tr><th>วัน</th>${g.periods.map((p, i) => `<th class="${brk.has(i) ? "brk" : ""}">${esc(p)}</th>`).join("")}</tr>`;
+  let h =`<table class="tt"><colgroup><col style="width:78px"><col style="width:56px">${g.periods.map((_, i) => `<col${brk.has(i) ? ' style="width:46px"' : ""}>`).join("")}</colgroup>`;
+  h += `<tr><th class="day">วัน/คาบ<br>เรียน</th><th class="pre">ก่อน<br>คาบ<br>แรก</th>${g.periods.map((_, i) => { const [a, b] = g.times[i].split("-"); return `<th>- ${i + 1} -<br>${a}-<br>${b}</th>`; }).join("")}</tr>`;
   g.days.forEach((dn, d) => {
-    h += `<tr><th>${esc(dn)}</th>`;
+    h += `<tr><th class="day">วัน${esc(dn)}</th><td></td>`;
     let p = 0;
     while (p < g.periods.length) {
       const c = g.cells[d][p];
-      const cls = brk.has(p) ? " brk" : "";
+      if (brk.has(p)) { h += `<td class="brk">พัก</td>`; p++; continue; }
       if (c) {
-        const second = vw === "group" ? `${c.teacher} · ${c.room}` : vw === "teacher" ? `${c.group} · ${c.room}` : `${c.group} · ${c.teacher}`;
-        h += `<td class="${colorOf(c.course_id.replace(/\d+$/, "") + c.subject)}${cls}" colspan="${c.length}" data-course="${esc(c.course_id)}" data-index="${c.index}" data-d="${d}" data-p="${p}"${editable ? ' draggable="true"' : ""}><b>${esc(c.subject)}</b><span>${esc(second)}</span></td>`;
+        h += `<td class="cls" colspan="${c.length}" data-course="${esc(c.course_id)}" data-index="${c.index}" data-d="${d}" data-p="${p}"${editable ? ' draggable="true"' : ""}>${cellLines(c, vw)}</td>`;
         p += c.length;
-      } else { h += `<td class="${una.has(d + "," + p) ? "na" : ""}${cls}" data-d="${d}" data-p="${p}">${una.has(d + "," + p) ? "ไม่ว่าง" : ""}</td>`; p++; }
+      } else { const u = una.has(d + "," + p); h += `<td class="${u ? "na" : ""}" data-d="${d}" data-p="${p}">${u ? "ไม่ว่าง" : ""}</td>`; p++; }
     }
     h += "</tr>";
   });
@@ -219,8 +159,6 @@ function renderGrid(g, target, vw, editable = false) {
   if (editable && !target._wired) { wireEditing(target); target._wired = true; }
 }
 
-/* ---------- manual editing (click or drag) ---------- */
-let sel = null;
 function editMsg(text, kind) { const m = $("#editmsg"); m.textContent = text; m.className = "mono " + (kind || ""); }
 function clearSel(root) { sel = null; $$(".pick,.ok-slot", root).forEach((c) => c.classList.remove("pick", "ok-slot")); }
 async function selectUnit(td, root) {
@@ -239,7 +177,7 @@ async function dropOn(td, root) {
     const r = await api("/api/edit/move", { json: { ...sel, day: +td.dataset.d, start: +td.dataset.p } });
     if (!r.ok) { editMsg(r.errors.join(" / "), "bad"); return; }
     editMsg(r.conflicts ? `ย้ายแล้ว แต่ยังมี conflict ${r.conflicts}` : "ย้ายแล้ว ไม่มี conflict", r.conflicts ? "bad" : "good");
-    clearSel(root); await loadView();
+    clearSel(root); await loadSchedule();
   } catch (e) { editMsg(e.message, "bad"); }
 }
 function wireEditing(root) {
@@ -254,40 +192,44 @@ function wireEditing(root) {
   root.addEventListener("drop", (e) => { const td = e.target.closest("td.ok-slot"); if (td) { e.preventDefault(); dropOn(td, root); } });
 }
 $("#undo").addEventListener("click", async () => {
-  try { await api("/api/edit/undo", { method: "POST" }); editMsg("ย้อนกลับแล้ว", "good"); await loadView(); } catch (e) { editMsg(e.message, "bad"); }
+  try { await api("/api/edit/undo", { method: "POST" }); editMsg("ย้อนกลับแล้ว", "good"); await loadSchedule(); } catch (e) { editMsg(e.message, "bad"); }
 });
+
 async function loadEntities() {
   const list = await api(`/api/entities?view=${view}`);
-  const sel = $("#ent"); sel.innerHTML = list.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("");
-  entId = list.length ? (list.find((e) => e.id === entId) ? entId : list[0].id) : ""; sel.value = entId;
+  $("#ent").innerHTML = list.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("");
+  entId = list.length ? (list.find((e) => e.id === entId) ? entId : list[0].id) : ""; $("#ent").value = entId;
 }
 async function loadGrid() {
   const g = await api(`/api/timetable?view=${view}&id=${encodeURIComponent(entId)}`);
+  const name = ($("#ent").selectedOptions[0] || {}).textContent || "";
+  $("#gridhead").textContent = `ตารางสอน ${{ group: "กลุ่มเรียน", teacher: "ครู", room: "ห้อง" }[view]}: ${name}`;
   renderGrid(g, $("#grid"), view, me.role === "admin");
   $("#xpdf").href = `/api/export/pdf?view=${view}&id=${encodeURIComponent(entId)}`;
   $("#xpdfall").href = `/api/export/pdf?view=${view}`;
 }
-async function loadView() {
+async function loadSchedule() {
   let rep;
-  try { rep = await api("/api/report"); } catch { $("#noschedule").hidden = false; $("#viewbody").hidden = true; return; }
-  $("#noschedule").hidden = true; $("#viewbody").hidden = false;
+  try { rep = await api("/api/report"); } catch { $("#noschedule").hidden = false; $("#schedbody").hidden = true; return; }
+  $("#noschedule").hidden = true; $("#schedbody").hidden = false;
   const m = rep.metrics, v = rep.verification;
   $("#vstats").innerHTML = [
     [v.conflicts, "conflict", v.conflicts ? "bad" : "ok"], [`${m.placed_periods}/${m.demand_periods}`, "คาบที่วางได้", m.placed_periods < m.demand_periods ? "bad" : "ok"],
     [m.room_utilization_pct + "%", "อัตราใช้ห้อง"], [m.idle_periods, "คาบว่างของกลุ่มรวม"], [m.avg_teacher_per_day, "คาบ/วัน ครูเฉลี่ย"], [rep.run.seconds + "s", "เวลาคำนวณ"],
-  ].map(([b, k, c]) => `<div class="stat"><b ${c ? `class="pill ${c}" style="font-size:20px;padding:0 8px"` : ""}>${esc(b)}</b><span>${k}</span></div>`).join("");
+  ].map(([b, k, c]) => `<div class="stat"><b ${c ? `class="pill ${c}" style="font-size:20px;padding:0 8px"` : ""}>${esc(b)}</b><small>${k}</small></div>`).join("");
   $("#checks").innerHTML = v.checks.map((c) => `<div class="check"><span class="pill ${c.ok ? "ok" : "bad"}">${c.ok ? "ผ่าน" : c.count}</span><span>${esc(c.label)}</span></div>` +
     (c.ok ? "" : `<details open><summary>รายละเอียด</summary>${c.details.slice(0, 8).map((d) => `<div>${esc(d)}</div>`).join("")}</details>`)).join("");
-  $("#unplaced").innerHTML = rep.unplaced.length ? `<h3 style="margin-top:12px">วางไม่ได้ ${rep.unplaced.length} บล็อก (พร้อมสาเหตุ)</h3>` +
+  $("#unplaced").innerHTML = rep.unplaced.length ? `<h3 class="sub" style="margin-top:12px">วางไม่ได้ ${rep.unplaced.length} บล็อก (พร้อมสาเหตุ)</h3>` +
     rep.unplaced.slice(0, 20).map((u) => `<div class="msg w"><b>${esc(u.subject)}</b> · ${esc(u.group)} · ${esc(u.teacher)} · ${u.length} คาบ<small>${esc(u.reasons.join(" / "))}</small></div>`).join("") : "";
   $("#roomutil").innerHTML = m.rooms.slice(0, 12).map((r) => `<div class="hbar"><span>${esc(r.name)}</span><div class="bar"><i style="width:${r.pct}%"></i></div><span class="mono">${r.pct}%</span></div>`).join("")
     + (m.rooms.length > 12 ? `<p class="note">แสดง 12 ห้องที่ใช้มากที่สุดจาก ${m.rooms.length}</p>` : "");
   $("#teachload").innerHTML = `<table><tr><th>ครู</th><th>คาบ/สัปดาห์</th><th>วันที่สอน</th><th>คาบ/วัน</th></tr>` +
-    m.teachers.map((t) => `<tr><td>${esc(t.name)}</td><td class="mono">${t.periods}</td><td class="mono">${t.days}</td><td class="mono">${t.avg_per_day}</td></tr>`).join("") + "</table>";
+    m.teachers.slice(0, 200).map((t) => `<tr><td>${esc(t.name)}</td><td class="mono">${t.periods}</td><td class="mono">${t.days}</td><td class="mono">${t.avg_per_day}</td></tr>`).join("") + "</table>";
+  renderCompare(rep.comparison);
   await loadEntities(); await loadGrid(); doSearch();
 }
-$$("#vm .btn").forEach((b) => b.addEventListener("click", async () => {
-  view = b.dataset.v; $$("#vm .btn").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false")); entId = ""; await loadEntities(); await loadGrid();
+$$("#vm button").forEach((b) => b.addEventListener("click", async () => {
+  view = b.dataset.v; $$("#vm button").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false")); entId = ""; await loadEntities(); await loadGrid();
 }));
 $("#ent").addEventListener("change", (e) => { entId = e.target.value; loadGrid(); });
 let st; $("#q").addEventListener("input", () => { clearTimeout(st); st = setTimeout(doSearch, 250); });
@@ -299,17 +241,65 @@ async function doSearch() {
       : '<p class="note">ไม่พบรายการ</p>';
   } catch { /* ignore */ }
 }
-
-/* ---------- student ---------- */
+$("#ai_explain").addEventListener("click", async () => {
+  const o = $("#ai_explain_out"); o.textContent = "กำลังเขียนคำอธิบาย…";
+  try { const r = await api("/api/assistant/explain"); o.textContent = r.text + `\n(โหมด: ${r.mode})`; } catch (e) { o.textContent = e.message; }
+});
 async function studentLookup() {
   const id = $("#sid").value.trim(); if (!id) return;
   try {
     const r = await api("/api/student/" + encodeURIComponent(id));
-    $("#sres").innerHTML = `<h2>${esc(r.student.name)} <span class="muted">· กลุ่ม ${esc(r.group)}</span></h2><div class="panel" style="padding:0"><div class="tablewrap" id="sgrid"></div></div>`;
+    $("#sres").innerHTML = `<h3 class="sub">${esc(r.student.name)} · กลุ่ม ${esc(r.group)}</h3><div class="tablewrap" id="sgrid"></div>`;
     renderGrid(r.grid, $("#sgrid"), "group");
   } catch (e) { $("#sres").innerHTML = `<div class="msg">${esc(e.message)}</div>`; }
 }
 $("#sgo").addEventListener("click", studentLookup);
 $("#sid").addEventListener("keydown", (e) => e.key === "Enter" && studentLookup());
+
+/* ---------- advanced: rerun, rules, assistant, compare ---------- */
+$("#go").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/generate", { json: { method: $("#alg").value, seed: +$("#seed").value, time_limit: $("#tl").value ? +$("#tl").value : null, deterministic: $("#det").checked } });
+    renderTrace("#trace2", []); watchJob(r.job_id, { bar: "#jbar2", trace: "#trace2", done: () => { toast("จัดตารางเสร็จแล้ว"); loadSchedule(); } });
+  } catch (e) { toast(e.message); }
+});
+$("#cancel").addEventListener("click", async () => { if (curJob) { try { await api(`/api/jobs/${curJob}/cancel`, { method: "POST" }); toast("กำลังยกเลิก…"); } catch (e) { toast(e.message); } } });
+function renderCompare(list) {
+  const NAME = { greedy: "Greedy (baseline)", ga: "Genetic Algorithm", cpsat: "CP-SAT" };
+  $("#compare").innerHTML = list && list.length > 1 ? `<table><tr><th>วิธี</th><th>วางได้</th><th>Conflict</th><th>โทษ soft</th><th>เวลา</th></tr>` +
+    list.map((c) => `<tr><td>${NAME[c.method] || c.method}</td><td class="mono">${c.placed}/${c.demand}</td><td><span class="pill ${c.conflicts ? "bad" : "ok"}">${c.conflicts}</span></td><td class="mono">${c.soft}</td><td class="mono">${c.seconds}s</td></tr>`).join("") + "</table>"
+    : '<p class="note" style="margin:0">รันแบบ “เทียบทุกวิธี” เพื่อดูตารางนี้</p>';
+}
+async function loadRules() {
+  try {
+    const r = await api("/api/rules");
+    $("#hardlist").innerHTML = r.hard.map((h) => `<li><span class="pill bad">${h.id}</span><span class="grow">${esc(h.text)}</span></li>`).join("");
+    $("#softlist").innerHTML = r.soft.map((s) => `<li><span class="pill warn">${s.id}</span><span class="grow">${esc(s.text)}
+      <input type="range" min="0" max="20" value="${s.weight}" data-k="${s.key}" aria-label="น้ำหนัก ${esc(s.text)}" ${me.role !== "admin" ? "disabled" : ""}></span><span class="mono" id="w_${s.key}">${s.weight}</span></li>`).join("");
+    $$("#softlist input").forEach((i) => i.addEventListener("input", () => { $("#w_" + i.dataset.k).textContent = i.value; }));
+  } catch { /* ignore */ }
+}
+$("#saverules").addEventListener("click", async () => {
+  const body = {}; $$("#softlist input").forEach((i) => (body[i.dataset.k] = +i.value));
+  try { await api("/api/rules", { method: "PUT", json: body }); toast("บันทึกน้ำหนักแล้ว มีผลกับการจัดตารางรอบถัดไป"); } catch (e) { toast(e.message); }
+});
+async function loadLlm() { try { const s = await api("/api/assistant/status"); $("#llmmode").textContent = s.llm ? "LLM + rule-based" : "rule-based (ไม่มี API key)"; } catch { /* ignore */ } }
+$("#ai_go").addEventListener("click", async () => {
+  const out = $("#ai_out"); out.innerHTML = '<span class="muted">กำลังแปล…</span>';
+  try {
+    const r = await api("/api/assistant/propose", { json: { text: $("#ai_text").value } });
+    window._aiActions = r.actions;
+    out.innerHTML = `<p class="note" style="margin:0 0 6px">โหมด: ${esc(r.mode)} · ตรวจกับข้อมูลจริงแล้ว ยังไม่ได้ใช้จนกว่าจะกดยืนยัน</p>` +
+      r.actions.map((a, i) => `<label style="display:flex;gap:8px;align-items:center;color:var(--fg);font-size:13px"><input type="checkbox" data-i="${i}" checked> ${esc(a.text)}</label>`).join("") +
+      r.rejected.map((x) => `<div class="msg w">${esc(x.error)}</div>`).join("") +
+      (r.actions.length ? '<button class="btn primary sm" id="ai_apply" style="margin-top:8px">ใช้เงื่อนไขที่เลือก</button>' : "");
+    const b = $("#ai_apply");
+    if (b) b.addEventListener("click", async () => {
+      const chosen = $$("#ai_out input[type=checkbox]").filter((c) => c.checked).map((c) => window._aiActions[+c.dataset.i]);
+      try { const a = await api("/api/assistant/apply", { json: { actions: chosen } }); out.innerHTML = `<div class="msg g">${esc(a.applied.join(" · ") || "ไม่มีรายการที่ใช้ได้")}<small>${esc(a.note)}</small></div>`; loadRules(); }
+      catch (e) { toast(e.message); }
+    });
+  } catch (e) { out.innerHTML = `<div class="msg">${esc(e.message)}</div>`; }
+});
 
 boot();

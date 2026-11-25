@@ -12,7 +12,7 @@ from collections import defaultdict
 from typing import Optional
 
 from ..model import Placement, Problem
-from .common import DEFAULT_WEIGHTS, SolveResult, build_options
+from .common import DEFAULT_WEIGHTS, LATE_FROM, SolveResult, build_options
 from .greedy import solve_greedy
 
 HARD = 1000
@@ -30,6 +30,7 @@ def solve_ga(prob: Problem, seed: int = 0, time_limit: float = 15.0, weights: Op
     if not placeable:
         return SolveResult("ga", [], [u.uid for u in units], "NO_OPTIONS", time.time() - t0)
 
+    rank = prob.config.rank
     info = {}
     for u in placeable:
         c = prob.courses[u.course_id]
@@ -40,6 +41,7 @@ def solve_ga(prob: Problem, seed: int = 0, time_limit: float = 15.0, weights: Op
         t_day = defaultdict(int)
         g_days, t_days = defaultdict(set), defaultdict(set)
         course_day = defaultdict(int)
+        late_n = 0
         for uid, k in genes.items():
             tid, gid, cid, ln, _ = info[uid]
             d, s, r = opts[uid].at(k)
@@ -49,8 +51,10 @@ def solve_ga(prob: Problem, seed: int = 0, time_limit: float = 15.0, weights: Op
                 t_occ[(tid, d, p)] += 1
                 g_occ[(gid, d, p)] += 1
                 r_occ[(r, d, p)] += 1
-                g_days[(gid, d)].add(p)
-                t_days[(tid, d)].add(p)
+                g_days[(gid, d)].add(rank(p))
+                t_days[(tid, d)].add(rank(p))
+                if p >= LATE_FROM:
+                    late_n += 1
         hard = 0
         for occ in (t_occ, g_occ, r_occ):
             hard += sum(n - 1 for n in occ.values() if n > 1)
@@ -66,7 +70,7 @@ def solve_ga(prob: Problem, seed: int = 0, time_limit: float = 15.0, weights: Op
                 tot += sum(1 for a, b in zip(ps, ps[1:]) if b != a + 1)
             return tot
         soft = (w["group_gaps"] * gaps(g_days) + w["teacher_gaps"] * gaps(t_days)
-                + w["spread"] * sum(n - 1 for n in course_day.values() if n > 1))
+                + w["spread"] * sum(n - 1 for n in course_day.values() if n > 1) + w["late"] * late_n)
         return hard * HARD + soft
 
     def random_ind():

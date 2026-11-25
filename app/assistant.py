@@ -19,7 +19,8 @@ from .loader import _fz, parse_slots
 from .model import DAY_SHORT, Problem
 
 LLM_URL = "https://api.anthropic.com/v1/messages"
-SOFT_KEYS = {"group_gaps": "คาบว่างของกลุ่มเรียน", "teacher_gaps": "คาบว่างของครู", "spread": "วิชาเดียวกันซ้ำวันเดียวกัน"}
+SOFT_KEYS = {"group_gaps": "คาบว่างของกลุ่มเรียน", "teacher_gaps": "คาบว่างของครู", "spread": "วิชาเดียวกันซ้ำวันเดียวกัน",
+             "late": "คาบดึก (หลัง 16:00)"}
 
 
 def llm_available() -> bool:
@@ -119,7 +120,7 @@ LLM_SYSTEM = """You convert Thai/English timetable requests into JSON actions. R
 Allowed actions:
 {"action":"teacher_unavailable","teacher":"<teacher id or name>","slots":"<e.g. จ.1-3;ศ  (ศ = whole Friday)>"}
 {"action":"teacher_max_per_day","teacher":"<id or name>","value":<int>}
-{"action":"set_weight","key":"group_gaps|teacher_gaps|spread","value":<0-20>}
+{"action":"set_weight","key":"group_gaps|teacher_gaps|spread|late","value":<0-20>}
 Do not invent teachers. If a request cannot be expressed with these actions, skip it."""
 
 
