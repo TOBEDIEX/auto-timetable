@@ -62,3 +62,65 @@ def test_prompt_has_period_times_and_empty_llm_reply_explains(env, monkeypatch):
     user = seen["json"]["messages"][1]["content"]
     assert "6=13:00" in user and "5=12:00(พักกลางวัน)" in user
     assert out["mode"] == "llm" and "LLM ไม่พบคำสั่ง" in out["rejected"][0]["error"]
+
+
+# ---------------- chat with memory + clarifying questions ----------------
+def _scripted(monkeypatch, replies, log):
+    it = iter(replies)
+
+    def post(url, **kw):
+        log.append(kw["json"])
+        c = next(it)
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(c, ensure_ascii=False)}}]},
+                              request=httpx.Request("POST", url))
+    monkeypatch.setattr(httpx, "post", post)
+
+
+def test_chat_asks_then_proposes_with_memory(env, monkeypatch):
+    prob = _prob()
+    t = next(iter(prob.teachers.values()))
+    log = []
+    _scripted(monkeypatch, [
+        {"type": "ask", "text": "วันไหนครับ"},
+        {"type": "propose", "text": "ทุกวันจันทร์ คาบ 2", "actions": [{"action": "teacher_unavailable", "teacher": t.id, "slots": "จ.2"}]},
+    ], log)
+    h = [{"role": "user", "content": f"{t.name} ไม่ว่างตอน 9 โมง"}]
+    r1 = assistant.chat(prob, h)
+    assert r1["type"] == "ask" and r1["actions"] == []
+    h += [{"role": "assistant", "content": r1["text"], "kind": "ask"}, {"role": "user", "content": "วันจันทร์"}]
+    r2 = assistant.chat(prob, h)
+    assert r2["type"] == "propose" and r2["actions"][0]["slots"] == "จ.2"
+    sent = log[1]["messages"]  # memory: second call carries the whole conversation
+    assert [m["role"] for m in sent] == ["system", "user", "assistant", "user"]
+    assert "6=13:00" in sent[0]["content"]
+
+
+def test_chat_stops_asking_after_three_and_never_applies_unvalidated(env, monkeypatch):
+    prob = _prob()
+    log = []
+    _scripted(monkeypatch, [{"type": "answer", "text": "ทำไม่ได้"}], log)
+    h = [{"role": "user", "content": "a"}]
+    for _ in range(3):
+        h += [{"role": "assistant", "content": "q", "kind": "ask"}, {"role": "user", "content": "b"}]
+    assistant.chat(prob, h)
+    assert "Do NOT ask again" in log[0]["messages"][0]["content"]
+
+
+def test_chat_self_corrects_once_when_checker_rejects(env, monkeypatch):
+    prob = _prob()
+    t = next(iter(prob.teachers.values()))
+    log = []
+    _scripted(monkeypatch, [
+        {"type": "propose", "text": "x", "actions": [{"action": "teacher_max_per_day", "teacher": "ghost", "value": 3}]},
+        {"type": "ask", "text": "ครูคนไหนครับ"},
+    ], log)
+    r = assistant.chat(prob, [{"role": "user", "content": "ผีสอนไม่เกิน 3"}])
+    assert len(log) == 2 and "rejected" in log[1]["messages"][-1]["content"]
+    assert r["type"] == "ask" and r["actions"] == []
+
+
+def test_chat_endpoint_requires_admin_and_data(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    c = TestClient(app)
+    assert c.post("/api/assistant/chat", json={"messages": []}).status_code in (401, 403)

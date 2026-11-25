@@ -383,22 +383,38 @@ $("#saverules").addEventListener("click", async () => {
   try { await api("/api/rules", { method: "PUT", json: body }); toast("บันทึกน้ำหนักแล้ว มีผลกับการจัดตารางรอบถัดไป"); } catch (e) { toast(e.message); }
 });
 async function loadLlm() { try { const s = await api("/api/assistant/status"); $("#llmmode").textContent = s.llm ? `LLM (${s.model}) + rule-based` : "rule-based (ไม่มี API key)"; } catch { /* ignore */ } }
-$("#ai_go").addEventListener("click", async () => {
-  const out = $("#ai_out"); out.innerHTML = '<span class="muted">กำลังแปล…</span>';
+/* ---------- AI chat: history lives in the browser, the server stays stateless ---------- */
+let aiHist = [];
+function aiBubble(cls, html) { const d = document.createElement("div"); d.className = "bub " + cls; d.innerHTML = html; const log = $("#ai_log"); log.appendChild(d); log.scrollTop = log.scrollHeight; return d; }
+function aiReset() { aiHist = []; $("#ai_log").innerHTML = ""; }
+async function aiSend() {
+  const inp = $("#ai_text"), text = inp.value.trim();
+  if (!text) return;
+  inp.value = ""; aiHist.push({ role: "user", content: text }); aiBubble("me", esc(text));
+  const wait = aiBubble("bot", '<span class="muted">กำลังคิด…</span>');
   try {
-    const r = await api("/api/assistant/propose", { json: { text: $("#ai_text").value } });
-    window._aiActions = r.actions;
-    out.innerHTML = `<p class="muted" style="margin:0 0 6px;font-size:13px">โหมด: ${esc(r.mode)} · ตรวจกับข้อมูลจริงแล้ว ยังไม่ได้ใช้จนกว่าจะกดยืนยัน</p>` +
-      r.actions.map((a, i) => `<label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" data-i="${i}" checked> ${esc(a.text)}</label>`).join("") +
-      r.rejected.map((x) => `<div class="msg w">${esc(x.error)}</div>`).join("") +
-      (r.actions.length ? '<button class="btn primary sm" id="ai_apply" type="button" style="margin-top:8px">ใช้เงื่อนไขที่เลือก</button>' : "");
-    const b = $("#ai_apply");
-    if (b) b.addEventListener("click", async () => {
-      const chosen = $$("#ai_out input[type=checkbox]").filter((c) => c.checked).map((c) => window._aiActions[+c.dataset.i]);
-      try { const a = await api("/api/assistant/apply", { json: { actions: chosen } }); out.innerHTML = `<div class="msg g">${esc(a.applied.join(" · ") || "ไม่มีรายการที่ใช้ได้")}<small>${esc(a.note)}</small></div>`; loadRules(); }
-      catch (e) { toast(e.message); }
+    const r = await api("/api/assistant/chat", { json: { messages: aiHist } });
+    wait.remove();
+    aiHist.push({ role: "assistant", content: r.text, kind: r.type });
+    const rej = (r.rejected || []).map((x) => `<div class="msg w">${esc(x.error)}</div>`).join("");
+    const b = aiBubble("bot" + (r.type === "ask" ? " ask" : ""),
+      esc(r.text) + (r.actions.length ? `<div class="acts">${r.actions.map((a, i) => `<label><input type="checkbox" data-i="${i}" checked> ${esc(a.text)}</label>`).join("")}<button class="btn primary sm" type="button" data-apply>ใช้เงื่อนไขที่เลือก</button></div>` : "") + rej +
+      `<div class="muted" style="font-size:12px;margin-top:4px">โหมด: ${esc(r.mode)}</div>`);
+    const ap = b.querySelector("[data-apply]");
+    if (ap) ap.addEventListener("click", async () => {
+      const chosen = [...b.querySelectorAll("input[type=checkbox]")].filter((c) => c.checked).map((c) => r.actions[+c.dataset.i]);
+      try {
+        const a = await api("/api/assistant/apply", { json: { actions: chosen } });
+        ap.disabled = true; b.querySelectorAll("input").forEach((c) => (c.disabled = true));
+        aiHist.push({ role: "assistant", content: "ใช้เงื่อนไขแล้ว: " + (a.applied.join(" · ") || "ไม่มีรายการที่ใช้ได้") });
+        aiBubble("bot", esc(a.applied.join(" · ") || "ไม่มีรายการที่ใช้ได้") + `<div class="muted" style="font-size:13px">${esc(a.note)}</div>`);
+        loadRules();
+      } catch (e) { toast(e.message); }
     });
-  } catch (e) { out.innerHTML = `<div class="msg">${esc(e.message)}</div>`; }
-});
+  } catch (e) { wait.remove(); aiBubble("bot", esc(e.message)); }
+}
+$("#ai_go").addEventListener("click", aiSend);
+$("#ai_text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); aiSend(); } });
+$("#ai_reset").addEventListener("click", aiReset);
 
 boot();

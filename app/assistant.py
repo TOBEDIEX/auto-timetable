@@ -47,14 +47,18 @@ def llm_info() -> dict:
 
 
 def call_llm(system: str, user: str, max_tokens: int = 900) -> str:
+    return call_llm_chat(system, [{"role": "user", "content": user}], max_tokens)
+
+
+def call_llm_chat(system: str, messages: list[dict], max_tokens: int = 900) -> str:
+    """messages = [{"role": "user"|"assistant", "content": str}, ...]"""
     import httpx
     cfg = _openai_cfg()
     if cfg:
         base, key = cfg
         # gpt-oss is a reasoning model: hidden reasoning tokens count against max_tokens, so leave headroom.
         body = {"model": os.environ.get("TT_LLM_MODEL", DEFAULT_OPENAI_MODEL), "max_tokens": max_tokens + 1500,
-                "temperature": 0.2,
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+                "temperature": 0.2, "messages": [{"role": "system", "content": system}] + messages}
         effort = os.environ.get("TT_LLM_EFFORT", "low").strip()
         if effort:
             body["reasoning_effort"] = effort
@@ -72,7 +76,7 @@ def call_llm(system: str, user: str, max_tokens: int = 900) -> str:
         headers={"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01",
                  "content-type": "application/json"},
         json={"model": os.environ.get("TT_LLM_MODEL", "claude-haiku-5-5"), "max_tokens": max_tokens,
-              "system": system, "messages": [{"role": "user", "content": user}]},
+              "system": system, "messages": messages},
     )
     r.raise_for_status()
     return "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
@@ -218,9 +222,9 @@ def apply_actions(prob: Problem, weights: dict, actions: list[dict]) -> list[str
 
 
 # ------------------------------------------------------------------ explanation
-def explain(report: dict, use_llm: bool = True) -> dict:
+def summary_lines(report: dict) -> tuple[list[str], list]:
     v, m = report["verification"], report["metrics"]
-    lines = []
+    lines: list[str] = []
     lines.append(f"วางได้ {m['placed_periods']}/{m['demand_periods']} คาบ, conflict {v['conflicts']} จุด, อัตราใช้ห้อง {m['room_utilization_pct']}%.")
     bad = [c["label"] for c in v["checks"] if not c["ok"]]
     lines.append("เงื่อนไขที่ยังไม่ผ่าน: " + ", ".join(bad) if bad else "เงื่อนไขบังคับผ่านครบทุกข้อ")
@@ -239,6 +243,11 @@ def explain(report: dict, use_llm: bool = True) -> dict:
     main = next((c for c in cmp_ if c["method"] == "cpsat"), None)
     if base and main and base["soft"]:
         lines.append(f"เทียบ baseline (greedy): โทษ soft {base['soft']} → {main['soft']} (ลด {round(100 * (base['soft'] - main['soft']) / base['soft'])}%), conflict {base['conflicts']} → {main['conflicts']}")
+    return lines, un
+
+
+def explain(report: dict, use_llm: bool = True) -> dict:
+    lines, un = summary_lines(report)
     text = "\n".join(lines)
     mode = "rule"
     if use_llm and llm_available():
@@ -250,3 +259,130 @@ def explain(report: dict, use_llm: bool = True) -> dict:
         except Exception as e:
             mode = f"rule (LLM ใช้ไม่ได้: {type(e).__name__})"
     return {"mode": mode, "text": text}
+
+
+# ------------------------------------------------------------------ chat with memory + clarifying questions
+CHAT_SYSTEM = """You are the timetable assistant of a college scheduling system. You talk with the administrator in Thai.
+Reply with ONLY one JSON object, no other text. Its shape depends on "type":
+{"type":"ask","text":"<ONE short Thai question>"}
+   -> use when the request is ambiguous or incomplete (which day? which teacher, several match? which period?).
+{"type":"propose","text":"<Thai: what you will do + every assumption you made>","actions":[ ...actions... ]}
+   -> use only when you are sure what is meant.
+{"type":"answer","text":"<Thai answer>"}
+   -> for questions about the data or the latest results. Use ONLY the facts given below; if the fact is not given, say you do not know.
+Allowed actions:
+{"action":"teacher_unavailable","teacher":"<teacher id>","slots":"<slot list>"}
+{"action":"teacher_max_per_day","teacher":"<teacher id>","value":<int>}
+{"action":"set_weight","key":"group_gaps|teacher_gaps|spread|late","value":<0-20>}
+Slot list = items joined by ';'. Day letters: จ อ พ พฤ ศ ส อา. Item forms: "ศ" (whole day), "ศ.3" (period 3), "ศ.6-12" (periods 6 to 12).
+Rules: never invent or guess a teacher - if the name matches none or several, ask. If a time is given without a day, ask which
+day(s) (do not assume every day). Remember what the user already told you in this conversation and do not ask for it again.
+Convert times (e.g. "9 โมง", "ช่วงบ่าย") to period numbers with the period table. Ask one question at a time."""
+
+MAX_HISTORY = 12
+MAX_ASKS = 3  # after this many questions in a row the model must stop asking
+
+
+def _chat_context(prob: Problem, facts: Optional[list[str]]) -> str:
+    names = ", ".join(f"{t.id}={t.name}" for t in list(prob.teachers.values())[:200])
+    parts = [_schedule_hint(prob), f"Teachers: {names}"]
+    if facts:
+        parts.append("Latest results (facts):\n" + "\n".join(facts))
+    else:
+        parts.append("No timetable has been generated yet.")
+    return "\n".join(parts)
+
+
+def _parse_json_object(text: str) -> Optional[dict]:
+    a, b = text.find("{"), text.rfind("}")
+    if a < 0 or b <= a:
+        return None
+    try:
+        obj = json.loads(text[a:b + 1])
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _clean_history(messages) -> list[dict]:
+    out = []
+    for m in (messages or [])[-MAX_HISTORY:]:
+        if isinstance(m, dict) and m.get("role") in ("user", "assistant") and str(m.get("content", "")).strip():
+            out.append({"role": m["role"], "content": str(m["content"]).strip()[:1000], "kind": m.get("kind")})
+    while out and out[0]["role"] != "user":
+        out.pop(0)
+    return out
+
+
+def _trailing_asks(hist: list[dict]) -> int:
+    n = 0
+    for m in reversed(hist):
+        if m["role"] == "user":
+            continue
+        if m.get("kind") == "ask":
+            n += 1
+        else:
+            break
+    return n
+
+
+def _validate_all(prob: Problem, raw) -> tuple[list[dict], list[dict]]:
+    actions, rejected = [], []
+    for a in raw if isinstance(raw, list) else []:
+        if not isinstance(a, dict):
+            continue
+        clean, err = validate_action(prob, a)
+        (actions if clean else rejected).append(clean or {"error": err, "raw": a})
+    return actions, rejected
+
+
+def chat(prob: Problem, messages, facts: Optional[list[str]] = None) -> dict:
+    """One assistant turn. Returns {"mode","type":"ask|propose|answer","text","actions","rejected"}."""
+    hist = _clean_history(messages)
+    if not hist or hist[-1]["role"] != "user":
+        return {"mode": "rule", "type": "answer", "text": "พิมพ์คำสั่งหรือคำถามได้เลย", "actions": [], "rejected": []}
+    last = hist[-1]["content"]
+
+    if not llm_available():  # no key: single-shot rule parser, nothing to remember
+        actions, rejected = _validate_all(prob, rule_based_parse(prob, last))
+        if actions:
+            return {"mode": "rule", "type": "propose", "text": "แปลงคำสั่งได้ดังนี้ (โหมดไม่มี LLM)", "actions": actions, "rejected": rejected}
+        return {"mode": "rule", "type": "answer", "rejected": rejected, "actions": [],
+                "text": "ยังไม่ได้ตั้งค่า LLM จึงคุยต่อเนื่องไม่ได้ ลองรูปแบบ: ครูสมศรี ไม่ว่างวันศุกร์ / ครูวิชัย สอนไม่เกิน 4 คาบ / เพิ่มน้ำหนักคาบว่างครู 10"}
+
+    system = CHAT_SYSTEM + "\n\n" + _chat_context(prob, facts)
+    if _trailing_asks(hist) >= MAX_ASKS:
+        system += "\n\nYou have already asked several questions. Do NOT ask again: either propose with your assumptions stated in text, or answer that you cannot."
+    msgs = [{"role": m["role"], "content": m["content"]} for m in hist]
+    try:
+        reply = call_llm_chat(system, msgs, 700)
+        obj = _parse_json_object(reply)
+        if obj is None:  # plain text instead of JSON: show it, do not act on it
+            return {"mode": "llm", "type": "answer", "text": reply[:1500], "actions": [], "rejected": []}
+        typ = obj.get("type") if obj.get("type") in ("ask", "propose", "answer") else "answer"
+        actions, rejected = ([], [])
+        if typ == "propose":
+            actions, rejected = _validate_all(prob, obj.get("actions"))
+            if rejected:  # one self-correction round: tell the model what the checker rejected
+                fix = "The checker rejected: " + "; ".join(x["error"] for x in rejected) + \
+                      ". Reply again with the JSON object: fix it, or ask the user if you need more information."
+                reply2 = call_llm_chat(system, msgs + [{"role": "assistant", "content": reply}, {"role": "user", "content": fix}], 700)
+                obj2 = _parse_json_object(reply2)
+                if obj2 is not None:
+                    obj = obj2
+                    typ = obj.get("type") if obj.get("type") in ("ask", "propose", "answer") else "answer"
+                    actions, rejected = _validate_all(prob, obj.get("actions")) if typ == "propose" else ([], [])
+            if typ == "propose" and not actions:
+                typ = "ask" if not rejected else "answer"
+        text = str(obj.get("text") or "").strip()[:1500]
+        if typ == "propose" and not text:
+            text = "ผมเสนอเงื่อนไขดังนี้"
+        if not text:
+            text = "ไม่แน่ใจว่าหมายถึงอะไร ช่วยบอกให้ชัดขึ้นอีกนิดได้ไหม" if typ != "answer" else "ไม่มีข้อมูลพอจะตอบ"
+        return {"mode": "llm", "type": typ, "text": text, "actions": actions, "rejected": rejected}
+    except Exception as e:  # network/model failure must not break the feature
+        actions, rejected = _validate_all(prob, rule_based_parse(prob, last))
+        note = f"LLM ใช้ไม่ได้ ({type(e).__name__})"
+        if actions:
+            return {"mode": f"rule ({note})", "type": "propose", "text": f"{note} จึงแปลงด้วยกฎแทน", "actions": actions, "rejected": rejected}
+        return {"mode": f"rule ({note})", "type": "answer", "text": f"{note} ลองใหม่อีกครั้ง หรือใช้รูปแบบ: ครูสมศรี ไม่ว่างวันศุกร์", "actions": [], "rejected": rejected}

@@ -207,9 +207,10 @@
               </div>
             </div>
           </section>
-          <section class="panel"><h3>ผู้ช่วย AI สั่งเงื่อนไขด้วยข้อความ <span class="pill" id="llmmode">rule-based</span></h3>
-            <div class="row"><input id="ai_text" type="text" placeholder="เช่น ครูสมศรี ไม่ว่างวันศุกร์ / ครูวิชัย สอนไม่เกิน 4 คาบ / เพิ่มน้ำหนักคาบว่างครู 10" style="flex:1;min-width:240px" aria-label="คำสั่งเงื่อนไข"><button class="btn" id="ai_go" type="button">แปลเป็นเงื่อนไข</button></div>
-            <div id="ai_out" style="margin-top:12px"></div></section>
+          <section class="panel"><h3>ผู้ช่วย AI คุยเพื่อสั่งเงื่อนไข <span class="pill" id="llmmode">rule-based</span></h3>
+            <p class="muted" style="margin:-6px 0 12px;font-size:14px">พิมพ์ได้เหมือนคุยกับคน ถ้าไม่ชัดเจนมันจะถามกลับ จำสิ่งที่คุยแล้วในรอบนี้ และไม่เปลี่ยนอะไรจนกว่าจะกดยืนยัน</p>
+            <div id="ai_log" class="chatlog" aria-live="polite"></div>
+            <div class="row" style="margin-top:10px"><input id="ai_text" type="text" placeholder="เช่น ครูสมศรีไม่ว่างตอน 9 โมง / ถามว่าทำไมจัดไม่ครบ" style="flex:1;min-width:240px" aria-label="ข้อความถึงผู้ช่วย AI"><button class="btn" id="ai_go" type="button">ส่ง</button><button class="btn sm" id="ai_reset" type="button">เริ่มคุยใหม่</button></div></section>
           <section class="panel"><h3>เปรียบเทียบวิธีจัดตาราง</h3><div class="tablewrap" id="compare"></div></section>
         </div>
       </div>

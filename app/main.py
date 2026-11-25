@@ -538,6 +538,19 @@ async def assistant_propose(request: Request, _: dict = Depends(admin)):
     return assistant.propose(S.problem, text)
 
 
+@app.post("/api/assistant/chat")
+async def assistant_chat(request: Request, _: dict = Depends(admin)):
+    if not S.problem:
+        raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    body = await request.json()
+    facts = None
+    r = S.current_run()
+    if r:
+        facts, _un = assistant.summary_lines({"verification": r.verification, "metrics": r.metrics,
+                                              "comparison": r.comparison, "unplaced": r.unplaced})
+    return assistant.chat(S.problem, body.get("messages"), facts)
+
+
 @app.post("/api/assistant/apply")
 async def assistant_apply(request: Request, _: dict = Depends(admin)):
     if not S.problem:
