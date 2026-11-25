@@ -117,7 +117,7 @@ ok = [x for x in rows if x[1]]
 print(f"\n## สรุป\n")
 print(f"- แปลงเงื่อนไขได้ {len(ok)}/{len(rows)} ข้อ (ตัวแปลงแบบกฎ ไม่ใช้ LLM)")
 print(f"- Hard ผ่านทุกข้อที่แปลงได้: {sum(1 for x in ok if x[2])}/{len(ok)}")
-print(f"- วางครบทุกคาบ: {sum(1 for x in ok if x[3])}/{len(ok)} (ที่ไม่ครบเป็นเพราะเงื่อนไขทำให้ไม่มีที่ลงจริง เช่น ปิดห้องแล็บทั้งสัปดาห์)")
+print(f"- วางครบทุกคาบ: {sum(1 for x in ok if x[3])}/{len(ok)} (ที่ไม่ครบ เหตุผลระบุไว้ในตาราง: เงื่อนไขทำให้ครูมีคาบมากกว่าเวลาว่างที่เหลือจริง จัดให้ครบไม่ได้ทางคณิตศาสตร์)")
 if ok:
     mv = [x[4] for x in ok]
     print(f"- บล็อกที่ย้าย: มัธยฐาน {statistics.median(mv)} สูงสุด {max(mv)} ของ {len(base.placements)}")
