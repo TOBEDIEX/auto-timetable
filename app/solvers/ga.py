@@ -54,7 +54,7 @@ def solve_ga(prob: Problem, seed: int = 0, time_limit: float = 15.0, weights: Op
                 g_days[(gid, d)].add(rank(p))
                 t_days[(tid, d)].add(rank(p))
                 if p >= LATE_FROM:
-                    late_n += 1
+                    late_n += p - LATE_FROM + 1
         hard = 0
         for occ in (t_occ, g_occ, r_occ):
             hard += sum(n - 1 for n in occ.values() if n > 1)

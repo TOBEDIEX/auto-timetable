@@ -135,19 +135,29 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
     # ---- teachers / rooms / groups -------------------------------------------------------------
     h, rows, fn = found["teacher"]
     i_id, i_nm = _col(h, "teacher_id"), _col(h, "teacher_name")
+    dup_t = []
     for n, r in enumerate(rows, start=2):
         tid = _cellstr(r[i_id]) if i_id is not None and i_id < len(r) else ""
         if tid and tid not in prob.teachers:
             nm = _cellstr(r[i_nm]) if i_nm is not None and i_nm < len(r) else tid
             prob.teachers[tid] = Teacher(tid, nm or tid, cfg.usable_periods, set(), n)
+        elif tid:
+            dup_t.append(tid)
+    if dup_t:
+        note("dup_id", f"รหัสครูซ้ำ {len(dup_t)} แถว ใช้แถวแรก: {', '.join(sorted(set(dup_t))[:5])}", fn)
     if "room" in found:
         h, rows, fn = found["room"]
         i_id, i_nm = _col(h, "room_id"), _col(h, "room_name")
+        dup_r = []
         for n, r in enumerate(rows, start=2):
             rid = _cellstr(r[i_id]) if i_id is not None and i_id < len(r) else ""
             if rid and rid not in prob.rooms:
                 nm = _cellstr(r[i_nm]) if i_nm is not None and i_nm < len(r) else rid
                 prob.rooms[rid] = Room(rid, nm or rid, 10 ** 6, "ทั่วไป", n)  # file gives no capacity/type: unconstrained
+            elif rid:
+                dup_r.append(rid)
+        if dup_r:
+            note("dup_id", f"รหัสห้องซ้ำ {len(dup_r)} แถว นับเป็นห้องเดียว: {', '.join(sorted(set(dup_r))[:5])}", fn)
         note("rooms_no_capacity", "ห้องในไฟล์ไม่มีความจุและประเภท: ใช้ได้ทุกห้องกับทุกวิชา (ไม่ตรวจความจุ)", fn)
     h, rows, fn = found["student_group"]
     i_id, i_nm, i_n = _col(h, "group_id"), _col(h, "group_name"), _col(h, "student_count")
@@ -196,14 +206,14 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
         cands = can_teach.get(s, [])
         if not cands:
             no_teacher.add(s)
-        # The data has no "consecutive periods" rule. Real classes are taught in blocks, so split a subject
-        # into blocks of at most 4 periods (5 -> 3+2, 6 -> 3+3, 8 -> 4+4) to avoid scattered single periods.
-        blocks = -(-periods // 4)
-        block = -(-periods // blocks)
+        # The data has no "consecutive periods" rule. Real classes are taught in blocks, so teach a subject in
+        # blocks of up to 4 periods (5 -> 4+1, 6 -> 4+2, 8 -> 4+4). Measured on this format: 4-period blocks
+        # fit the 4-period morning exactly and finish much earlier than an even 3+2 split (which wastes a period).
+        block = min(periods, 4)
         prob.courses[f"{g}|{s}"] = Course(f"{g}|{s}", name, g, "", periods, "ทั่วไป", block, n, s, list(cands), False)
     note("register_loaded", f"อ่านการลงทะเบียน {len(prob.courses)} รายการ รวม {sum(c.periods for c in prob.courses.values())} คาบ "
                             f"(คาบของวิชา = theory + practice)", fn)
-    note("block_assumed", "ข้อมูลไม่ระบุคาบติดกัน: แบ่งแต่ละวิชาเป็นบล็อกไม่เกิน 4 คาบ (เช่น 5 คาบ = 3+2)", fn)
+    note("block_assumed", "ข้อมูลไม่ระบุคาบติดกัน: สอนเป็นบล็อกไม่เกิน 4 คาบติดกัน (เช่น 5 คาบ = 4+1) ซึ่งทำให้เลิกเร็วที่สุดตามที่วัด", fn)
     if no_teacher:
         note("subject_no_teacher", f"{len(no_teacher)} วิชาไม่มีครูใน teach.csv: จัดไม่ได้ (ห้ามให้ครูนอกรายการสอน) "
                                    f"ตัวอย่าง {', '.join(sorted(no_teacher)[:3])}", fn)

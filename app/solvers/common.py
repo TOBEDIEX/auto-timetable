@@ -73,7 +73,7 @@ def soft_cost(prob: Problem, placements: list[Placement], weights: Optional[dict
             g_occ[(c.group_id, d)].add(cfg.rank(p))   # rank: a break between two classes is not a gap
             t_occ[(c.teacher_id, d)].add(cfg.rank(p))
             if p >= LATE_FROM:
-                late += 1
+                late += p - LATE_FROM + 1  # the later, the worse: 16-17h costs 1, 17-18h costs 2, ... 19-20h costs 4
 
     def runs_extra(occ_map):
         total = 0

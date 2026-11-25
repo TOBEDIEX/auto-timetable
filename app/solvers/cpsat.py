@@ -169,7 +169,7 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
             gday[(c.group_id, d)].append((u.length, v))
             if soft:
                 cday[(c.id, d)].append(v)
-                n_late = sum(1 for i in range(u.length) if s + i >= LATE_FROM)
+                n_late = sum(max(0, s + i - LATE_FROM + 1) for i in range(u.length))
                 if n_late:
                     late_terms.append(n_late * v)
         m.add_at_most_one(vs)

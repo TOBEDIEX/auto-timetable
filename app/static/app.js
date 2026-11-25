@@ -69,6 +69,10 @@ const FIX_LABEL = {
   capacity_relaxed: "กลุ่มใหญ่กว่าห้อง: ใช้ห้องใหญ่สุด", block_clamped: "ลดคาบติดกันให้พอดีช่วงเวลา", avail_cleared: "ยกเลิกการไม่ว่างทุกคาบ",
   cap_raised: "ปรับเพดานคาบสอนต่อวันของครู", overload: "ครูมีคาบเกินเวลาที่มี (จัดเท่าที่ลงได้)", unknown_sheet: "ชีตที่ไม่รู้จัก", guess_sheet: "เดาชีตเป็นรายวิชา",
   unreadable_file: "อ่านไฟล์ไม่ได้ (ข้าม)", warn: "คำเตือน", fix: "ปรับอัตโนมัติ",
+  grid: "อ่านตารางคาบ", rooms_no_capacity: "ห้องไม่มีความจุ/ประเภท (ใช้ได้ทุกวิชา)", register_loaded: "อ่านการลงทะเบียน",
+  block_assumed: "ข้อมูลไม่ระบุคาบติดกัน (ใช้บล็อกไม่เกิน 4 คาบ)", teacher_assigned: "เลือกครูให้อัตโนมัติ", teacher_choice: "เลือกครูจากรายชื่อที่สอนได้",
+  subject_no_teacher: "วิชาไม่มีครูสอนในข้อมูล (จัดไม่ได้)", subject_no_periods: "วิชาไม่มีจำนวนคาบ (ข้าม)", group_created: "สร้างกลุ่มที่ลงทะเบียนแต่ไม่มีในไฟล์",
+  unavail_loaded: "อ่านเวลาไม่ว่าง", plan_loaded: "อ่านแผนการเรียน", weights_loaded: "ใช้น้ำหนักเงื่อนไขจากไฟล์", enroll_ok: "ตรวจการลงทะเบียน", enroll_differs: "นักเรียนเรียนต่างจากแผนกลุ่ม",
 };
 async function loadOverview() {
   let o; try { o = await api("/api/overview"); } catch { return; }
