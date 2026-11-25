@@ -342,6 +342,20 @@ def _diff_runs(prev, new) -> Optional[dict]:
     return {"moved": sum(1 for k in now if k not in old), "total": len(now)}
 
 
+def _supersede_running_jobs() -> None:
+    """Whatever is still solving belongs to data that is about to be replaced: stop it and ignore its result."""
+    with S.lock:
+        for j in S.jobs.values():
+            if j["status"] == "running":
+                j["superseded"] = True
+                j["cancel"].set()
+                j["status"] = "cancelled"
+
+
+def _job_running() -> bool:
+    return any(j["status"] == "running" for j in S.jobs.values())
+
+
 def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = False, quick: bool = False,
                keep: Optional[list] = None) -> str:
     running = [j for j in S.jobs.values() if j["status"] == "running"]
@@ -363,7 +377,7 @@ def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = Fal
                 job["trace"].append({"step": kind, "text": text, "t": round(time.time() - job["started"], 1)})
             run = run_agent(prob, method, seed, tl, det, weights, job["cancel"], log, quick=quick, keep=keep)
             with S.lock:
-                if job.get("superseded"):
+                if job.get("superseded") or prob is not S.problem:
                     return
                 if job["cancel"].is_set() and not run.placements:
                     job["status"] = "cancelled"
@@ -411,6 +425,7 @@ def _job_choice(method: str, quality: str) -> tuple[str, str]:
 
 def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", quality: str = "normal", start: bool = True,
            files: Optional[list] = None, findings: Optional[list] = None) -> dict:
+    _supersede_running_jobs()   # also when no new job starts (start=False): an old result must never land on the new data
     with S.lock:
         S.problem = prob
         S.weights = {**DEFAULT_WEIGHTS, **prob.weights_hint}  # weights stated in the file win over defaults
@@ -624,6 +639,8 @@ async def assistant_apply(request: Request, _: dict = Depends(admin)):
     if not S.problem:
         raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
     body = await request.json()
+    if _job_running():
+        raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จ (หรือกดยกเลิก) ก่อนเพิ่มเงื่อนไข")
     with S.lock:
         recs, skipped = assistant.apply_conditions(S.problem, body.get("actions") or [], S.conditions)
         r = S.current_run()
@@ -643,6 +660,8 @@ async def conditions_list(_: dict = Depends(user)):
 async def condition_remove(cid: str, _: dict = Depends(admin)):
     if not S.problem:
         raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    if _job_running():
+        raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จ (หรือกดยกเลิก) ก่อนยกเลิกเงื่อนไข")
     with S.lock:
         rec = next((c for c in S.conditions if c["id"] == cid), None)
         if rec is None:
