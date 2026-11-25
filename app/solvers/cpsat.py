@@ -1,0 +1,447 @@
+"""CP-SAT (constraint programming) solver, two stages x two phases.
+
+Stage 1 decides *when* every block is taught. Rooms are handled with a Hall-type
+capacity constraint per room type and per size threshold (valid because the set of
+rooms a block may use is nested: rooms with capacity >= group size), which keeps the
+model small enough for hundreds of groups.
+Stage 2 assigns concrete rooms (best-fit first, CP-SAT if best-fit gets stuck).
+
+Stage 1 itself runs in two phases so large inputs stay tractable:
+  A) placement only: maximise placed periods with no soft terms (small, fast model)
+  B) full model: keep A's placement count as a floor, minimise soft penalties, warm
+     started from A.
+Every block may stay unplaced at a very large cost, so the model is never
+"infeasible": if the data cannot be satisfied we still get the best partial timetable
+plus a list of what could not be placed, and the agent explains why.
+"""
+from __future__ import annotations
+
+import os
+import time
+from collections import defaultdict
+from typing import Optional
+
+from ortools.sat.python import cp_model
+
+from ..model import Placement, Problem
+from .common import BIG, DEFAULT_WEIGHTS, SolveResult, build_options
+
+
+class Fixed:
+    """Occupancy already decided by earlier batches (used for very large inputs)."""
+    def __init__(self):
+        self.t_busy: set = set()   # (teacher_id, day, period)
+        self.r_busy: set = set()   # (room_id, day, period)
+        self.t_day: dict = defaultdict(int)  # (teacher_id, day) -> periods already taught
+
+    def add(self, prob, pl):
+        c = prob.courses[pl.course_id]
+        for (d, p) in pl.slots():
+            self.t_busy.add((c.teacher_id, d, p))
+            self.r_busy.add((pl.room_id, d, p))
+        self.t_day[(c.teacher_id, pl.day)] += pl.length
+
+
+BATCH_UNITS = 900  # above this many blocks the problem is solved group-batch by group-batch
+
+
+class _Progress(cp_model.CpSolverSolutionCallback):
+    def __init__(self, t0, cancel, sink, tag):
+        super().__init__()
+        self.t0, self.cancel, self.sink, self.tag = t0, cancel, sink, tag
+
+    def on_solution_callback(self):
+        self.sink.append((round(time.time() - self.t0, 2), self.tag, self.objective_value))
+        if self.cancel is not None and self.cancel.is_set():
+            self.stop_search()
+
+
+def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int = 0, busy0: Optional[set] = None):
+    """timed: [(unit, day, start)] -> ({uid: room_id}, [uids that got no room])."""
+    rooms_of = {}
+    cache = {}
+    for u, d, s in timed:
+        c = prob.courses[u.course_id]
+        key = (c.room_type, prob.groups[c.group_id].size)
+        if key not in cache:
+            cache[key] = sorted(prob.compatible_rooms(c), key=lambda r: (r.capacity, r.id))
+        rooms_of[u.uid] = cache[key]
+    busy: set = set(busy0 or ())
+    assign: dict[int, str] = {}
+    failed = []
+    order = sorted(timed, key=lambda t: (-(prob.groups[prob.courses[t[0].course_id].group_id].size), -t[0].length, t[0].uid))
+    for u, d, s in order:
+        slots = [(d, s + i) for i in range(u.length)]
+        for r in rooms_of[u.uid]:
+            if all((r.id, *x) not in busy for x in slots):
+                for x in slots:
+                    busy.add((r.id, *x))
+                assign[u.uid] = r.id
+                break
+        else:
+            failed.append(u.uid)
+    if not failed:
+        return assign, []
+
+    # best-fit got stuck: solve the assignment exactly
+    m = cp_model.CpModel()
+    y = {}
+    cover = defaultdict(list)
+    by_uid = {u.uid: (u, d, s) for u, d, s in timed}
+    for uid, (u, d, s) in by_uid.items():
+        vs = []
+        for r in rooms_of[uid]:
+            if busy0 and any((r.id, d, s + i) in busy0 for i in range(u.length)):
+                continue
+            v = m.new_bool_var(f"y{uid}_{r.id}")
+            y[(uid, r.id)] = v
+            vs.append(v)
+            for i in range(u.length):
+                cover[(r.id, d, s + i)].append(v)
+        if vs:
+            m.add_at_most_one(vs)
+    for lits in cover.values():
+        if len(lits) > 1:
+            m.add_at_most_one(lits)
+    m.maximize(sum(y.values()))
+    sv = cp_model.CpSolver()
+    sv.parameters.max_time_in_seconds = 10
+    sv.parameters.num_workers = workers
+    sv.parameters.random_seed = seed
+    st = sv.solve(m)
+    assign, failed = {}, []
+    if st in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        for uid in by_uid:
+            for r in rooms_of[uid]:
+                if sv.value(y[(uid, r.id)]):
+                    assign[uid] = r.id
+                    break
+            else:
+                failed.append(uid)
+    else:
+        failed = list(by_uid)
+    return assign, failed
+
+
+class _Model:
+    pass
+
+
+def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixed] = None):
+    cfg = prob.config
+    fixed = fixed or Fixed()
+    rooms_by_type = defaultdict(list)
+    for r in prob.rooms.values():
+        rooms_by_type[r.type].append((r.id, r.capacity))
+
+    M = _Model()
+    m = cp_model.CpModel()
+    x: dict = {}
+    tcov, gcov = defaultdict(list), defaultdict(list)
+    hall = defaultdict(list)
+    tday = defaultdict(list)
+    cday = defaultdict(list)
+    placed_terms = []
+    placeable = []
+    for u in units:
+        o = opts[u.uid]
+        if not o.times:
+            continue
+        c = prob.courses[u.course_id]
+        g = prob.groups[c.group_id]
+        vs = []
+        for k, (d, s) in enumerate(o.times):
+            v = m.new_bool_var(f"x{u.uid}_{k}")
+            x[(u.uid, k)] = v
+            vs.append(v)
+            for p in range(s, s + u.length):
+                tcov[(c.teacher_id, d, p)].append(v)
+                gcov[(c.group_id, d, p)].append(v)
+                hall[(c.room_type, g.size, d, p)].append(v)
+            tday[(c.teacher_id, d)].append((u.length, v))
+            if soft:
+                cday[(c.id, d)].append(v)
+        m.add_at_most_one(vs)
+        placed_terms.append((u.length, sum(vs)))
+        placeable.append(u.uid)
+
+    for cov in (tcov, gcov):
+        for lits in cov.values():
+            if len(lits) > 1:
+                m.add_at_most_one(lits)
+
+    per_slot = defaultdict(dict)
+    for (rt, need, d, p), lits in hall.items():
+        per_slot[(rt, d, p)].setdefault(need, []).extend(lits)
+    for (rt, d, p), by_need in per_slot.items():
+        needs = sorted(by_need)
+        for n in needs:
+            lits = [v for nn in needs if nn >= n for v in by_need[nn]]
+            cap_rooms = sum(1 for rid, cap in rooms_by_type[rt] if cap >= n and (rid, d, p) not in fixed.r_busy)
+            if len(lits) > cap_rooms:
+                m.add(sum(lits) <= cap_rooms)
+
+    for (tid, d), terms in tday.items():
+        cap = prob.teachers[tid].max_per_day - fixed.t_day.get((tid, d), 0)
+        if sum(l for l, _ in terms) > cap:
+            m.add(sum(l * v for l, v in terms) <= cap)
+
+    penalties = []
+    if soft:
+        for (cid, d), vs in cday.items():
+            if len(vs) > 1:
+                extra = m.new_int_var(0, len(vs), f"sp_{cid}_{d}")
+                m.add(extra >= sum(vs) - 1)
+                penalties.append(w["spread"] * extra)
+
+        def add_gap_terms(cov, weight, tag):
+            if weight <= 0:
+                return
+            by_res_day = defaultdict(dict)
+            for (res, d, p), lits in cov.items():
+                by_res_day[(res, d)][p] = lits
+            for (res, d), per in by_res_day.items():
+                occ = {}
+                for p in range(cfg.periods):
+                    if p in per:
+                        b = m.new_bool_var(f"o_{tag}_{res}_{d}_{p}")
+                        m.add(b == sum(per[p]))
+                        occ[p] = b
+                if len(occ) < 2:
+                    continue  # one occupied period can never form a gap
+                used = m.new_bool_var(f"u_{tag}_{res}_{d}")
+                m.add(used <= sum(occ.values()))
+                runs = []
+                for p, b in occ.items():
+                    m.add(used >= b)
+                    run = m.new_bool_var(f"r_{tag}_{res}_{d}_{p}")
+                    if (p - 1) in occ:
+                        m.add(run >= b - occ[p - 1])
+                    else:
+                        m.add(run >= b)
+                    runs.append(run)
+                gaps = m.new_int_var(0, cfg.periods, f"gap_{tag}_{res}_{d}")
+                m.add(gaps >= sum(runs) - used)
+                penalties.append(weight * gaps)
+
+        add_gap_terms(gcov, w["group_gaps"], "g")
+        add_gap_terms(tcov, w["teacher_gaps"], "t")
+
+    placed_len = sum(l * s for l, s in placed_terms) if placed_terms else 0
+    M.m, M.x, M.placed_len, M.penalties, M.placeable = m, x, placed_len, penalties, placeable
+    M.total_len = sum(l for l, _ in placed_terms)
+    if placed_terms:
+        m.minimize((sum(penalties) if penalties else 0) - BIG * placed_len)
+    return M
+
+
+def _run(M, time_s, seed, workers, cancel, t0, progress, tag):
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = max(2.0, float(time_s))
+    solver.parameters.random_seed = int(seed)
+    solver.parameters.num_workers = workers
+    solver.parameters.log_search_progress = False
+    status = solver.solve(M.m, _Progress(t0, cancel, progress, tag))
+    return solver, status
+
+
+def _hint_from_placements(units, opts, hint):
+    hset = {(h.course_id, h.index): (h.day, h.start) for h in hint}
+    out = {}
+    for u in units:
+        want = hset.get((u.course_id, u.index))
+        for k, o in enumerate(opts[u.uid].times):
+            out[(u.uid, k)] = 1 if o == want else 0
+    return out
+
+
+def _filter_opts(prob, units, opts, fixed: Fixed):
+    """Drop start times that clash with teacher time already taken by earlier batches."""
+    if not fixed.t_busy and not fixed.t_day:
+        return opts
+    out = {}
+    for u in units:
+        o = opts[u.uid]
+        if not o.times:
+            out[u.uid] = o
+            continue
+        c = prob.courses[u.course_id]
+        tid = c.teacher_id
+        cap = prob.teachers[tid].max_per_day
+        ok = [(d, s) for (d, s) in o.times
+              if fixed.t_day.get((tid, d), 0) + u.length <= cap
+              and not any((tid, d, s + i) in fixed.t_busy for i in range(u.length))]
+        out[u.uid] = type(o)(ok, o.rooms)
+    return out
+
+
+def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel, t0, progress, fixed: Fixed):
+    """Two-phase CP-SAT over `units`. Returns (timed, unplaced_uids, notes, status_name, objective)."""
+    ok = (cp_model.OPTIMAL, cp_model.FEASIBLE)
+    notes: list[str] = []
+    opts = _filter_opts(prob, units, opts, fixed)
+    started = time.time()
+    unplaced = [u.uid for u in units if not opts[u.uid].times]
+
+    A = _build(prob, units, opts, w, False, fixed)
+    if hint:
+        for key, val in _hint_from_placements(units, opts, hint).items():
+            if key in A.x:
+                A.m.add_hint(A.x[key], val)
+    budget_a = max(3.0, (0.7 if len(units) > 500 else 0.4) * float(time_limit) - (time.time() - started))
+    solverA, stA = _run(A, budget_a, seed, workers, cancel, t0, progress, "A")
+    a_vals, a_len = None, 0
+    if stA in ok:
+        a_vals = {k: solverA.value(v) for k, v in A.x.items()}
+        a_len = int(round(solverA.value(A.placed_len))) if A.total_len else 0
+    notes.append(f"A={solverA.status_name(stA)} {a_len}/{A.total_len} ({time.time() - started:.1f}s)")
+
+    chosen, status_name, soft_ok = None, solverA.status_name(stA), False
+    run_b = stA in ok and not (cancel is not None and cancel.is_set()) and time.time() - started < float(time_limit) - 2
+    if run_b:
+        B = _build(prob, units, opts, w, True, fixed)
+        B.m.add(B.placed_len >= a_len)
+        for key, val in (a_vals or {}).items():
+            B.m.add_hint(B.x[key], val)
+        remaining = float(time_limit) - (time.time() - started)
+        solverB, stB = _run(B, remaining, seed, workers, cancel, t0, progress, "B")
+        notes.append(f"B={solverB.status_name(stB)} ({time.time() - started:.1f}s)")
+        if stB in ok:
+            chosen, status_name, soft_ok = (solverB, B), solverB.status_name(stB), True
+    if chosen is None and stA in ok:
+        chosen = (solverA, A)
+        if stA == cp_model.OPTIMAL and run_b:
+            status_name = "PLACED_NO_SOFT_OPT"  # complete placement, soft terms not improved in time
+    if chosen is None:
+        timed_g, unp_g = _greedy_subset(prob, units, opts, fixed, seed)
+        notes.append(f"CP-SAT ไม่พบคำตอบทันเวลา ใช้ greedy กับชุดนี้แทน (วาง {len(timed_g)}/{len(timed_g) + len(unp_g)} บล็อก)")
+        return timed_g, unplaced + unp_g, notes, "GREEDY_FALLBACK", None
+    solver, M = chosen
+    timed = []
+    for u in units:
+        o = opts[u.uid]
+        if not o.times:
+            continue
+        hit = next((tm for k, tm in enumerate(o.times) if solver.value(M.x[(u.uid, k)])), None)
+        if hit is None:
+            unplaced.append(u.uid)
+        else:
+            timed.append((u, hit[0], hit[1]))
+    return timed, unplaced, notes, status_name, solver.objective_value if soft_ok else None
+
+
+def _greedy_subset(prob, units, opts, fixed: Fixed, seed: int):
+    """First-fit for one batch while honouring teacher/room time taken by earlier batches.
+    Returns ([(unit, day, start)], [unplaced uids]); concrete rooms are assigned afterwards."""
+    import random
+    rng = random.Random(seed)
+    t_busy, g_busy = set(fixed.t_busy), set()
+    r_taken: set = set()  # (room, day, period) reserved within this batch
+    t_day = defaultdict(int, fixed.t_day)
+    timed, unplaced = [], []
+    for u in sorted(units, key=lambda u: (len(opts[u.uid].times), -u.length, u.uid)):
+        o = opts[u.uid]
+        if not o.times:
+            unplaced.append(u.uid)
+            continue
+        c = prob.courses[u.course_id]
+        cap = prob.teachers[c.teacher_id].max_per_day
+        times = list(o.times)
+        rng.shuffle(times)
+        for (d, s_) in times:
+            slots = [(d, s_ + i) for i in range(u.length)]
+            if t_day[(c.teacher_id, d)] + u.length > cap:
+                continue
+            if any((c.teacher_id, *x) in t_busy or (c.group_id, *x) in g_busy for x in slots):
+                continue
+            room = next((r for r in o.rooms
+                         if all((r, *x) not in fixed.r_busy and (r, *x) not in r_taken for x in slots)), None)
+            if room is None:
+                continue
+            for x in slots:
+                t_busy.add((c.teacher_id, *x)); g_busy.add((c.group_id, *x)); r_taken.add((room, *x))
+            t_day[(c.teacher_id, d)] += u.length
+            timed.append((u, d, s_))
+            break
+        else:
+            unplaced.append(u.uid)
+    return timed, unplaced
+
+
+def _batches(prob: Problem, units, limit: int):
+    by_group = defaultdict(list)
+    for u in units:
+        by_group[prob.courses[u.course_id].group_id].append(u)
+    # hardest groups first: most blocks that need special rooms / long blocks
+    def weight(gid):
+        return -sum(u.length * (2 if prob.courses[u.course_id].room_type != "ทั่วไป" else 1) for u in by_group[gid])
+    batches, cur = [], []
+    for gid in sorted(by_group, key=lambda g: (weight(g), g)):
+        if cur and len(cur) + len(by_group[gid]) > limit:
+            batches.append(cur)
+            cur = []
+        cur.extend(by_group[gid])
+    if cur:
+        batches.append(cur)
+    return batches
+
+
+def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights: Optional[dict] = None,
+                deterministic: bool = False, hint: Optional[list[Placement]] = None, cancel=None,
+                batch_units: int = BATCH_UNITS) -> SolveResult:
+    t0 = time.time()
+    w = {**DEFAULT_WEIGHTS, **(weights or {})}
+    workers = 1 if deterministic else max(1, min(8, os.cpu_count() or 1))
+    units = prob.units()
+    opts = build_options(prob, units)
+    progress: list = []
+    fixed = Fixed()
+    all_timed, all_unplaced, notes = [], [], [f"workers={workers} seed={seed} blocks={len(units)}"]
+    statuses = []
+
+    groups = _batches(prob, units, batch_units) if len(units) > batch_units else [units]
+    batched = len(groups) > 1
+    if batched:
+        notes.append(f"ข้อมูลใหญ่ ({len(units)} บล็อก): แบ่งจัดเป็น {len(groups)} ชุดตามกลุ่มเรียน แล้วต่อกัน")
+    total_units = max(1, len(units))
+    used_rooms_busy: set = set()
+    placements: list[Placement] = []
+    for bi, sub in enumerate(groups):
+        if cancel is not None and cancel.is_set():
+            all_unplaced += [u.uid for u in sub]
+            continue
+        share = float(time_limit) * len(sub) / total_units if batched else float(time_limit)
+        share = max(min(20.0, max(6.0, float(time_limit) / len(groups))), share) if batched else share
+        sub_hint = None
+        if hint:
+            ids = {(u.course_id, u.index) for u in sub}
+            sub_hint = [h for h in hint if (h.course_id, h.index) in ids]
+        timed, unp, nts, st, _obj = _solve_subset(prob, sub, opts, w, seed, share, workers, sub_hint, cancel, t0,
+                                                  progress, fixed)
+        statuses.append(st)
+        notes += [f"[{bi + 1}/{len(groups)}] " + n for n in nts] if batched else nts
+        if timed:
+            assign, failed = assign_rooms(prob, timed, workers, seed, busy0=fixed.r_busy)
+            unp = list(unp) + failed
+            if failed:
+                notes.append(f"จัดห้องไม่ได้ {len(failed)} บล็อก")
+            for u, d, s_ in timed:
+                if u.uid in assign:
+                    pl = Placement(u.course_id, u.index, d, s_, u.length, assign[u.uid])
+                    placements.append(pl)
+                    fixed.add(prob, pl)
+        all_unplaced += unp
+
+    if all(s == "UNKNOWN" for s in statuses) and not placements and hint:
+        notes.append("CP-SAT ไม่พบคำตอบทันเวลา ใช้ผล greedy ที่ใช้เป็นจุดตั้งต้นแทน")
+        placed = {(h.course_id, h.index) for h in hint}
+        res = SolveResult("cpsat", list(hint), [u.uid for u in units if (u.course_id, u.index) not in placed],
+                          "FALLBACK_HINT", time.time() - t0, progress=progress, notes=notes)
+        return res
+
+    if batched:
+        status = "BATCHED" if all(s in ("OPTIMAL", "FEASIBLE", "PLACED_NO_SOFT_OPT") for s in statuses) else "BATCHED_PARTIAL"
+    else:
+        status = statuses[0] if statuses else "UNKNOWN"
+    res = SolveResult("cpsat", placements, all_unplaced, status, time.time() - t0, progress=progress, notes=notes)
+    return res

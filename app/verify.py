@@ -1,0 +1,91 @@
+"""Independent checker. It does not share code with the solvers, so it is the
+evidence that a produced timetable really has no clashes."""
+from __future__ import annotations
+
+from collections import defaultdict
+
+from .model import DAY_SHORT, Placement, Problem
+
+
+def verify(prob: Problem, placements: list[Placement]) -> dict:
+    cfg = prob.config
+    t_use = defaultdict(list)
+    g_use = defaultdict(list)
+    r_use = defaultdict(list)
+    t_day = defaultdict(int)
+    placed_by_course = defaultdict(int)
+    bad_room, bad_unavail, bad_block, bad_ref = [], [], [], []
+
+    def lab(d, p):
+        return f"{DAY_SHORT[d]}{p + 1}"
+
+    for pl in placements:
+        c = prob.courses.get(pl.course_id)
+        if c is None:
+            bad_ref.append(f"ไม่รู้จักวิชา {pl.course_id}")
+            continue
+        g = prob.groups.get(c.group_id)
+        t = prob.teachers.get(c.teacher_id)
+        r = prob.rooms.get(pl.room_id)
+        if r is None or g is None or t is None:
+            bad_ref.append(f"วิชา {c.id}: อ้างอิงครู/กลุ่ม/ห้องไม่ครบ")
+            continue
+        placed_by_course[c.id] += pl.length
+        if not (0 <= pl.day < cfg.days) or not cfg.can_start_block(pl.start, pl.length):
+            bad_block.append(f"{c.id} ({c.subject}) วาง {lab(pl.day, pl.start)} ยาว {pl.length} คาบ ข้ามพักหรือเกินวัน")
+        if r.type != c.room_type or r.capacity < g.size:
+            bad_room.append(f"{c.id} ใช้ห้อง {r.name} ({r.type}, จุ {r.capacity}) แต่ต้องการ {c.room_type} สำหรับ {g.size} คน")
+        t_day[(t.id, pl.day)] += pl.length
+        for (d, p) in pl.slots():
+            t_use[(t.id, d, p)].append(c.id)
+            g_use[(g.id, d, p)].append(c.id)
+            r_use[(r.id, d, p)].append(c.id)
+            if (d, p) in t.unavailable:
+                bad_unavail.append(f"ครู {t.name} ไม่ว่าง {lab(d, p)} แต่ถูกจัด {c.id}")
+
+    def overlaps(use, names, who):
+        out = []
+        for (k, d, p), cs in use.items():
+            if len(cs) > 1:
+                out.append(f"{who} {names.get(k, k)} ซ้อนกัน {lab(d, p)}: {', '.join(cs)}")
+        return out
+
+    teacher_names = {k: v.name for k, v in prob.teachers.items()}
+    group_names = {k: v.name for k, v in prob.groups.items()}
+    room_names = {k: v.name for k, v in prob.rooms.items()}
+    teacher_clash = overlaps(t_use, teacher_names, "ครู")
+    group_clash = overlaps(g_use, group_names, "กลุ่ม")
+    room_clash = overlaps(r_use, room_names, "ห้อง")
+
+    over_day = []
+    for (tid, d), n in t_day.items():
+        t = prob.teachers[tid]
+        if n > t.max_per_day:
+            over_day.append(f"ครู {t.name} สอน {n} คาบ วัน{DAY_SHORT[d]} เกินเพดาน {t.max_per_day}")
+
+    missing = []
+    for c in prob.courses.values():
+        got = placed_by_course.get(c.id, 0)
+        if got != c.periods:
+            missing.append(f"วิชา {c.id} ({c.subject}) ได้ {got}/{c.periods} คาบ")
+
+    def chk(key, label, details):
+        return {"key": key, "label": label, "ok": not details, "count": len(details), "details": details[:50]}
+
+    checks = [
+        chk("teacher", "ครูไม่สอนซ้อนคาบ", teacher_clash),
+        chk("group", "กลุ่มเรียนไม่เรียนซ้อนคาบ", group_clash),
+        chk("room", "ห้องไม่ถูกใช้ซ้อนคาบ", room_clash),
+        chk("room_fit", "ห้องจุพอและประเภทตรงวิชา", bad_room),
+        chk("unavailable", "ไม่จัดในเวลาที่ครูไม่ว่าง", bad_unavail),
+        chk("max_day", "ครูสอนไม่เกินเพดานต่อวัน", over_day),
+        chk("block", "คาบติดกันไม่ข้ามพัก/ไม่เกินวัน", bad_block),
+        chk("coverage", "วางครบทุกคาบของทุกวิชา", missing + bad_ref),
+    ]
+    hard = sum(c["count"] for c in checks if c["key"] != "coverage")
+    return {
+        "ok": all(c["ok"] for c in checks),
+        "conflicts": hard,
+        "unplaced_courses": len(missing),
+        "checks": checks,
+    }

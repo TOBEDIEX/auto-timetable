@@ -1,0 +1,540 @@
+"""FastAPI app: auth, import, generate (background job), view, export."""
+from __future__ import annotations
+
+import io
+import json
+import os
+import threading
+import time
+import uuid
+import zipfile
+from pathlib import Path
+from typing import Optional
+
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.sessions import SessionMiddleware
+
+from . import assistant, editing, loader, sample, views
+from .agent import RunResult, run_agent
+from .metrics import compute_metrics
+from .model import Placement, Problem
+from .solvers.common import DEFAULT_WEIGHTS
+from .validator import has_errors, validate
+from .verify import verify
+
+BASE = Path(__file__).parent
+DATA_DIR = Path(os.environ.get("TT_DATA_DIR", BASE.parent / "data"))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+STATE_FILE = DATA_DIR / "state.json"
+
+USERS = {
+    "admin": {"password": os.environ.get("TT_ADMIN_PASSWORD", "admin1234"), "role": "admin"},
+    "teacher": {"password": os.environ.get("TT_TEACHER_PASSWORD", "teacher1234"), "role": "teacher"},
+    "student": {"password": os.environ.get("TT_STUDENT_PASSWORD", "student1234"), "role": "student"},
+}
+
+app = FastAPI(title="Auto Timetable")
+app.add_middleware(SessionMiddleware, secret_key=os.environ.get("TT_SECRET", "dev-secret-change-me"),
+                   max_age=60 * 60 * 12, same_site="lax")
+
+
+# ---------------------------------------------------------------- state
+class State:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.problem: Optional[Problem] = None
+        self.pending: Optional[Problem] = None
+        self.pending_issues: list = []
+        self.pending_source: str = ""
+        self.pending_unmapped: list = []
+        self.raw: dict = {}
+        self.raw_cfg = None
+        self.read_issues: list = []
+        self.mapping: dict = {}
+        self.weights = dict(DEFAULT_WEIGHTS)
+        self.runs: dict[str, RunResult] = {}
+        self.current: Optional[str] = None
+        self.jobs: dict[str, dict] = {}
+        self.undo: list = []
+
+    def current_run(self) -> Optional[RunResult]:
+        return self.runs.get(self.current) if self.current else None
+
+
+S = State()
+
+
+def _problem_from_dict(doc: dict) -> Problem:
+    data = json.dumps(doc).encode()
+    prob, _ = loader.load_json(data, "state.json")
+    return prob
+
+
+def save_state():
+    with S.lock:
+        doc = {"problem": S.problem.to_dict() if S.problem else None, "weights": S.weights, "run": None}
+        r = S.current_run()
+        if r:
+            doc["run"] = {"id": r.id, "method": r.method, "seed": r.seed, "params": r.params, "trace": r.trace,
+                          "comparison": r.comparison, "unplaced": r.unplaced, "seconds": r.seconds,
+                          "placements": [vars(p) for p in r.placements]}
+        tmp = STATE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False))
+        tmp.replace(STATE_FILE)
+
+
+def load_state():
+    if not STATE_FILE.exists():
+        return
+    try:
+        doc = json.loads(STATE_FILE.read_text())
+        if doc.get("problem"):
+            S.problem = _problem_from_dict(doc["problem"])
+        S.weights = {**DEFAULT_WEIGHTS, **doc.get("weights", {})}
+        r = doc.get("run")
+        if r and S.problem:
+            pls = [Placement(**p) for p in r["placements"]]
+            run = RunResult(r["id"], r["method"], r["seed"], r["params"], trace=r["trace"], placements=pls,
+                            comparison=r["comparison"], unplaced=r["unplaced"], seconds=r["seconds"], status="done")
+            run.verification = verify(S.problem, pls)
+            run.metrics = compute_metrics(S.problem, pls, S.weights)
+            S.runs[run.id] = run
+            S.current = run.id
+    except Exception as e:  # corrupt state must never stop the server
+        print("state load failed:", e)
+
+
+load_state()
+
+
+# ---------------------------------------------------------------- auth
+def user(request: Request) -> dict:
+    u = request.session.get("user")
+    if not u:
+        raise HTTPException(401, "กรุณาเข้าสู่ระบบ")
+    return u
+
+
+def admin(u: dict = Depends(user)) -> dict:
+    if u["role"] != "admin":
+        raise HTTPException(403, "เฉพาะผู้ดูแลระบบ")
+    return u
+
+
+@app.post("/api/login")
+async def login(request: Request):
+    body = await request.json()
+    acc = USERS.get(str(body.get("username", "")).strip())
+    if not acc or acc["password"] != body.get("password"):
+        raise HTTPException(401, "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง")
+    request.session["user"] = {"username": body["username"].strip(), "role": acc["role"]}
+    return request.session["user"]
+
+
+@app.post("/api/logout")
+async def logout(request: Request):
+    request.session.clear()
+    return {"ok": True}
+
+
+@app.get("/api/me")
+async def me(u: dict = Depends(user)):
+    return u
+
+
+# ---------------------------------------------------------------- import
+def _pending_payload():
+    p = S.pending
+    issues = [i.to_dict() for i in S.pending_issues]
+    errors = sum(1 for i in S.pending_issues if i.level == "error")
+    preview = {}
+    if p:
+        d = p.to_dict()
+        for k in ("teachers", "rooms", "groups", "courses", "students"):
+            preview[k] = d[k][:5]
+    return {"source": S.pending_source, "summary": p.summary() if p else None, "issues": issues,
+            "errors": errors, "warnings": len(issues) - errors, "preview": preview,
+            "unmapped": S.pending_unmapped, "can_commit": bool(p) and errors == 0}
+
+
+def _set_pending(prob: Problem, issues: list, source: str, unmapped=None, raw=None, cfg=None, read_issues=None):
+    issues = list(issues) + validate(prob)
+    # keep order: errors first
+    issues.sort(key=lambda i: (i.level != "error", i.file, i.row))
+    with S.lock:
+        S.pending, S.pending_issues, S.pending_source = prob, issues, source
+        S.pending_unmapped = unmapped or []
+        S.raw, S.raw_cfg, S.read_issues, S.mapping = raw or {}, cfg, read_issues or [], {}
+    return _pending_payload()
+
+
+@app.post("/api/import")
+async def import_files(files: list[UploadFile] = File(...), _: dict = Depends(admin)):
+    data = [(f.filename or "file", await f.read()) for f in files]
+    if not data:
+        raise HTTPException(400, "ไม่พบไฟล์")
+    raw, cfg, read_issues = loader.read_files(data)
+    prob, issues, unmapped = loader.build_problem(raw, cfg)
+    return _set_pending(prob, read_issues + issues, ", ".join(n for n, _ in data), unmapped, raw, cfg, read_issues)
+
+
+@app.get("/api/sample/{size}")
+async def load_sample(size: str, errors: bool = False, _: dict = Depends(admin)):
+    if size not in sample.SIZES:
+        raise HTTPException(404, "ไม่มีชุดตัวอย่างนี้")
+    files = sample.sample_files(size, with_errors=errors)
+    prob, issues = loader.load_files(files)
+    return _set_pending(prob, issues, f"ตัวอย่าง {size}" + (" (มี error)" if errors else ""))
+
+
+@app.post("/api/import/mapping")
+async def remap(request: Request, _: dict = Depends(admin)):
+    """User picks which column is which; rebuild from the already-uploaded raw tables."""
+    body = await request.json()
+    if not S.raw:
+        raise HTTPException(400, "ไม่มีไฟล์ที่อัปโหลดค้างอยู่")
+    m = body.get("mapping") or {}
+    merged = {t: {**S.mapping.get(t, {}), **(m.get(t) or {})} for t in set(S.mapping) | set(m)}
+    prob, issues, unmapped = loader.build_problem(S.raw, S.raw_cfg, merged)
+    payload = _set_pending(prob, list(S.read_issues) + issues, S.pending_source, unmapped, S.raw, S.raw_cfg, S.read_issues)
+    S.mapping = merged
+    return payload
+
+
+@app.get("/api/import/pending")
+async def pending(_: dict = Depends(admin)):
+    return _pending_payload()
+
+
+@app.post("/api/import/commit")
+async def commit(_: dict = Depends(admin)):
+    with S.lock:
+        if S.pending is None:
+            raise HTTPException(400, "ยังไม่มีข้อมูลที่รอบันทึก")
+        if has_errors(S.pending_issues):
+            raise HTTPException(400, "ยังมี error ต้องแก้ก่อนบันทึก")
+        S.problem, S.pending = S.pending, None
+        S.runs.clear()
+        S.current = None
+        S.undo.clear()
+    save_state()
+    return {"ok": True, "summary": S.problem.summary()}
+
+
+@app.get("/api/template/{fmt}")
+async def template(fmt: str, _: dict = Depends(user)):
+    if fmt == "xlsx":
+        return Response(loader.template_xlsx(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": 'attachment; filename="template.xlsx"'})
+    if fmt == "json":
+        return Response(loader.template_json(), media_type="application/json",
+                        headers={"Content-Disposition": 'attachment; filename="template.json"'})
+    if fmt == "csv":
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for t in loader.TABLES:
+                z.writestr(f"{t}.csv", loader.template_csv(t))
+        return Response(buf.getvalue(), media_type="application/zip",
+                        headers={"Content-Disposition": 'attachment; filename="template_csv.zip"'})
+    raise HTTPException(404)
+
+
+@app.get("/api/problem")
+async def problem(_: dict = Depends(user)):
+    if not S.problem:
+        return {"loaded": False}
+    d = S.problem.to_dict()
+    return {"loaded": True, "summary": S.problem.summary(), "data": d}
+
+
+# ---------------------------------------------------------------- rules
+HARD_RULES = [
+    ("H1", "ครูคนเดียวไม่สอนซ้อนคาบ"),
+    ("H2", "ห้องเดียวไม่ถูกใช้ซ้อนคาบ"),
+    ("H3", "กลุ่มเรียนไม่เรียนซ้อนคาบ"),
+    ("H4", "ความจุห้อง ≥ จำนวนนักเรียนในกลุ่ม"),
+    ("H5", "ประเภทห้องต้องตรงกับวิชา (เช่น วิชาปฏิบัติ = แล็บ)"),
+    ("H6", "ไม่จัดคาบที่ครูไม่ว่าง"),
+    ("H7", "ครูสอนไม่เกินเพดานคาบต่อวัน"),
+    ("H8", "คาบติดกันต้องไม่ข้ามช่วงพักกลางวัน"),
+]
+SOFT_RULES = [
+    ("group_gaps", "S1", "ลดคาบว่างระหว่างวันของกลุ่มเรียน"),
+    ("teacher_gaps", "S2", "ลดคาบว่างระหว่างวันของครู"),
+    ("spread", "S3", "กระจายวิชาเดียวกันไม่ให้ลงวันเดียวกัน"),
+]
+
+
+@app.get("/api/rules")
+async def rules(_: dict = Depends(user)):
+    return {"hard": [{"id": i, "text": t} for i, t in HARD_RULES],
+            "soft": [{"key": k, "id": i, "text": t, "weight": S.weights.get(k, 0)} for k, i, t in SOFT_RULES]}
+
+
+@app.put("/api/rules")
+async def set_rules(request: Request, _: dict = Depends(admin)):
+    body = await request.json()
+    for k, _i, _t in SOFT_RULES:
+        if k in body:
+            try:
+                S.weights[k] = max(0, min(100, int(body[k])))
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"น้ำหนัก {k} ต้องเป็นจำนวนเต็ม 0-100")
+    save_state()
+    return {"ok": True, "weights": S.weights}
+
+
+# ---------------------------------------------------------------- generate
+@app.post("/api/generate")
+async def generate(request: Request, _: dict = Depends(admin)):
+    body = await request.json()
+    if not S.problem:
+        raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    running = [j for j in S.jobs.values() if j["status"] == "running"]
+    if running:
+        raise HTTPException(409, "มีงานจัดตารางกำลังทำงานอยู่")
+    method = body.get("method", "cpsat")
+    if method not in ("greedy", "ga", "cpsat", "compare"):
+        raise HTTPException(400, "วิธีไม่ถูกต้อง")
+    try:
+        seed = int(body.get("seed", 42))
+        tl = float(body.get("time_limit", 30))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "seed/เวลาต้องเป็นตัวเลข")
+    tl = max(2.0, min(300.0, tl))
+    det = bool(body.get("deterministic", False))
+    job_id = uuid.uuid4().hex[:8]
+    job = {"id": job_id, "status": "running", "trace": [], "cancel": threading.Event(), "started": time.time(),
+           "run_id": None, "error": None, "limit": tl, "method": method}
+    S.jobs[job_id] = job
+    prob, weights = S.problem, dict(S.weights)
+
+    def work():
+        try:
+            def log(kind, text):
+                job["trace"].append({"step": kind, "text": text, "t": round(time.time() - job["started"], 1)})
+            run = run_agent(prob, method, seed, tl, det, weights, job["cancel"], log)
+            with S.lock:
+                if job["cancel"].is_set() and not run.placements:
+                    job["status"] = "cancelled"
+                else:
+                    S.runs[run.id] = run
+                    S.current = run.id
+                    S.undo.clear()
+                    while len(S.runs) > 10:
+                        S.runs.pop(next(iter(S.runs)))
+                    job["run_id"] = run.id
+                    job["status"] = "cancelled" if job["cancel"].is_set() else "done"
+            if job["run_id"]:
+                save_state()
+        except Exception as e:  # surface instead of dying silently
+            job["status"], job["error"] = "error", f"{type(e).__name__}: {e}"
+
+    threading.Thread(target=work, daemon=True).start()
+    return {"job_id": job_id}
+
+
+@app.get("/api/jobs/{job_id}")
+async def job_status(job_id: str, _: dict = Depends(user)):
+    j = S.jobs.get(job_id)
+    if not j:
+        raise HTTPException(404, "ไม่พบงาน")
+    return {"id": j["id"], "status": j["status"], "trace": j["trace"], "run_id": j["run_id"], "error": j["error"],
+            "elapsed": round(time.time() - j["started"], 1), "limit": j["limit"], "method": j["method"]}
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+async def job_cancel(job_id: str, _: dict = Depends(admin)):
+    j = S.jobs.get(job_id)
+    if not j:
+        raise HTTPException(404, "ไม่พบงาน")
+    j["cancel"].set()
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- results
+def _need_run() -> RunResult:
+    r = S.current_run()
+    if not r or not S.problem:
+        raise HTTPException(404, "ยังไม่มีตารางสอน กรุณานำเข้าข้อมูลแล้วกดจัดตาราง")
+    return r
+
+
+def _refresh_run(r: RunResult):
+    r.verification = verify(S.problem, r.placements)
+    r.metrics = compute_metrics(S.problem, r.placements, S.weights)
+    placed = {(p.course_id, p.index) for p in r.placements}
+    r.unplaced = [u for u in r.unplaced if (u["course_id"], u.get("index")) not in placed]
+
+
+@app.get("/api/edit/options")
+async def edit_options(course_id: str, index: int, _: dict = Depends(admin)):
+    r = _need_run()
+    pl = editing.find_unit(r.placements, course_id, index)
+    if pl is None:
+        raise HTTPException(404, "ไม่พบบล็อกนี้")
+    return {"slots": editing.options_for(S.problem, r.placements, pl), "length": pl.length}
+
+
+@app.post("/api/edit/move")
+async def edit_move(request: Request, _: dict = Depends(admin)):
+    body = await request.json()
+    with S.lock:
+        r = _need_run()
+        try:
+            cid, idx, day, start = str(body["course_id"]), int(body["index"]), int(body["day"]), int(body["start"])
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(400, "ข้อมูลไม่ครบ")
+        new, errs = editing.move(S.problem, r.placements, cid, idx, day, start, body.get("room_id") or None)
+        if errs:
+            return JSONResponse({"ok": False, "errors": errs}, status_code=200)
+        S.undo.append(list(r.placements))
+        del S.undo[:-30]
+        r.placements = new
+        _refresh_run(r)
+    save_state()
+    return {"ok": True, "conflicts": r.verification["conflicts"], "undo": len(S.undo)}
+
+
+@app.post("/api/edit/undo")
+async def edit_undo(_: dict = Depends(admin)):
+    with S.lock:
+        r = _need_run()
+        if not S.undo:
+            raise HTTPException(400, "ไม่มีรายการให้ย้อนกลับ")
+        r.placements = S.undo.pop()
+        _refresh_run(r)
+    save_state()
+    return {"ok": True, "undo": len(S.undo)}
+
+
+@app.get("/api/assistant/status")
+async def assistant_status(_: dict = Depends(user)):
+    return {"llm": assistant.llm_available()}
+
+
+@app.post("/api/assistant/propose")
+async def assistant_propose(request: Request, _: dict = Depends(admin)):
+    if not S.problem:
+        raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    body = await request.json()
+    text = str(body.get("text", "")).strip()[:2000]
+    if not text:
+        raise HTTPException(400, "กรุณาพิมพ์คำสั่ง")
+    return assistant.propose(S.problem, text)
+
+
+@app.post("/api/assistant/apply")
+async def assistant_apply(request: Request, _: dict = Depends(admin)):
+    if not S.problem:
+        raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    body = await request.json()
+    with S.lock:
+        done = assistant.apply_actions(S.problem, S.weights, body.get("actions") or [])
+        r = S.current_run()
+        if r and done:
+            _refresh_run(r)
+    save_state()
+    return {"applied": done, "note": "ควรกด 'เริ่มจัดตาราง' ใหม่เพื่อให้เงื่อนไขใหม่มีผลกับตาราง" if done else "ไม่มีรายการที่ใช้ได้"}
+
+
+@app.get("/api/assistant/explain")
+async def assistant_explain(_: dict = Depends(user)):
+    r = _need_run()
+    rep = {"verification": r.verification, "metrics": r.metrics, "comparison": r.comparison, "unplaced": r.unplaced}
+    return assistant.explain(rep)
+
+
+@app.get("/api/status")
+async def status(_: dict = Depends(user)):
+    r = S.current_run()
+    return {"has_problem": S.problem is not None, "has_schedule": r is not None,
+            "summary": S.problem.summary() if S.problem else None,
+            "run": {"id": r.id, "method": r.method, "seed": r.seed, "seconds": r.seconds} if r else None}
+
+
+@app.get("/api/entities")
+async def api_entities(view: str = "group", _: dict = Depends(user)):
+    if not S.problem or view not in views.VIEWS:
+        raise HTTPException(404)
+    return views.entities(S.problem, view)
+
+
+@app.get("/api/timetable")
+async def timetable(view: str = "group", id: str = "", _: dict = Depends(user)):
+    r = _need_run()
+    if view not in views.VIEWS:
+        raise HTTPException(400, "view ไม่ถูกต้อง")
+    ents = views.entities(S.problem, view)
+    if not id and ents:
+        id = ents[0]["id"]
+    if id not in {e["id"] for e in ents}:
+        raise HTTPException(404, "ไม่พบรายการนี้")
+    return views.grid(S.problem, r.placements, view, id)
+
+
+@app.get("/api/search")
+async def search(q: str = "", _: dict = Depends(user)):
+    r = _need_run()
+    q = q.strip().lower()
+    out = []
+    for row in views.flat_rows(S.problem, r.placements):
+        if not q or any(q in str(c).lower() for c in row):
+            out.append(dict(zip(views.FLAT_HEADERS, row)))
+        if len(out) >= 200:
+            break
+    return out
+
+
+@app.get("/api/report")
+async def report(_: dict = Depends(user)):
+    r = _need_run()
+    return {"run": {"id": r.id, "method": r.method, "seed": r.seed, "seconds": r.seconds, "params": r.params},
+            "verification": r.verification, "metrics": r.metrics, "comparison": r.comparison,
+            "unplaced": r.unplaced, "trace": r.trace}
+
+
+@app.get("/api/student/{student_id}")
+async def student(student_id: str, _: dict = Depends(user)):
+    r = _need_run()
+    s = S.problem.students.get(student_id.strip())
+    if not s:
+        raise HTTPException(404, "ไม่พบรหัสนักเรียนนี้")
+    g = views.grid(S.problem, r.placements, "group", s.group_id)
+    return {"student": {"id": s.id, "name": s.name}, "group": S.problem.groups[s.group_id].name, "grid": g}
+
+
+@app.get("/api/export/{fmt}")
+async def export(fmt: str, view: str = "group", id: str = "", _: dict = Depends(user)):
+    r = _need_run()
+    p = S.problem
+    if fmt == "csv":
+        return Response(views.to_csv(p, r.placements), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="timetable.csv"'})
+    if fmt == "xlsx":
+        return Response(views.to_xlsx(p, r.placements),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": 'attachment; filename="timetable.xlsx"'})
+    if fmt == "pdf":
+        if view not in views.VIEWS:
+            raise HTTPException(400)
+        return Response(views.to_pdf(p, r.placements, view, id or None), media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="timetable_{view}.pdf"'})
+    raise HTTPException(404)
+
+
+@app.get("/healthz")
+async def healthz():
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- static UI
+STATIC = BASE / "static"
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.get("/")
+async def index():
+    return FileResponse(STATIC / "index.html")

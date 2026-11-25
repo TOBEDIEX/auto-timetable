@@ -1,0 +1,15 @@
+services:
+  timetable:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      TT_SECRET: "change-me-to-a-long-random-string"
+      TT_ADMIN_PASSWORD: "change-me"
+      # Optional: enables the LLM mode of the AI assistant (works without it)
+      # ANTHROPIC_API_KEY: "sk-ant-..."
+    volumes:
+      - ttdata:/srv/data
+    restart: unless-stopped
+volumes:
+  ttdata:

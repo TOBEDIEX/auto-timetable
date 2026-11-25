@@ -1,0 +1,19 @@
+# Render.com blueprint (untested: written from Render's documented schema).
+# Dashboard: New > Blueprint > pick this repo. Docker runtime uses the Dockerfile.
+services:
+  - type: web
+    name: timetable
+    runtime: docker
+    plan: starter            # CP-SAT is CPU-bound: avoid the smallest free tier for large data
+    healthCheckPath: /healthz
+    envVars:
+      - key: TT_SECRET
+        generateValue: true
+      - key: TT_ADMIN_PASSWORD
+        sync: false            # you type it in the dashboard
+      - key: TT_TEACHER_PASSWORD
+        sync: false
+      - key: TT_STUDENT_PASSWORD
+        sync: false
+      - key: ANTHROPIC_API_KEY # optional
+        sync: false

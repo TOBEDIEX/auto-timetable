@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>จัดตารางสอนอัตโนมัติ</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div id="login" class="loginbox" hidden>
+  <form id="loginform" class="panel">
+    <h1>จัดตารางสอนอัตโนมัติ</h1>
+    <p class="sub">เข้าสู่ระบบเพื่อใช้งาน</p>
+    <label for="lu">ชื่อผู้ใช้</label><input id="lu" autocomplete="username" required>
+    <label for="lp" style="margin-top:10px">รหัสผ่าน</label><input id="lp" type="password" autocomplete="current-password" required>
+    <div id="lerr" class="msg" hidden style="margin-top:10px"></div>
+    <button class="btn primary" style="margin-top:14px;width:100%">เข้าสู่ระบบ</button>
+    <p class="note">บัญชีทดสอบ: <span class="mono">admin / admin1234</span> (ผู้ดูแล), <span class="mono">teacher / teacher1234</span>, <span class="mono">student / student1234</span> (ดูอย่างเดียว)</p>
+  </form>
+</div>
+
+<div id="app" class="wrap" hidden>
+  <header>
+    <h1>จัดตารางสอนอัตโนมัติ</h1>
+    <div class="row"><span class="badge" id="who"></span><button class="btn" id="logout">ออกจากระบบ</button></div>
+  </header>
+  <nav role="tablist" id="nav">
+    <button role="tab" data-t="import">① นำเข้าข้อมูล</button>
+    <button role="tab" data-t="rules">② เงื่อนไข</button>
+    <button role="tab" data-t="gen">③ จัดตาราง</button>
+    <button role="tab" data-t="view">④ ตาราง/รายงาน</button>
+    <button role="tab" data-t="stu">⑤ นักเรียน</button>
+  </nav>
+  <div id="toast" class="toast" hidden></div>
+
+  <!-- 1 IMPORT -->
+  <section id="import">
+    <h2>นำเข้าข้อมูล</h2>
+    <p class="sub">อัปโหลดไฟล์ ระบบตรวจก่อนคำนวณ แล้วสรุปให้ยืนยันก่อนบันทึก รองรับ CSV (หลายไฟล์), Excel (หลายชีต) และ JSON</p>
+    <div class="grid">
+      <div class="panel">
+        <h3>1. แม่แบบและข้อมูลตัวอย่าง</h3>
+        <div class="row">
+          <a class="btn" href="/api/template/csv">⬇ แม่แบบ CSV (zip)</a>
+          <a class="btn" href="/api/template/xlsx">⬇ แม่แบบ Excel</a>
+          <a class="btn" href="/api/template/json">⬇ แม่แบบ JSON</a>
+        </div>
+        <p class="sub" style="margin:12px 0 6px">โหลดชุดตัวอย่างเข้าพรีวิว</p>
+        <div class="row admin-only">
+          <button class="btn" data-sample="small">เล็ก (6 กลุ่ม)</button>
+          <button class="btn" data-sample="medium">กลาง (20 กลุ่ม)</button>
+          <button class="btn" data-sample="large">ใหญ่ (60 กลุ่ม)</button>
+          <button class="btn" data-sample="small" data-err="1">เล็ก + error ตัวอย่าง</button>
+        </div>
+      </div>
+      <div class="panel admin-only">
+        <h3>2. อัปโหลดไฟล์</h3>
+        <label class="drop" id="drop" for="files">ลากไฟล์มาวาง หรือกดเลือก<br><span class="mono">teachers · rooms · groups · courses · students (.csv) หรือ .xlsx / .json</span></label>
+        <input id="files" type="file" multiple accept=".csv,.xlsx,.json" hidden>
+      </div>
+    </div>
+    <div id="pending" class="grid" style="margin-top:14px" hidden>
+      <div class="panel">
+        <h3>3. ผลตรวจสอบก่อนคำนวณ <span id="pcount"></span></h3>
+        <div id="mapping" class="panel" style="margin-bottom:10px" hidden></div>
+        <div id="issues"></div>
+      </div>
+      <div class="panel">
+        <h3>4. สรุปก่อนบันทึก <span class="mono" id="psrc"></span></h3>
+        <div class="stats" id="psum" style="margin:0"></div>
+        <div id="ppreview" class="tablewrap" style="margin-top:10px"></div>
+        <div class="row admin-only" style="margin-top:12px"><button class="btn primary" id="commit">บันทึกข้อมูล</button><span id="commitnote" class="note" style="margin:0"></span></div>
+      </div>
+    </div>
+    <div class="panel" id="active" style="margin-top:14px" hidden>
+      <h3>ข้อมูลที่ใช้งานอยู่</h3>
+      <div class="stats" id="asum" style="margin:0"></div>
+    </div>
+  </section>
+
+  <!-- 2 RULES -->
+  <section id="rules" hidden>
+    <h2>เงื่อนไขและลำดับความสำคัญ</h2>
+    <p class="sub">เงื่อนไขบังคับห้ามผิดเด็ดขาด ถ้าวางไม่ได้ระบบจะรายงานเหตุผล เงื่อนไขเสริมคือสิ่งที่ระบบพยายามลดให้ได้มากที่สุด ยิ่งน้ำหนักมากยิ่งสำคัญ</p>
+    <div class="grid">
+      <div class="panel"><h3>เงื่อนไขบังคับ (Hard)</h3><ul class="rules" id="hardlist"></ul></div>
+      <div class="panel"><h3>เงื่อนไขเสริม (Soft) น้ำหนัก 0–20</h3><ul class="rules" id="softlist"></ul>
+        <div class="row admin-only" style="margin-top:10px"><button class="btn primary" id="saverules">บันทึกน้ำหนัก</button></div>
+        <p class="note">ลำดับ: ผลรวมโทษ = Σ (น้ำหนัก × จำนวนครั้งที่เกิด) ระบบหาตารางที่โทษรวมต่ำสุดโดยไม่ละเมิดเงื่อนไขบังคับ</p></div>
+    </div>
+  </section>
+
+  <!-- 3 GENERATE -->
+  <section id="gen" hidden>
+    <h2>จัดตาราง</h2>
+    <p class="sub">เลือกวิธีและ seed แล้วรัน ระบบเปรียบเทียบวิธีพื้นฐานกับ CP-SAT ให้เห็นตัวเลข</p>
+    <div class="grid">
+      <div class="panel">
+        <h3>ตั้งค่า</h3>
+        <div class="field"><label for="alg">วิธี</label>
+          <select id="alg"><option value="cpsat">CP-SAT (แนะนำ)</option><option value="compare">เทียบทุกวิธี (greedy, GA, CP-SAT)</option><option value="ga">Genetic Algorithm</option><option value="greedy">Greedy (baseline)</option></select></div>
+        <div class="field"><label for="seed">Seed (ใช้ซ้ำเพื่อทำผลเดิม)</label><input id="seed" type="number" value="42"></div>
+        <div class="field"><label for="tl">เวลาจำกัด (วินาที)</label><input id="tl" type="number" value="30" min="2" max="300"></div>
+        <div class="field"><label><input id="det" type="checkbox"> ทำซ้ำได้แน่นอน (CP-SAT 1 เธรด ช้ากว่า)</label></div>
+        <div class="row admin-only"><button class="btn primary" id="go">▶ เริ่มจัดตาราง</button><button class="btn" id="cancel" disabled>ยกเลิก</button></div>
+      </div>
+      <div class="panel">
+        <h3>สถานะ Agent: วางแผน → ลงมือ → ตรวจ <span id="jstat" class="mono"></span></h3>
+        <div class="bar"><i id="jbar" style="width:0"></i></div>
+        <ol class="trace" id="trace"><li class="muted">ยังไม่ได้รัน</li></ol>
+      </div>
+    </div>
+    <div class="panel admin-only" style="margin-top:14px">
+      <h3>ผู้ช่วย AI: สั่งเงื่อนไขด้วยข้อความ <span class="badge" id="llmmode">rule-based</span></h3>
+      <div class="row"><input id="ai_text" type="text" placeholder="เช่น ครูสมศรี ไม่ว่างวันศุกร์ / ครูวิชัย สอนไม่เกิน 4 คาบ / เพิ่มน้ำหนักคาบว่างครู 10" style="flex:1;min-width:240px" aria-label="คำสั่งเงื่อนไข"><button class="btn" id="ai_go">แปลเป็นเงื่อนไข</button></div>
+      <div id="ai_out" style="margin-top:10px"></div>
+    </div>
+    <div class="panel" style="margin-top:14px">
+      <h3>เปรียบเทียบวิธี</h3>
+      <div class="tablewrap" id="compare"><p class="note" style="margin:0">รันแบบ “เทียบทุกวิธี” เพื่อดูตารางนี้</p></div>
+    </div>
+  </section>
+
+  <!-- 4 VIEW -->
+  <section id="view" hidden>
+    <h2>ตารางสอนและรายงาน</h2>
+    <div id="noschedule" class="panel" hidden><p style="margin:0">ยังไม่มีตารางสอน ไปที่แท็บ ① นำเข้าข้อมูล แล้ว ③ จัดตาราง ก่อน</p></div>
+    <div id="viewbody" hidden>
+      <div class="stats" id="vstats"></div>
+      <div class="row" style="margin-bottom:10px;justify-content:space-between">
+        <div class="tabs2" id="vm">
+          <button class="btn" data-v="group" aria-pressed="true">ตามกลุ่มเรียน</button>
+          <button class="btn" data-v="teacher" aria-pressed="false">ตามครู</button>
+          <button class="btn" data-v="room" aria-pressed="false">ตามห้อง</button>
+        </div>
+        <div class="row">
+          <select id="ent" aria-label="เลือกรายการ"></select>
+          <a class="btn" id="xpdf" href="#">PDF</a><a class="btn" id="xpdfall" href="#">PDF ทั้งหมด</a>
+          <a class="btn" href="/api/export/xlsx">Excel</a><a class="btn" href="/api/export/csv">CSV</a>
+        </div>
+      </div>
+      <p class="note admin-only" style="margin:0 0 8px">แก้ด้วยมือ: คลิกบล็อกวิชา (หรือลาก) ช่องที่ย้ายได้จะเป็นสีเขียว แล้วคลิก/วางที่ช่องนั้น ระบบตรวจกติกาให้ทุกครั้ง
+        <button class="btn" id="undo" style="margin-left:8px">↶ ย้อนกลับ</button> <span id="editmsg" class="mono"></span></p>
+      <div class="panel" style="padding:0"><div class="tablewrap" id="grid"></div></div>
+      <div class="grid" style="margin-top:14px">
+        <div class="panel"><h3>หลักฐานตรวจสอบ (ตัวตรวจอิสระ)</h3><div id="checks"></div><div id="unplaced"></div>
+          <button class="btn" id="ai_explain" style="margin-top:10px">อธิบายผลด้วย AI</button>
+          <pre id="ai_explain_out" class="note" style="white-space:pre-wrap;font-family:inherit;margin-top:8px"></pre></div>
+        <div class="panel"><h3>ค้นหารายการ</h3>
+          <input id="q" type="search" placeholder="ค้นหาวิชา ครู ห้อง หรือวัน เช่น LAB1" aria-label="ค้นหา">
+          <div class="tablewrap" id="qres" style="margin-top:8px;max-height:260px;overflow:auto"></div></div>
+      </div>
+      <div class="grid" style="margin-top:14px">
+        <div class="panel"><h3>อัตราการใช้ห้อง</h3><div id="roomutil"></div></div>
+        <div class="panel"><h3>ภาระครู</h3><div class="tablewrap" id="teachload" style="max-height:300px;overflow:auto"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5 STUDENT -->
+  <section id="stu" hidden>
+    <h2>มุมมองนักเรียน</h2>
+    <p class="sub">ใส่รหัสนักเรียนเพื่อดูตารางของกลุ่มตัวเอง</p>
+    <div class="panel" style="max-width:520px"><label for="sid">รหัสนักเรียน</label>
+      <div class="row"><input id="sid" placeholder="เช่น 6700001" style="flex:1;min-width:0"><button class="btn primary" id="sgo">ดูตาราง</button></div>
+      <p class="note" id="shint"></p></div>
+    <div id="sres" style="margin-top:14px"></div>
+  </section>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
