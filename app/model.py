@@ -27,6 +27,7 @@ class Config:
     group_max_per_day: Optional[int] = None  # a student group may have at most this many periods per day
     timeslot_ids: Optional[dict] = None  # "day,period" (0-based) -> timeslot id from the input file (for output.csv)
     day_labels: Optional[list] = None  # day names as written in the input file (e.g. Mon, Tue)
+    blocked: set = field(default_factory=set)  # {(day, period)} nobody may use (closed day, cut periods)
 
     def time_of(self, p: int) -> str:
         if self.period_times and p < len(self.period_times):
@@ -102,6 +103,7 @@ class Group:
     size: int
     row: int = 0
     relax_to: Optional[int] = None  # set by auto-fix when no room is big enough: match rooms as if this many
+    unavailable: set = field(default_factory=set)  # {(day, period)} the group cannot attend
 
     @property
     def need(self) -> int:
@@ -122,6 +124,8 @@ class Course:
     code: str = ""  # catalogue code shown on the timetable (id may be a plan-row id)
     candidates: list = field(default_factory=list)  # eligible teacher ids when the teacher is left for the engine to choose
     auto_teacher: bool = False  # teacher_id was chosen by the engine, not given in the data
+    pin: Optional[tuple] = None  # (day, start): a session of this course must start here (locked by the admin)
+    forbid: set = field(default_factory=set)  # {(day, period)} this course must not use
 
 
 @dataclass
@@ -201,16 +205,19 @@ class Problem:
                        "break_after": self.config.break_after, "period_times": self.config.period_times,
                        "start": self.config.start, "minutes": self.config.minutes,
                        "group_max_per_day": self.config.group_max_per_day,
-                       "timeslot_ids": self.config.timeslot_ids, "day_labels": self.config.day_labels},
+                       "timeslot_ids": self.config.timeslot_ids, "day_labels": self.config.day_labels,
+                       "blocked": slots(self.config.blocked)},
             "source_format": self.source_format,
             "teachers": [{"id": t.id, "name": t.name, "max_per_day": t.max_per_day, "unavailable": slots(t.unavailable),
                           "max_per_week": t.max_per_week, "dept": t.dept} for t in self.teachers.values()],
             "rooms": [{"id": r.id, "name": r.name, "capacity": r.capacity, "type": r.type,
                        "unavailable": slots(r.unavailable), "dept": r.dept} for r in self.rooms.values()],
-            "groups": [{"id": g.id, "name": g.name, "size": g.size, "relax_to": g.relax_to} for g in self.groups.values()],
+            "groups": [{"id": g.id, "name": g.name, "size": g.size, "relax_to": g.relax_to,
+                        "unavailable": slots(g.unavailable)} for g in self.groups.values()],
             "courses": [{"id": c.id, "subject": c.subject, "group_id": c.group_id, "teacher_id": c.teacher_id,
                          "periods": c.periods, "room_type": c.room_type, "block": c.block, "code": c.code,
-                         "candidates": list(c.candidates), "auto_teacher": c.auto_teacher} for c in self.courses.values()],
+                         "candidates": list(c.candidates), "auto_teacher": c.auto_teacher,
+                         "pin": list(c.pin) if c.pin else None, "forbid": slots(c.forbid)} for c in self.courses.values()],
             "students": [{"id": s.id, "name": s.name, "group_id": s.group_id} for s in self.students.values()],
             "weights_hint": self.weights_hint, "notes": self.notes,
         }
@@ -222,20 +229,22 @@ class Problem:
                      start=c.get("start", "08:00"), minutes=c.get("minutes", 60), period_times=c.get("period_times"),
                      group_max_per_day=c.get("group_max_per_day"), timeslot_ids=c.get("timeslot_ids"),
                      day_labels=c.get("day_labels"))
+        sl = lambda xs: {tuple(x) for x in xs or []}
+        cfg.blocked = sl(c.get("blocked"))
         p = cls(config=cfg)
         p.source_format = d.get("source_format", "")
-        sl = lambda xs: {tuple(x) for x in xs or []}
         for t in d.get("teachers", []):
             p.teachers[t["id"]] = Teacher(t["id"], t["name"], t.get("max_per_day", 6), sl(t.get("unavailable")), 0,
                                           t.get("max_per_week"), t.get("dept", ""))
         for r in d.get("rooms", []):
             p.rooms[r["id"]] = Room(r["id"], r["name"], r["capacity"], r.get("type", "ทั่วไป"), 0, sl(r.get("unavailable")), r.get("dept", ""))
         for g in d.get("groups", []):
-            p.groups[g["id"]] = Group(g["id"], g["name"], g["size"], 0, g.get("relax_to"))
+            p.groups[g["id"]] = Group(g["id"], g["name"], g["size"], 0, g.get("relax_to"), sl(g.get("unavailable")))
         for x in d.get("courses", []):
             p.courses[x["id"]] = Course(x["id"], x["subject"], x["group_id"], x["teacher_id"], x["periods"],
                                         x.get("room_type", "ทั่วไป"), x.get("block", 1), 0, x.get("code", ""),
-                                        list(x.get("candidates", [])), x.get("auto_teacher", False))
+                                        list(x.get("candidates", [])), x.get("auto_teacher", False),
+                                        tuple(x["pin"]) if x.get("pin") else None, sl(x.get("forbid")))
         for s in d.get("students", []):
             p.students[s["id"]] = Student(s["id"], s["name"], s["group_id"])
         p.weights_hint = dict(d.get("weights_hint", {}))

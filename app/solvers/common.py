@@ -7,7 +7,9 @@ from typing import Optional
 
 from ..model import Placement, Problem, Unit
 
-DEFAULT_WEIGHTS = {"group_gaps": 7, "teacher_gaps": 3, "spread": 5, "late": 2}
+DEFAULT_WEIGHTS = {"group_gaps": 7, "teacher_gaps": 3, "spread": 5, "late": 2,
+                   "group_balance": 1, "teacher_balance": 1, "long_run": 2}
+RUN_LIMIT = 3  # more than this many back-to-back periods for a group counts as a long run
 LATE_FROM = 8  # 0-based period index: period 9 (16:00) onwards counts as "late"
 BIG = 10_000  # reward per placed period; far above any soft cost
 
@@ -55,6 +57,11 @@ def build_options(prob: Problem, units: list[Unit]) -> dict[int, Opt]:
                               if cfg.can_start_block(s, u.length)
                               and not any((d, s + i) in t.unavailable for i in range(u.length))]
         times, rooms = time_cache[tk], room_cache[rk]
+        if cfg.blocked or g.unavailable or c.forbid or c.pin:  # per-unit restrictions added by conditions
+            bad = cfg.blocked | g.unavailable | c.forbid
+            times = [(d, s) for (d, s) in times
+                     if (not c.pin or u.index != 0 or (d, s) == tuple(c.pin))  # the lock applies to the first session
+                     and not any((d, s + i) in bad for i in range(u.length))]
         out[u.uid] = Opt(times, rooms) if rooms else Opt([], [])
     return out
 
@@ -86,9 +93,35 @@ def soft_cost(prob: Problem, placements: list[Placement], weights: Optional[dict
     gg = runs_extra(g_occ)
     tg = runs_extra(t_occ)
     sp = sum(n - 1 for n in course_day.values() if n > 1)
+
+    # balance: the busiest day of each group / teacher (the weekly total is fixed, so a lower peak = more even days)
+    g_load, t_load = defaultdict(int), defaultdict(int)
+    raw_g = defaultdict(set)   # (group, day) -> real period indexes (a lunch break splits a run)
+    rooms_used = defaultdict(set)
+    for pl in placements:
+        c = prob.courses[pl.course_id]
+        g_load[(c.group_id, pl.day)] += pl.length
+        t_load[(c.teacher_id, pl.day)] += pl.length
+        rooms_used[(c.group_id, pl.day)].add(pl.room_id)
+        for (d, p) in pl.slots():
+            raw_g[(c.group_id, d)].add(p)
+    g_peak, t_peak = defaultdict(int), defaultdict(int)
+    for (g, d), n in g_load.items():
+        g_peak[g] = max(g_peak[g], n)
+    for (t, d), n in t_load.items():
+        t_peak[t] = max(t_peak[t], n)
+    gb, tb = sum(g_peak.values()), sum(t_peak.values())
+
+    long_run = 0  # windows of RUN_LIMIT+1 consecutive periods that are all occupied
+    win = RUN_LIMIT + 1
+    for ps in raw_g.values():
+        long_run += sum(1 for p in ps if all((p + i) in ps for i in range(win)))
+    room_changes = sum(len(rs) - 1 for rs in rooms_used.values())  # shown, not optimised in the time stage
     return {
         "group_gaps": gg, "teacher_gaps": tg, "spread": sp, "late": late,
-        "total": w["group_gaps"] * gg + w["teacher_gaps"] * tg + w["spread"] * sp + w["late"] * late,
+        "group_balance": gb, "teacher_balance": tb, "long_run": long_run, "room_changes": room_changes,
+        "total": (w["group_gaps"] * gg + w["teacher_gaps"] * tg + w["spread"] * sp + w["late"] * late
+                  + w["group_balance"] * gb + w["teacher_balance"] * tb + w["long_run"] * long_run),
     }
 
 

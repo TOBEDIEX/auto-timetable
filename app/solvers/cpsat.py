@@ -25,7 +25,7 @@ from typing import Optional
 from ortools.sat.python import cp_model
 
 from ..model import Placement, Problem
-from .common import BIG, DEFAULT_WEIGHTS, LATE_FROM, SolveResult, build_options
+from .common import BIG, DEFAULT_WEIGHTS, LATE_FROM, RUN_LIMIT, SolveResult, build_options
 
 
 class Fixed:
@@ -45,7 +45,7 @@ class Fixed:
         self.t_week[c.teacher_id] += pl.length
 
 
-KEEP_WEIGHT = 3  # cost of moving one block away from the earlier timetable (soft weights are 2-7 per unit)
+KEEP_WEIGHT = 15  # cost of moving one block away from the earlier timetable: a block moves only if that saves more than this
 MAX_VARS = 60_000  # above this many start-time variables the problem is solved group-batch by group-batch
 B_MIN_SECONDS = 8.0  # soft-polish budget once everything is placed: at least this ...
 B_FACTOR = 1.5       # ... or this many times the time phase A took
@@ -81,13 +81,19 @@ def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int 
     assign: dict[int, str] = {}
     failed = []
     order = sorted(timed, key=lambda t: (-(prob.groups[prob.courses[t[0].course_id].group_id].need), -t[0].length, t[0].uid))
+    day_rooms: dict = defaultdict(set)  # (group, day) -> rooms already used: a group prefers to stay in one room
     for u, d, s in order:
         slots = [(d, s + i) for i in range(u.length)]
-        for r in rooms_of[u.uid]:
+        gid = prob.courses[u.course_id].group_id
+        mine = day_rooms[(gid, d)]
+        want = (prefer or {}).get((u.course_id, u.index))
+        cands = sorted(rooms_of[u.uid], key=lambda r: (r.id != want, r.id not in mine))  # stable sort
+        for r in cands:
             if all((r.id, *x) not in busy for x in slots):
                 for x in slots:
                     busy.add((r.id, *x))
                 assign[u.uid] = r.id
+                mine.add(r.id)
                 break
         else:
             failed.append(u.uid)
@@ -263,6 +269,36 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
         add_gap_terms(tcov, w["teacher_gaps"], "t")
         if late_terms and w["late"] > 0:
             penalties.append(w["late"] * sum(late_terms))
+
+        def add_balance(per_day, weight, tag):
+            """Lower the busiest day of each group/teacher: the weekly total is fixed, so this evens out the days."""
+            if weight <= 0:
+                return
+            by_res = defaultdict(list)
+            for (res, d), terms in per_day.items():
+                by_res[res].append(terms)
+            for res, days in by_res.items():
+                if len(days) < 2:
+                    continue
+                peak = m.new_int_var(0, max(sum(l for l, _ in t) for t in days), f"pk_{tag}_{res}")
+                for terms in days:
+                    m.add(peak >= sum(l * v for l, v in terms))
+                penalties.append(weight * peak)
+
+        add_balance(gday, w.get("group_balance", 0), "g")
+        add_balance(tday, w.get("teacher_balance", 0), "t")
+
+        if w.get("long_run", 0) > 0:  # more than RUN_LIMIT back-to-back periods for a group
+            win = RUN_LIMIT + 1
+            by_gd = defaultdict(dict)
+            for (gid, d, p), lits in gcov.items():
+                by_gd[(gid, d)][p] = lits
+            for (gid, d), per in by_gd.items():
+                for p in per:
+                    if all((p + i) in per for i in range(win)):
+                        viol = m.new_bool_var(f"lr_{gid}_{d}_{p}")
+                        m.add(viol >= sum(sum(per[p + i]) for i in range(win)) - RUN_LIMIT)
+                        penalties.append(w["long_run"] * viol)
 
     placed_len = sum(l * s for l, s in placed_terms) if placed_terms else 0
     M.m, M.x, M.placed_len, M.penalties, M.placeable = m, x, placed_len, penalties, placeable

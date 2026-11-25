@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
@@ -59,6 +59,7 @@ class State:
         self.jobs: dict[str, dict] = {}
         self.undo: list = []
         self.fix_log: dict = {"total": 0, "groups": []}
+        self.stats = {"runs": 0, "errors": 0, "seconds": []}  # session counters shown in the test summary
         self.conditions: list[dict] = []  # conditions the admin added by chat; each can be undone
 
     def current_run(self) -> Optional[RunResult]:
@@ -371,10 +372,15 @@ def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = Fal
                         S.runs.pop(next(iter(S.runs)))
                     job["run_id"] = run.id
                     job["status"] = "cancelled" if job["cancel"].is_set() else "done"
+                    if job["status"] == "done":
+                        S.stats["runs"] += 1
+                        S.stats["seconds"] = (S.stats["seconds"] + [run.seconds])[-20:]
             if job["run_id"]:
                 save_state()
         except Exception as e:  # surface instead of dying silently
             job["status"], job["error"] = "error", f"{type(e).__name__}: {e}"
+            with S.lock:
+                S.stats["errors"] += 1
 
     threading.Thread(target=work, daemon=True).start()
     return job_id
@@ -393,7 +399,13 @@ def _fix_groups(issues: list) -> dict:
     return {"total": sum(g["count"] for g in groups.values()), "groups": list(groups.values())}
 
 
-def _adopt(prob: Problem, issues: list, source: str) -> dict:
+def _job_choice(method: str, quality: str) -> tuple[str, str]:
+    if method not in ("greedy", "ga", "cpsat", "compare"):
+        raise HTTPException(400, "วิธีไม่ถูกต้อง")
+    return method, (quality if quality in QUALITY else "normal")
+
+
+def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", quality: str = "normal") -> dict:
     with S.lock:
         S.problem = prob
         S.weights = {**DEFAULT_WEIGHTS, **prob.weights_hint}  # weights stated in the file win over defaults
@@ -405,12 +417,13 @@ def _adopt(prob: Problem, issues: list, source: str) -> dict:
         S.conditions = []
         S.pending = None
     save_state()
-    job_id = _start_job("cpsat", 42, auto_time_limit(prob), False, replace=True)
+    job_id = _start_job(method, 42, auto_time_limit(prob, quality), False, replace=True, quick=(quality == "fast"))
     return {"job_id": job_id, "summary": prob.summary(), "fixes": S.fix_log}
 
 
 @app.post("/api/auto/import")
-async def auto_import(files: list[UploadFile] = File(...), _: dict = Depends(admin)):
+async def auto_import(files: list[UploadFile] = File(...), method: str = Form("cpsat"), quality: str = Form("normal"),
+                      _: dict = Depends(admin)):
     """Any file(s) in -> repaired -> timetable job started. Never asks the user to fix anything."""
     data = [(f.filename or "file", await f.read()) for f in files]
     if not data:
@@ -418,15 +431,17 @@ async def auto_import(files: list[UploadFile] = File(...), _: dict = Depends(adm
     prob, issues = loader.auto_load(data)
     if not prob.courses:
         raise HTTPException(422, "อ่านรายวิชาจากไฟล์นี้ไม่ได้เลย (ไม่พบตารางที่มีรหัสวิชา/ครู/กลุ่ม/จำนวนคาบ) ลองส่งไฟล์ที่มีรายวิชา")
-    return _adopt(prob, issues, ", ".join(n for n, _ in data))
+    method, quality = _job_choice(method, quality)
+    return _adopt(prob, issues, ", ".join(n for n, _ in data), method, quality)
 
 
 @app.get("/api/auto/sample/{size}")
-async def auto_sample(size: str, _: dict = Depends(admin)):
+async def auto_sample(size: str, method: str = "cpsat", quality: str = "normal", _: dict = Depends(admin)):
     if size not in sample.SIZES:
         raise HTTPException(404, "ไม่มีชุดตัวอย่างนี้")
     prob, issues = loader.auto_load(sample.sample_files(size))
-    return _adopt(prob, issues, f"ตัวอย่าง {size}")
+    method, quality = _job_choice(method, quality)
+    return _adopt(prob, issues, f"ตัวอย่าง {size}", method, quality)
 
 
 @app.get("/api/heat")
@@ -545,7 +560,11 @@ async def assistant_status(_: dict = Depends(user)):
     ex = []
     if S.problem and S.problem.teachers:
         ts = list(S.problem.teachers.values())
-        ex = [f"{ts[0].name} ไม่ว่างบ่ายวันศุกร์", f"{ts[min(1, len(ts) - 1)].name} สอนไม่เกิน 4 คาบต่อวัน", "ทำไมจัดตารางไม่ครบ"]
+        ex = [f"{ts[0].name} ไม่ว่างบ่ายวันศุกร์", f"{ts[min(1, len(ts) - 1)].name} สอนไม่เกิน 4 คาบต่อวัน"]
+        if S.problem.rooms:
+            rn = next(iter(S.problem.rooms.values())).name
+            ex.append(f"{rn if rn.startswith('ห้อง') else 'ห้อง ' + rn} ปิดใช้วันจันทร์")
+        ex += ["ปิดคาบหลัง 17:00 ทุกกลุ่ม", "ทำไมจัดตารางไม่ครบ"]
     return {"llm": assistant.llm_available(), **assistant.llm_info(), "examples": ex}
 
 
@@ -570,7 +589,9 @@ async def assistant_chat(request: Request, _: dict = Depends(admin)):
     if r:
         facts, _un = assistant.summary_lines({"verification": r.verification, "metrics": r.metrics,
                                               "comparison": r.comparison, "unplaced": r.unplaced})
-    return assistant.chat(S.problem, body.get("messages"), facts)
+    out = assistant.chat(S.problem, body.get("messages"), facts)
+    out["impact"] = assistant.impact(S.problem, list(r.placements), out["actions"]) if (r and out["actions"]) else None
+    return out
 
 
 @app.post("/api/assistant/apply")
@@ -579,13 +600,7 @@ async def assistant_apply(request: Request, _: dict = Depends(admin)):
         raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
     body = await request.json()
     with S.lock:
-        recs, skipped = assistant.apply_conditions(S.problem, body.get("actions") or [])
-        for rec in recs:
-            if rec["action"] == "teacher_max_per_day":  # a newer limit for the same teacher replaces the older record
-                for old in [c for c in S.conditions if c["action"] == rec["action"] and c["teacher"] == rec["teacher"]]:
-                    rec["prev"] = old["prev"]
-                    S.conditions.remove(old)
-            S.conditions.append(rec)
+        recs, skipped = assistant.apply_conditions(S.problem, body.get("actions") or [], S.conditions)
         r = S.current_run()
         if r and recs:
             _refresh_run(r)
@@ -670,7 +685,9 @@ async def report(_: dict = Depends(user)):
     r = _need_run()
     return {"run": {"id": r.id, "method": r.method, "seed": r.seed, "seconds": r.seconds, "params": r.params},
             "verification": r.verification, "metrics": r.metrics, "comparison": r.comparison,
-            "unplaced": r.unplaced, "trace": r.trace}
+            "unplaced": r.unplaced, "trace": r.trace,
+            "perf": {"seconds": r.seconds, "blocks": len(r.placements), "runs": S.stats["runs"], "errors": S.stats["errors"],
+                     "recent_seconds": S.stats["seconds"]}}
 
 
 @app.get("/api/student/{student_id}")

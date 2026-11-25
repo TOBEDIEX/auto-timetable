@@ -85,7 +85,7 @@ const FIX_LABEL = {
   grid: "อ่านตารางคาบ", rooms_no_capacity: "ห้องไม่มีความจุ/ประเภท (ใช้ได้ทุกวิชา)", register_loaded: "อ่านการลงทะเบียน",
   block_assumed: "ข้อมูลไม่ระบุคาบติดกัน (ใช้บล็อกไม่เกิน 4 คาบ)", teacher_assigned: "เลือกครูให้อัตโนมัติ", teacher_choice: "เลือกครูจากรายชื่อที่สอนได้",
   subject_no_teacher: "วิชาไม่มีครูสอนในข้อมูล (จัดไม่ได้)", subject_no_periods: "วิชาไม่มีจำนวนคาบ (ข้าม)", group_created: "สร้างกลุ่มที่ลงทะเบียนแต่ไม่มีในไฟล์",
-  unavail_loaded: "อ่านเวลาไม่ว่าง", plan_loaded: "อ่านแผนการเรียน", weights_loaded: "ใช้น้ำหนักเงื่อนไขจากไฟล์", enroll_ok: "ตรวจการลงทะเบียน", enroll_differs: "นักเรียนเรียนต่างจากแผนกลุ่ม",
+  unavail_loaded: "อ่านเวลาไม่ว่าง", plan_loaded: "อ่านแผนการเรียน", weights_loaded: "ใช้ค่าเงื่อนไขจากไฟล์", enroll_ok: "ตรวจการลงทะเบียน", enroll_differs: "นักเรียนเรียนต่างจากแผนกลุ่ม",
 };
 
 const TH_DAY = { mon: "จ.", tue: "อ.", wed: "พ.", thu: "พฤ.", fri: "ศ.", sat: "ส.", sun: "อา.", "จันทร์": "จ.", "อังคาร": "อ.", "พุธ": "พ.", "พฤหัสบดี": "พฤ.", "ศุกร์": "ศ.", "เสาร์": "ส.", "อาทิตย์": "อา." };
@@ -155,8 +155,23 @@ function renderFixes(f) {
 }
 
 /* upload: one step, then watch the job */
+/* the method and quality are picked on this page, before the file goes in (remembered between visits) */
+function chosen() {
+  const v = (n) => (document.querySelector(`#setup input[name="${n}"]:checked`) || {}).value;
+  return { method: v("method") || "cpsat", quality: v("quality") || "normal" };
+}
+function restoreChoice() {
+  try {
+    const c = JSON.parse(localStorage.getItem("tt_choice") || "{}");
+    for (const n of ["method", "quality"]) { const el = document.querySelector(`#setup input[name="${n}"][value="${c[n]}"]`); if (el) el.checked = true; }
+  } catch { /* storage may be blocked */ }
+}
+function syncAdvanced() { const c = chosen(); $("#alg").value = c.method; $("#quality").value = c.quality; }  // "จัดตารางใหม่เอง" starts from the same choice
+$$("#setup input").forEach((i) => i.addEventListener("change", () => { syncAdvanced(); try { localStorage.setItem("tt_choice", JSON.stringify(chosen())); } catch { /* ignore */ } }));
+restoreChoice(); syncAdvanced();
 function sendFiles(files) {
   const fd = new FormData(); [...files].forEach((f) => fd.append("files", f));
+  const c = chosen(); fd.append("method", c.method); fd.append("quality", c.quality);
   startWatch(api("/api/auto/import", { method: "POST", body: fd }));
 }
 function startWatch(promise) {
@@ -175,7 +190,7 @@ const drop = $("#drop");
 ["dragover", "dragenter"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
 drop.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) sendFiles(e.dataTransfer.files); });
-$$("[data-sample]").forEach((b) => b.addEventListener("click", () => startWatch(api("/api/auto/sample/" + b.dataset.sample))));
+$$("[data-sample]").forEach((b) => b.addEventListener("click", () => { const c = chosen(); startWatch(api(`/api/auto/sample/${b.dataset.sample}?method=${c.method}&quality=${c.quality}`)); }));
 
 /* ---------- job polling (shared by overview and advanced) ---------- */
 const STEP = { plan: "วางแผน", act: "ลงมือ", check: "ตรวจ" };
@@ -325,6 +340,7 @@ async function loadSchedule() {
   $("#teachload").innerHTML = `<table><tr><th>ครู</th><th>คาบ/สัปดาห์</th><th>วันที่สอน</th><th>คาบ/วัน</th></tr>` +
     m.teachers.slice(0, 200).map((t) => `<tr><td>${esc(t.name)}</td><td class="mono">${t.periods}</td><td class="mono">${t.days}</td><td class="mono">${t.avg_per_day}</td></tr>`).join("") + "</table>";
   renderCompare(rep.comparison);
+  renderTests(rep);
   await loadEntities(); await loadGrid(); doSearch();
 }
 $$("#vm button").forEach((b) => b.addEventListener("click", async () => {
@@ -365,7 +381,7 @@ $("#go").addEventListener("click", async () => {
 $("#cancel").addEventListener("click", async () => { if (curJob) { try { await api(`/api/jobs/${curJob}/cancel`, { method: "POST" }); toast("กำลังยกเลิก…"); } catch (e) { toast(e.message); } } });
 function renderCompare(list) {
   const NAME = { greedy: "Greedy (baseline)", ga: "Genetic Algorithm", cpsat: "CP-SAT" };
-  $("#compare").innerHTML = list && list.length > 1 ? `<table><tr><th>วิธี</th><th>วางได้</th><th>ชนกัน</th><th>โทษ soft</th><th>เวลา</th></tr>` +
+  $("#compare").innerHTML = list && list.length > 1 ? `<table><tr><th>วิธี</th><th>วางได้</th><th>ชนกัน</th><th>คะแนนโทษ (ต่ำ = ดี)</th><th>เวลา</th></tr>` +
     list.map((c) => `<tr><td>${NAME[c.method] || c.method}</td><td class="mono">${c.placed}/${c.demand}</td><td><span class="pill ${c.conflicts ? "bad" : "ok"}">${c.conflicts}</span></td><td class="mono">${c.soft}</td><td class="mono">${c.seconds}s</td></tr>`).join("") + "</table>"
     : '<p class="muted" style="margin:0">เลือกวิธี “เทียบทุกวิธี” แล้วจัดตารางใหม่ เพื่อดูตารางนี้</p>';
 }
@@ -383,6 +399,31 @@ async function loadLlm() {
     $$("#ai_chips .chip").forEach((c) => c.addEventListener("click", () => { $("#ai_text").value = c.textContent; $("#ai_text").focus(); }));
   } catch { /* ignore */ }
 }
+/* ---------- the four checks the competition asks for ---------- */
+function renderTests(rep) {
+  const v = rep.verification, m = rep.metrics, p = rep.perf || {};
+  const hard = v.checks.filter((c) => c.key !== "coverage");
+  const okHard = hard.filter((c) => c.ok).length;
+  const full = m.placed_periods >= m.demand_periods;
+  const secs = (p.recent_seconds || []).length ? Math.max(...p.recent_seconds) : rep.run.seconds;
+  const cards = [
+    ["ชนกันหรือไม่", v.conflicts ? "bad" : "ok", v.conflicts ? `พบ ${v.conflicts} จุด` : "ไม่พบ", "ครู ห้อง และกลุ่มเรียน ไม่มีใครอยู่ที่ซ้อนกัน"],
+    ["ผ่านเงื่อนไขบังคับหรือไม่", okHard === hard.length ? "ok" : "bad", `${okHard}/${hard.length} ข้อ`, "ตรวจโดยตัวตรวจอิสระที่ไม่ใช้โค้ดร่วมกับตัวจัดตาราง"],
+    ["ชั่วโมงเรียนครบหรือไม่", full ? "ok" : "warn", `${m.placed_periods.toLocaleString()}/${m.demand_periods.toLocaleString()} คาบ`, full ? "ทุกวิชามีคาบครบตามหลักสูตร" : "ที่ขาดมีสาเหตุบอกในรายการวางไม่ได้"],
+    ["ใช้เวลาและเสถียรหรือไม่", p.errors ? "warn" : "ok", `${rep.run.seconds} วินาที`, `จัดสำเร็จ ${p.runs ?? 1} ครั้งในรอบนี้ เกิดข้อผิดพลาด ${p.errors ?? 0} ครั้ง (นานสุด ${secs} วินาที)`],
+  ];
+  $("#tests4").innerHTML = cards.map(([t, c, big, sub]) => `<div class="test ${c}"><span>${esc(t)}</span><b>${esc(big)}</b><small>${esc(sub)}</small></div>`).join("");
+}
+
+/* ---------- bigger text for people who find the page small ---------- */
+(function () {
+  const btn = $("#bigtext"); if (!btn) return;
+  const apply = (on) => { $("#app").style.zoom = on ? "1.18" : ""; btn.setAttribute("aria-pressed", on ? "true" : "false"); btn.textContent = on ? "ก−" : "ก+"; btn.title = on ? "ตัวอักษรปกติ" : "ตัวอักษรใหญ่ขึ้น"; };
+  let on = false; try { on = localStorage.getItem("tt_big") === "1"; } catch { /* ignore */ }
+  apply(on);
+  btn.addEventListener("click", () => { on = !on; apply(on); try { localStorage.setItem("tt_big", on ? "1" : "0"); } catch { /* ignore */ } });
+})();
+
 /* ---------- conditions: accept -> re-schedule automatically -> show what changed ---------- */
 let busyRegen = false;
 function renderConditions(list) {
@@ -461,8 +502,9 @@ async function aiSend() {
     wait.remove();
     aiHist.push({ role: "assistant", content: r.text, kind: r.type });
     const rej = (r.rejected || []).map((x) => `<div class="msg w">${esc(x.error)}</div>`).join("");
+    const im = r.impact ? `<div class="impact"><b>ผลกระทบต่อตารางตอนนี้</b><span>${r.impact.blocks ? `ต้องย้ายหรือปรับ ${r.impact.blocks} บล็อก (${r.impact.periods} คาบ)` + (r.impact.groups.length ? ` ของกลุ่ม ${r.impact.groups.map(esc).join(", ")}${r.impact.groups_total > r.impact.groups.length ? ` และอีก ${r.impact.groups_total - r.impact.groups.length} กลุ่ม` : ""}` : "") : "ไม่กระทบตารางที่จัดไว้ตอนนี้"}</span></div>` : "";
     const acts = r.actions.length
-      ? `<div class="acts"><b>ผมจะตั้งเงื่อนไขนี้:</b>${r.actions.map((a, i) => `<label><input type="checkbox" data-i="${i}" checked> ${esc(a.text)}</label>`).join("")}<button class="btn primary lg" type="button" data-apply>ยืนยัน แล้วจัดตารางใหม่</button><small>ไม่ถูกต้อง? พิมพ์บอกใหม่ได้เลย ยังไม่มีอะไรเปลี่ยนจนกว่าจะกดยืนยัน</small></div>` : "";
+      ? `<div class="acts"><b>ผมจะตั้งเงื่อนไขนี้:</b>${r.actions.map((a, i) => `<label><input type="checkbox" data-i="${i}" checked> ${esc(a.text)}</label>`).join("")}${im}<button class="btn primary lg" type="button" data-apply>ยืนยัน แล้วจัดตารางใหม่</button><small>ไม่ถูกต้อง? พิมพ์บอกใหม่ได้เลย ยังไม่มีอะไรเปลี่ยนจนกว่าจะกดยืนยัน</small></div>` : "";
     const b = aiBubble("bot" + (r.type === "ask" ? " ask" : ""), esc(r.text) + acts + rej + (r.mode !== "llm" ? `<div class="muted" style="font-size:13px;margin-top:4px">${esc(r.mode)}</div>` : ""));
     const ap = b.querySelector("[data-apply]");
     if (ap) ap.addEventListener("click", async () => {

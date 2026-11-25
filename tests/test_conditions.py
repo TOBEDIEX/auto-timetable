@@ -23,7 +23,7 @@ def test_apply_undo_rerun_and_changes():
     assert j0["status"] == "done" and j0["changes"] is None  # nothing to compare with the first time
 
     st = c.get("/api/assistant/status").json()
-    assert len(st["examples"]) == 3 and "ไม่ว่าง" in st["examples"][0]
+    assert len(st["examples"]) == 5 and "ไม่ว่าง" in st["examples"][0] and "ห้อง ห้อง" not in " ".join(st["examples"])
 
     t = next(iter(S.problem.teachers.values()))
     before = set(t.unavailable)

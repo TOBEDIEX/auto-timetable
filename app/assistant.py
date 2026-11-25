@@ -84,99 +84,18 @@ def call_llm_chat(system: str, messages: list[dict], max_tokens: int = 900) -> s
 
 
 # ------------------------------------------------------------------ instructions -> actions
-def _find_teacher(prob: Problem, ref: str):
-    ref = str(ref or "").strip()
-    if ref in prob.teachers:
-        return prob.teachers[ref]
-    key = _fz(re.sub(r"^(ครู|อาจารย์|อ\.|คุณครู)", "", ref))
-    hits = [t for t in prob.teachers.values() if key and (_fz(re.sub(r"^(ครู|อาจารย์)", "", t.name)) == key or _fz(t.name) == _fz(ref))]
-    if len(hits) == 1:
-        return hits[0]
-    hits = [t for t in prob.teachers.values() if key and key in _fz(t.name)]
-    return hits[0] if len(hits) == 1 else None
+from . import conditions  # noqa: E402
+from .conditions import describe_slots, find_teacher as _find_teacher  # noqa: E402,F401  (re-exported)
 
-
-_DAY_ALIASES = {"พฤหัส": 3, "mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
-
-
-def _day_index(name) -> Optional[int]:
-    n = re.sub(r"^วัน", "", str(name or "").strip().lower())
-    for i, full in enumerate(DAY_NAMES):
-        if n == full or n == DAY_SHORT[i].rstrip(".") or (len(n) >= 3 and n[:3] == full[:3] and n.startswith(full[:3]) and len(n) <= len(full)):
-            return i
-    return _DAY_ALIASES.get(n) if n in _DAY_ALIASES else _DAY_ALIASES.get(n[:3])
-
-
-def _slots_from_days(a: dict) -> tuple[Optional[str], str]:
-    """Structured form {"days":["จันทร์","พุธ"],"from":2,"to":2} -> 'จ.2-2;พ.2-2'. No 'from' = the whole day."""
-    days = a.get("days")
-    if not isinstance(days, list) or not days:
-        return None, "ต้องระบุวัน"
-    idx = []
-    for dn in days:
-        i = _day_index(dn)
-        if i is None:
-            return None, f"ไม่รู้จักวัน '{dn}'"
-        idx.append(i)
-    f, t = a.get("from"), a.get("to", a.get("from"))
-    toks = []
-    for i in idx:
-        letter = DAY_SHORT[i].rstrip(".")
-        if f is None:
-            toks.append(letter)
-        else:
-            try:
-                f_, t_ = int(f), int(t)
-            except (TypeError, ValueError):
-                return None, "คาบต้องเป็นจำนวนเต็ม"
-            toks.append(f"{letter}.{f_}-{t_}")
-    return ";".join(toks), ""
-
-
-def describe_slots(slots: set, cfg) -> str:
-    """Readable form of {(day, period)} for the confirm screen, e.g. 'จันทร์ คาบ 2 (09:00); พุธ คาบ 2 (09:00)'.
-    Built from the parsed slots, not from the model's own wording, so a wrong day cannot hide behind a nice sentence."""
-    out = []
-    for d in sorted({d for d, _ in slots}):
-        ps = sorted(p for dd, p in slots if dd == d)
-        runs, start = [], ps[0]
-        for prev, cur in zip(ps, ps[1:] + [None]):
-            if cur is None or cur != prev + 1:
-                runs.append((start, prev))
-                start = cur
-        name = DAY_NAMES[d] if d < len(DAY_NAMES) else str(d + 1)
-        for a, b in runs:
-            out.append(f"{name} คาบ {a + 1}" + (f"-{b + 1}" if b != a else "") + f" ({cfg.time_of(a)})")
-    return "; ".join(out)
+CHAT_ACTIONS = conditions.KINDS  # soft-rule weights are no longer offered to users
 
 
 def validate_action(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
     """Return (clean_action, error). Anything not recognised or out of range is rejected."""
     kind = a.get("action")
-    if kind in ("teacher_unavailable", "teacher_max_per_day"):
-        t = _find_teacher(prob, a.get("teacher"))
-        if t is None:
-            return None, f"ไม่พบครู '{a.get('teacher')}' (หรือชื่อกำกวมหลายคน)"
-        if kind == "teacher_unavailable":
-            if a.get("days") is not None:
-                built, derr = _slots_from_days(a)
-                if built is None:
-                    return None, derr
-                a = {**a, "slots": built}
-            slots, bad = parse_slots(str(a.get("slots", "")), prob.config)
-            if bad or not slots:
-                return None, f"อ่านช่วงเวลา '{a.get('slots')}' ไม่ได้"
-            lab = ";".join(sorted({f"{DAY_SHORT[d]}{p + 1}" for d, p in slots}))
-            return ({"action": kind, "teacher": t.id, "slots": str(a["slots"]),
-                     "text": f"ครู {t.name} ไม่ว่าง {describe_slots(slots, prob.config)} ({len(slots)} คาบ)"}, "")
-        try:
-            v = int(a.get("value"))
-        except (TypeError, ValueError):
-            return None, "ค่าคาบสูงสุดต้องเป็นจำนวนเต็ม"
-        if not 1 <= v <= prob.config.periods:
-            return None, f"ค่าต้องอยู่ระหว่าง 1-{prob.config.periods}"
-        return {"action": kind, "teacher": t.id, "value": v, "text": f"ครู {t.name} สอนไม่เกิน {v} คาบ/วัน"}, ""
-    if kind == "set_weight":
+    if kind in conditions.KINDS:
+        return conditions.validate(prob, a)
+    if kind == "set_weight":  # kept for the old single-shot API; the chat does not offer it
         k = a.get("key")
         if k not in SOFT_KEYS:
             return None, f"ไม่รู้จักเงื่อนไขเสริม '{k}'"
@@ -265,62 +184,24 @@ def propose(prob: Problem, text: str, use_llm: bool = True) -> dict:
 
 
 def apply_actions(prob: Problem, weights: dict, actions: list[dict]) -> list[str]:
+    """Old API: apply and return the texts (no undo records). The UI uses conditions.apply_conditions."""
     done = []
     for a in actions:
         clean, err = validate_action(prob, a)  # re-validate: never trust the client
         if not clean:
             continue
-        if clean["action"] == "teacher_unavailable":
-            slots, _ = parse_slots(clean["slots"], prob.config)
-            prob.teachers[clean["teacher"]].unavailable |= slots
-        elif clean["action"] == "teacher_max_per_day":
-            prob.teachers[clean["teacher"]].max_per_day = clean["value"]
-        else:
+        if clean["action"] == "set_weight":
             weights[clean["key"]] = clean["value"]
-        done.append(clean["text"])
+            done.append(clean["text"])
+        else:
+            recs, _ = conditions.apply_conditions(prob, [clean], [])
+            done += [r["text"] for r in recs]
     return done
 
 
-# ------------------------------------------------------------------ recorded conditions (can be undone)
-CHAT_ACTIONS = ("teacher_unavailable", "teacher_max_per_day")  # soft-rule weights are no longer offered to users
-
-
-def apply_conditions(prob: Problem, actions: list[dict]) -> tuple[list[dict], list[str]]:
-    """Apply validated actions and return (records, skipped_texts). A record keeps what is needed to undo it later."""
-    import uuid
-    out, skipped = [], []
-    for a in actions:
-        clean, _err = validate_action(prob, a)  # re-validate: never trust the client
-        if not clean or clean["action"] not in CHAT_ACTIONS:
-            continue
-        t = prob.teachers[clean["teacher"]]
-        rec = {"id": uuid.uuid4().hex[:8], "action": clean["action"], "teacher": t.id, "text": clean["text"]}
-        if clean["action"] == "teacher_unavailable":
-            slots, _ = parse_slots(clean["slots"], prob.config)
-            added = sorted(slots - t.unavailable)
-            if not added:
-                skipped.append(clean["text"] + " (มีอยู่แล้ว)")
-                continue
-            t.unavailable |= slots
-            rec["added"] = [list(x) for x in added]
-        else:
-            rec["prev"], rec["value"] = t.max_per_day, clean["value"]
-            if rec["prev"] == clean["value"]:
-                skipped.append(clean["text"] + " (เป็นค่านี้อยู่แล้ว)")
-                continue
-            t.max_per_day = clean["value"]
-        out.append(rec)
-    return out, skipped
-
-
-def revert_condition(prob: Problem, rec: dict) -> None:
-    t = prob.teachers.get(rec.get("teacher"))
-    if t is None:
-        return
-    if rec["action"] == "teacher_unavailable":
-        t.unavailable -= {tuple(x) for x in rec.get("added", [])}
-    elif rec["action"] == "teacher_max_per_day":
-        t.max_per_day = rec.get("prev", t.max_per_day)
+apply_conditions = conditions.apply_conditions
+revert_condition = conditions.revert_condition
+impact = conditions.impact
 
 
 # ------------------------------------------------------------------ explanation
@@ -373,9 +254,18 @@ Reply with ONLY one JSON object, no other text. Its shape depends on "type":
 {"type":"answer","text":"<Thai answer>"}
    -> for questions about the data or the latest results. Use ONLY the facts given below; if the fact is not given, say you do not know.
 Allowed actions:
-{"action":"teacher_unavailable","teacher":"<teacher id>","days":["จันทร์","พุธ"],"from":<first period>,"to":<last period>}
-   (days = full Thai day names; "from"/"to" are period numbers from the period table; omit both when the whole day is unavailable)
-{"action":"teacher_max_per_day","teacher":"<teacher id>","value":<int>}
+Time-based actions take "days" (full Thai day names, or "ทุกวัน" for every day) and optional "from"/"to" (period numbers from the
+period table). Omit "from"/"to" when the whole day is meant.
+ day/time:  {"action":"block_time","days":[..],"from":n,"to":n}                 nobody can use these periods (close a day, cut late periods)
+            {"action":"group_unavailable","group":"<group id>","days":[..],"from":n,"to":n}
+ rooms:     {"action":"room_unavailable","room":"<room id>","days":[..],"from":n,"to":n}
+ subjects:  {"action":"subject_periods","subject":"<subject id or name>","group":"<group id, optional>","value":<periods per week, 0 = cancel>}
+            {"action":"subject_pin","subject":"..","group":"<required when the subject exists in several groups>","day":"ศุกร์","period":3}
+            {"action":"subject_forbid","subject":"..","group":"..","days":[..],"from":n,"to":n}
+ teachers:  {"action":"teacher_unavailable","teacher":"<teacher id>","days":[..],"from":n,"to":n}   (a teacher on leave: days ["ทุกวัน"])
+            {"action":"teacher_max_per_day","teacher":"<teacher id>","value":<int>}
+            {"action":"teacher_max_per_week","teacher":"<teacher id>","value":<int>}
+            {"action":"teacher_replace","from_teacher":"<id>","to_teacher":"<id>","subject":"<optional>","group":"<optional>"}
 Rules: never invent or guess a teacher - if the name matches none or several, ask. If a time is given without a day, ask which
 day(s) (do not assume every day). Remember what the user already told you in this conversation and do not ask for it again.
 Convert times to period numbers yourself with the period table, do not ask the user for periods: "ช่วงเช้า" = the periods before the lunch
@@ -399,8 +289,26 @@ def _teacher_list(prob: Problem, hist: list[dict]) -> str:
     return f"(none matches the name the user typed; {len(ts)} teachers in total - ask for the exact name)"
 
 
+def _named_list(items, hist: list[dict], limit: int = 40) -> str:
+    """items = [(id, name)]. Everything when short, otherwise only the entries the user mentioned by name."""
+    if len(items) <= limit:
+        return ", ".join(f"{i}={n}" for i, n in items)
+    said = _fz(" ".join(m["content"] for m in hist if m["role"] == "user"))
+    hit = [(i, n) for i, n in items if len(_fz(n)) >= 2 and (_fz(n) in said or _fz(str(i)) in said)]
+    if hit:
+        return ", ".join(f"{i}={n}" for i, n in hit[:limit]) + f" (matches only; {len(items)} in total)"
+    return f"(none matches what the user typed; {len(items)} in total - ask for the exact name)"
+
+
 def _chat_context(prob: Problem, facts: Optional[list[str]], hist: Optional[list[dict]] = None) -> str:
-    parts = [_schedule_hint(prob), "Teachers: " + _teacher_list(prob, hist or [])]
+    hist = hist or []
+    subjects = {}
+    for c in prob.courses.values():
+        subjects.setdefault(c.subject, c.code or c.id)
+    parts = [_schedule_hint(prob), "Teachers: " + _teacher_list(prob, hist),
+             "Groups: " + _named_list([(g.id, g.name) for g in prob.groups.values()], hist),
+             "Rooms: " + _named_list([(r.id, r.name) for r in prob.rooms.values()], hist),
+             "Subjects: " + _named_list([(code, name) for name, code in subjects.items()], hist)]
     if facts:
         parts.append("Latest results (facts):\n" + "\n".join(facts))
     else:

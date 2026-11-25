@@ -54,6 +54,7 @@
     </nav>
     <div class="bar-right">
       <button class="iconbtn" id="themebtn" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง"><svg width="18" height="18"><use href="#i-moon"/></svg></button>
+      <button class="iconbtn" id="bigtext" aria-label="ตัวอักษรใหญ่ขึ้น" aria-pressed="false" title="ตัวอักษรใหญ่ขึ้น" style="font:600 17px var(--display)">ก+</button>
       <div class="who"><span class="avatar" id="avatar">A</span><span class="whoinfo"><b id="whoname">admin</b><small id="whorole"></small></span><button class="link" id="logout">ออกจากระบบ</button></div>
     </div>
   </header>
@@ -67,10 +68,28 @@
         <div class="hero-copy">
           <h2 id="herotitle">ตารางสอนทั้งวิทยาลัย<br>จากไฟล์เดียว</h2>
           <p id="herotext">ลากไฟล์ข้อมูลมาวางบนตารางทางขวา ระบบจะอ่านไฟล์ เลือกครู จัดห้อง และตรวจให้ครบทุกคาบ โดยไม่ต้องแก้ข้อผิดพลาดเอง</p>
-          <div class="hero-actions admin-only">
-            <button class="btn primary big" id="pickfile" type="button"><svg width="20" height="20"><use href="#i-up"/></svg>เลือกไฟล์</button>
-          </div>
-          <p class="hero-sample admin-only"><span>ลองกับข้อมูลตัวอย่าง</span><button class="chip" data-sample="small">เล็ก</button><button class="chip" data-sample="medium">กลาง</button><button class="chip" data-sample="large">ใหญ่</button></p>
+          <form class="setup admin-only" id="setup" onsubmit="return false">
+            <fieldset class="opt">
+              <legend><span class="hn">1</span>เลือกวิธีจัดตาราง</legend>
+              <div class="methods" id="methods">
+                <label class="mcard"><input type="radio" name="method" value="cpsat" checked><span><b>CP-SAT <em>แนะนำ</em></b><small>แม่นยำ ไม่ให้คาบชนกัน</small></span></label>
+                <label class="mcard"><input type="radio" name="method" value="ga"><span><b>Genetic Algorithm</b><small>สุ่มและคัดเลือกตารางที่ดี</small></span></label>
+                <label class="mcard"><input type="radio" name="method" value="greedy"><span><b>Greedy</b><small>เร็ว วิธีพื้นฐาน</small></span></label>
+                <label class="mcard"><input type="radio" name="method" value="compare"><span><b>เทียบทุกวิธี</b><small>ใช้ตอนนำเสนอ ช้ากว่า</small></span></label>
+              </div>
+              <div class="quality" id="qualityopt" role="radiogroup" aria-label="ความละเอียด">
+                <span>ความละเอียด</span>
+                <label><input type="radio" name="quality" value="fast">เร็ว</label>
+                <label><input type="radio" name="quality" value="normal" checked>ปกติ</label>
+                <label><input type="radio" name="quality" value="best">ละเอียด</label>
+              </div>
+            </fieldset>
+            <div class="hero-actions">
+              <span class="hn">2</span>
+              <button class="btn primary big" id="pickfile" type="button"><svg width="20" height="20"><use href="#i-up"/></svg>เลือกไฟล์ แล้วเริ่มจัดตาราง</button>
+            </div>
+          </form>
+          <p class="hero-sample admin-only"><span>ไม่มีไฟล์? ลองกับข้อมูลตัวอย่าง</span><button class="chip" data-sample="small">เล็ก</button><button class="chip" data-sample="medium">กลาง</button><button class="chip" data-sample="large">ใหญ่</button></p>
           <div class="runline" id="runline"></div>
         </div>
         <div class="hero-board">
@@ -145,12 +164,17 @@
             </div>
             <select id="ent" aria-label="เลือกรายการ"></select>
             <span class="spacer"></span>
-            <div class="row">
-              <a class="btn primary" id="xofficial" href="/api/export/official" hidden title="ไฟล์ output.csv ตามรูปแบบของกรรมการ">output.csv</a>
-              <a class="btn" id="xpdf" href="#">PDF</a><a class="btn" id="xpdfall" href="#">PDF ทั้งหมด</a>
-              <a class="btn" href="/api/export/xlsx">Excel</a><a class="btn" href="/api/export/csv">CSV</a>
-              <button class="btn" id="printbtn" type="button"><svg width="17" height="17"><use href="#i-print"/></svg>พิมพ์</button>
-            </div>
+            <details class="menu" id="exportmenu">
+              <summary class="btn primary">ส่งออกและพิมพ์</summary>
+              <div class="menu-pop">
+                <a id="xpdf" href="#">PDF ของตารางที่เปิดอยู่</a>
+                <a id="xpdfall" href="#">PDF ทั้งหมด</a>
+                <a href="/api/export/xlsx">Excel</a>
+                <a href="/api/export/csv">CSV</a>
+                <a id="xofficial" href="/api/export/official" hidden title="ไฟล์ output.csv ตามรูปแบบของกรรมการ">output.csv (รูปแบบกรรมการ)</a>
+                <button id="printbtn" type="button"><svg width="17" height="17"><use href="#i-print"/></svg>พิมพ์หน้านี้</button>
+              </div>
+            </details>
           </div>
           <p class="editbar admin-only">คลิกหรือลากบล็อกวิชาเพื่อย้าย ช่องที่ย้ายได้จะเป็นสีเขียว
             <button class="btn sm" id="undo" type="button">ย้อนกลับ</button> <span id="editmsg"></span></p>
@@ -161,6 +185,7 @@
         </div>
 
         <div id="sec-report" hidden>
+          <section class="panel"><h3>ผลการทดสอบ 4 ด้าน</h3><div class="tests" id="tests4"></div></section>
           <div class="kpis" id="vstats"></div>
           <div class="two">
             <section class="panel"><h3>ผลตรวจสอบ</h3>
@@ -268,7 +293,7 @@
           <tr><td>รายวิชา</td><td>ชื่อวิชาที่แสดงในตาราง</td></tr>
           <tr><td>เวลาครูไม่สะดวก / เวลาห้องไม่ว่าง</td><td>ช่วงที่ห้ามจัด ระบุวัน คาบเริ่ม คาบสิ้นสุด</td></tr>
           <tr><td>วันและคาบเรียน / ภาคเรียน</td><td>จำนวนวัน จำนวนคาบ เวลาเริ่ม และคาบที่ไม่อนุญาตให้จัด (เช่น พักกลางวัน)</td></tr>
-          <tr><td>เงื่อนไข</td><td>น้ำหนักเงื่อนไขแบบยืดหยุ่น (คาบว่างกลุ่ม คาบว่างครู) ระบบนำไปใช้เป็นค่าเริ่มต้น ไม่ต้องตั้งเอง</td></tr>
+          <tr><td>เงื่อนไข</td><td>เงื่อนไขพิเศษของวิทยาลัยที่ระบุไว้ในไฟล์ (ถ้ามี) ระบบนำไปใช้ให้เอง</td></tr>
           <tr><td>ลงทะเบียน</td><td>ใช้ตรวจว่านักเรียนเรียนตรงกับแผนของกลุ่มหรือไม่</td></tr></table>
         <h3 class="sub" style="margin-top:14px">แบบที่ 2: ตารางแบน ๆ (CSV / Excel)</h3>
         <p>ไฟล์เดียวที่แต่ละแถวคือหนึ่งรายวิชา เช่น <span class="mono">รหัส, ชื่อวิชา, ครู, กลุ่ม, คาบ, ห้อง</span> หัวคอลัมน์ภาษาไทยหรืออังกฤษที่ใกล้เคียงก็อ่านได้ ถ้ามีไฟล์ครู ห้อง กลุ่ม แยก ระบบจะใช้ด้วย ถ้าไม่มี จะสร้างให้จากรายวิชา ดาวน์โหลด <a href="/api/template/xlsx">แม่แบบ Excel</a> ได้ที่หน้าภาพรวม</p>

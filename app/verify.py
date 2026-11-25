@@ -51,6 +51,14 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
             r_use[(r.id, d, p)].append(c.id)
             if (d, p) in t.unavailable:
                 bad_unavail.append(f"ครู {t.name} ไม่ว่าง {lab(d, p)} แต่ถูกจัด {c.id}")
+            if (d, p) in g.unavailable:
+                bad_unavail.append(f"กลุ่ม {g.name} ไม่ว่าง {lab(d, p)} แต่ถูกจัด {c.id}")
+            if (d, p) in cfg.blocked:
+                bad_unavail.append(f"{lab(d, p)} ถูกปิดไม่ให้จัดเรียน แต่ถูกจัด {c.id}")
+            if (d, p) in c.forbid:
+                bad_unavail.append(f"วิชา {c.id} ถูกกำหนดไม่ให้จัด {lab(d, p)} แต่ถูกจัด")
+        if c.pin and (pl.day, pl.start) != tuple(c.pin) and pl.index == 0:
+            bad_unavail.append(f"วิชา {c.id} ถูกล็อกที่ {lab(*c.pin)} แต่ถูกจัด {lab(pl.day, pl.start)}")
 
     def overlaps(use, names, who):
         out = []
@@ -97,7 +105,7 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         chk("group", "กลุ่มเรียนไม่เรียนซ้อนคาบ", group_clash),
         chk("room", "ห้องไม่ถูกใช้ซ้อนคาบ", room_clash),
         chk("room_fit", "ห้องจุพอและประเภทตรงวิชา", bad_room),
-        chk("unavailable", "ไม่จัดในเวลาที่ครู/ห้องไม่ว่าง", bad_unavail),
+        chk("unavailable", "ไม่จัดในเวลาที่ครู/ห้อง/กลุ่มเรียนไม่ว่าง และตรงตามที่ล็อกไว้", bad_unavail),
         chk("max_day", "ครูสอนไม่เกินเพดานต่อวัน/สัปดาห์", over_day),
         chk("group_day", f"กลุ่มเรียนไม่เกิน {cfg.group_max_per_day} คาบต่อวัน", over_group) if cfg.group_max_per_day else None,
         chk("eligible", "ครูสอนเฉพาะวิชาที่มีสิทธิ์สอน", bad_teach) if any(c.candidates for c in prob.courses.values()) else None,
