@@ -52,3 +52,13 @@ def test_failure_falls_back_to_rules(env, monkeypatch):
     monkeypatch.setattr(httpx, "post", boom)
     prob = _prob()
     assert assistant.propose(prob, "เพิ่มน้ำหนักคาบว่างครู 10")["mode"].startswith("rule")
+
+
+def test_prompt_has_period_times_and_empty_llm_reply_explains(env, monkeypatch):
+    seen = {}
+    prob = _prob()
+    _mock(monkeypatch, "[]", seen)
+    out = assistant.propose(prob, "อาจารย์สมชายไม่ว่างวันศุกร์ช่วงบ่าย")
+    user = seen["json"]["messages"][1]["content"]
+    assert "6=13:00" in user and "5=12:00(พักกลางวัน)" in user
+    assert out["mode"] == "llm" and "LLM ไม่พบคำสั่ง" in out["rejected"][0]["error"]

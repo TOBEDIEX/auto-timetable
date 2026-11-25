@@ -156,10 +156,19 @@ def rule_based_parse(prob: Problem, text: str) -> list[dict]:
 
 LLM_SYSTEM = """You convert Thai/English timetable requests into JSON actions. Reply with ONLY a JSON array.
 Allowed actions:
-{"action":"teacher_unavailable","teacher":"<teacher id or name>","slots":"<e.g. จ.1-3;ศ  (ศ = whole Friday)>"}
+{"action":"teacher_unavailable","teacher":"<teacher id or name>","slots":"<slot list>"}
 {"action":"teacher_max_per_day","teacher":"<id or name>","value":<int>}
 {"action":"set_weight","key":"group_gaps|teacher_gaps|spread|late","value":<0-20>}
-Do not invent teachers. If a request cannot be expressed with these actions, skip it."""
+Slot list = items joined by ';'. Day letters: จ อ พ พฤ ศ ส อา. Item forms: "ศ" (whole Friday), "ศ.3" (period 3), "ศ.6-12" (periods 6 to 12).
+Periods are numbered from 1 and the college timetable is described in the user message (use it to turn "morning",
+"afternoon", "after 15:00" into period numbers). Only use teachers from the given list; never invent one.
+If a request cannot be expressed with these actions, return []."""
+
+
+def _schedule_hint(prob: Problem) -> str:
+    c = prob.config
+    rows = [f"{i + 1}={c.time_of(i)}" + ("(พักกลางวัน)" if c.is_break(i) else "") for i in range(c.periods)]
+    return "Periods: " + ", ".join(rows) + f". Days: {c.days} per week starting Monday."
 
 
 def propose(prob: Problem, text: str, use_llm: bool = True) -> dict:
@@ -168,7 +177,7 @@ def propose(prob: Problem, text: str, use_llm: bool = True) -> dict:
     if use_llm and llm_available():
         names = ", ".join(f"{t.id}={t.name}" for t in list(prob.teachers.values())[:200])
         try:
-            reply = call_llm(LLM_SYSTEM, f"Teachers: {names}\n\nRequest:\n{text}", 600)
+            reply = call_llm(LLM_SYSTEM, f"{_schedule_hint(prob)}\nTeachers: {names}\n\nRequest:\n{text}", 600)
             a, b = reply.find("["), reply.rfind("]")
             raw = json.loads(reply[a:b + 1]) if a >= 0 <= b else []
             mode = "llm"
@@ -183,7 +192,10 @@ def propose(prob: Problem, text: str, use_llm: bool = True) -> dict:
             continue
         clean, err = validate_action(prob, a)
         (actions if clean else rejected).append(clean or {"error": err, "raw": a})
-    if not raw:
+    if not raw and mode == "llm":
+        sample = ", ".join(t.name for t in list(prob.teachers.values())[:5])
+        rejected.append({"error": f"LLM ไม่พบคำสั่งที่ทำได้ ตรวจชื่อครูให้ตรงกับข้อมูล (เช่น {sample}) หรือระบุวัน/คาบให้ชัด", "raw": text})
+    elif not raw:
         rejected.append({"error": "ไม่พบคำสั่งที่ระบบเข้าใจ ลองรูปแบบ: ครูสมศรี ไม่ว่างวันศุกร์ / ครูวิชัย สอนไม่เกิน 4 คาบ / เพิ่มน้ำหนักคาบว่างครู 10", "raw": text})
     return {"mode": mode, "actions": actions, "rejected": rejected}
 
