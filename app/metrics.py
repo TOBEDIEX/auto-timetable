@@ -20,7 +20,7 @@ def compute_metrics(prob: Problem, placements: list[Placement], weights=None) ->
         t_load[c.teacher_id] += pl.length
         t_days[c.teacher_id].add(pl.day)
         for (d, p) in pl.slots():
-            g_occ[(c.group_id, d)].add(p)
+            g_occ[(c.group_id, d)].add(cfg.rank(p))  # rank: the lunch break is not an idle period
 
     rooms = []
     for r in prob.rooms.values():

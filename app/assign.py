@@ -1,0 +1,155 @@
+"""Teacher assignment: when the data lets the engine choose among eligible teachers.
+
+A small CP-SAT model picks one teacher per course so that nobody exceeds their weekly cap
+or the number of blocks they can physically fit into their free time, and the load is as even
+as possible (the evener the load, the more room the timetable solver has). Courses whose
+teacher is given in the data are never changed.
+"""
+from __future__ import annotations
+
+import time
+from collections import defaultdict
+
+from ortools.sat.python import cp_model
+
+from .model import Problem
+
+
+def _free_runs(prob: Problem, t) -> list[list[int]]:
+    """Per day, the lengths of maximal runs of consecutive periods the teacher could teach in."""
+    cfg = prob.config
+    runs = []
+    for d in range(cfg.days):
+        cur, out = 0, []
+        for p in range(cfg.periods):
+            if cfg.is_break(p) or (d, p) in t.unavailable:
+                if cur:
+                    out.append(cur)
+                cur = 0
+            else:
+                cur += 1
+        if cur:
+            out.append(cur)
+        runs.append(out)
+    return runs
+
+
+def _caps(prob: Problem, t):
+    """(weekly period cap, {block length: max number of such blocks that physically fit})."""
+    runs = _free_runs(prob, t)
+    cfg = prob.config
+    slots = sum(sum(r) for r in runs)
+    day_caps = [min(t.max_per_day, sum(r)) for r in runs]
+    cap = min(slots, sum(day_caps))
+    if t.max_per_week:
+        cap = min(cap, t.max_per_week)
+    blocks = {}
+    for L in range(1, cfg.periods + 1):
+        n = 0
+        for d, r in enumerate(runs):
+            n += min(sum(x // L for x in r), t.max_per_day // L)
+        blocks[L] = n
+    return cap, blocks
+
+
+def _lengths(c) -> dict:
+    block = max(1, c.block)
+    full, rest = divmod(c.periods, block)
+    out = defaultdict(int)
+    if full:
+        out[block] += full
+    if rest:
+        out[rest] += 1
+    return out
+
+
+def assign_teachers(prob: Problem, seed: int = 0, time_limit: float = 20.0) -> dict:
+    free = [c for c in prob.courses.values() if c.candidates and (not c.teacher_id or c.auto_teacher)]
+    stats = {"free": len(free), "assigned": 0, "overloaded": 0, "max_util": 0, "status": "NONE", "seconds": 0.0}
+    if not free:
+        return stats
+    t0 = time.time()
+    fixed_courses = [c for c in prob.courses.values() if c.teacher_id and not (c.candidates and c.auto_teacher)]
+    caps = {tid: _caps(prob, t) for tid, t in prob.teachers.items()}
+    fixed_load = defaultdict(int)
+    fixed_blocks = defaultdict(lambda: defaultdict(int))
+    for c in fixed_courses:
+        fixed_load[c.teacher_id] += c.periods
+        for L, n in _lengths(c).items():
+            fixed_blocks[c.teacher_id][L] += n
+
+    m = cp_model.CpModel()
+    w = {}
+    per_teacher = defaultdict(list)
+    for c in free:
+        lens = _lengths(c)
+        opts = []
+        for tid in c.candidates:
+            if tid not in prob.teachers:
+                continue
+            cap, blocks = caps[tid]
+            if all(blocks.get(L, 0) >= n for L, n in lens.items()):  # can this teacher ever fit this course?
+                opts.append(tid)
+        if not opts:  # nobody fits on paper: keep everyone, the overload penalty will sort it out
+            opts = [t for t in c.candidates if t in prob.teachers]
+        if not opts:
+            continue
+        vs = []
+        for tid in opts:
+            v = m.new_bool_var(f"w_{c.id}_{tid}")
+            w[(c.id, tid)] = v
+            vs.append(v)
+            per_teacher[tid].append((c, v, lens))
+        m.add_exactly_one(vs)
+
+    over_terms, util_vars = [], []
+    for tid, items in per_teacher.items():
+        cap, blocks = caps[tid]
+        cap_eff = max(1, cap)
+        load = sum(c.periods * v for c, v, _ in items)
+        base = fixed_load.get(tid, 0)
+        over = m.new_int_var(0, 10000, f"over_{tid}")
+        m.add(load + base <= cap + over)
+        over_terms.append(over)
+        for L in {L for _, _, lens in items for L in lens}:
+            cnt = sum(lens[L] * v for _, v, lens in items if L in lens)
+            over_b = m.new_int_var(0, 10000, f"overb_{tid}_{L}")
+            m.add(cnt + fixed_blocks[tid].get(L, 0) <= blocks.get(L, 0) + over_b)
+            over_terms.append(over_b * 4)
+        util = m.new_int_var(0, 5000, f"util_{tid}")
+        m.add(util * cap_eff >= (load + base) * 1000)
+        util_vars.append(util)
+    peak = m.new_int_var(0, 5000, "peak")
+    for u in util_vars:
+        m.add(peak >= u)
+    m.minimize(100000 * sum(over_terms) + 1000 * peak + sum(util_vars))
+
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = max(3.0, float(time_limit))
+    solver.parameters.random_seed = int(seed)
+    solver.parameters.num_workers = 4
+    status = solver.solve(m)
+    stats["status"] = solver.status_name(status)
+    if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        for c in free:
+            for tid in c.candidates:
+                v = w.get((c.id, tid))
+                if v is not None and solver.value(v):
+                    c.teacher_id = tid
+                    c.auto_teacher = True
+                    stats["assigned"] += 1
+                    break
+        stats["overloaded"] = sum(1 for o in over_terms if solver.value(o) > 0)
+        stats["max_util"] = round(solver.value(peak) / 10)
+    else:  # fall back to the least-loaded eligible teacher, one by one
+        load = defaultdict(int, fixed_load)
+        for c in sorted(free, key=lambda c: -c.periods):
+            cand = [t for t in c.candidates if t in prob.teachers]
+            if not cand:
+                continue
+            tid = min(cand, key=lambda t: load[t] / max(1, caps[t][0]))
+            c.teacher_id, c.auto_teacher = tid, True
+            load[tid] += c.periods
+            stats["assigned"] += 1
+    stats["seconds"] = round(time.time() - t0, 1)
+    return stats

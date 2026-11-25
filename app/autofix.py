@@ -27,7 +27,7 @@ def autofix(prob: Problem, issues: list) -> None:
 
     # --- 1. courses that name no teacher / group: give each a private placeholder -----------------
     for c in prob.courses.values():
-        if not c.teacher_id:
+        if not c.teacher_id and not c.candidates:
             tid = f"ไม่ระบุครู-{c.id}"
             prob.teachers[tid] = Teacher(tid, "(ไม่ระบุครู)", cfg.usable_periods, set(), 0)
             c.teacher_id = tid
@@ -41,7 +41,7 @@ def autofix(prob: Problem, issues: list) -> None:
     # --- 2. references to teachers / groups that do not exist: create them ------------------------
     made_t, made_g = [], []
     for c in prob.courses.values():
-        if c.teacher_id not in prob.teachers:
+        if c.teacher_id and c.teacher_id not in prob.teachers:
             prob.teachers[c.teacher_id] = Teacher(c.teacher_id, c.teacher_id, cfg.usable_periods, set(), 0)
             made_t.append(c.teacher_id)
         if c.group_id not in prob.groups:
@@ -113,7 +113,8 @@ def autofix(prob: Problem, issues: list) -> None:
     # --- 5. teachers: impossible availability / daily caps ------------------------------------------
     load = defaultdict(int)
     for c in prob.courses.values():
-        load[c.teacher_id] += c.periods
+        if c.teacher_id:
+            load[c.teacher_id] += c.periods
     raised, cleared = [], []
     for tid, t in prob.teachers.items():
         n = load.get(tid, 0)

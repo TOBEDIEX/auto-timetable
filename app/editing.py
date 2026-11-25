@@ -47,7 +47,7 @@ def check_move(prob: Problem, placements: list[Placement], pl: Placement, day: i
     if t_day[(t.id, day)] + pl.length > t.max_per_day:
         errs.append(f"ครู {t.name} จะสอนเกิน {t.max_per_day} คาบในวัน{DAY_SHORT[day]}")
     cand = [r for r in sorted(prob.compatible_rooms(c), key=lambda r: (r.capacity, r.id))
-            if all((r.id, d, p) not in r_busy for d, p in slots)]
+            if all((r.id, d, p) not in r_busy and (d, p) not in r.unavailable for d, p in slots)]
     if room_id:
         cand = [r for r in cand if r.id == room_id]
     if not cand:

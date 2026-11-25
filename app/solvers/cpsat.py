@@ -33,6 +33,7 @@ class Fixed:
         self.t_busy: set = set()   # (teacher_id, day, period)
         self.r_busy: set = set()   # (room_id, day, period)
         self.t_day: dict = defaultdict(int)  # (teacher_id, day) -> periods already taught
+        self.t_week: dict = defaultdict(int)  # teacher_id -> periods already taught this week
 
     def add(self, prob, pl):
         c = prob.courses[pl.course_id]
@@ -40,9 +41,10 @@ class Fixed:
             self.t_busy.add((c.teacher_id, d, p))
             self.r_busy.add((pl.room_id, d, p))
         self.t_day[(c.teacher_id, pl.day)] += pl.length
+        self.t_week[c.teacher_id] += pl.length
 
 
-BATCH_UNITS = 900  # above this many blocks the problem is solved group-batch by group-batch
+MAX_VARS = 60_000  # above this many start-time variables the problem is solved group-batch by group-batch
 
 
 class _Progress(cp_model.CpSolverSolutionCallback):
@@ -185,11 +187,16 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
             if len(lits) > cap_rooms:
                 m.add(sum(lits) <= cap_rooms)
 
+    tweek = defaultdict(list)
     for (tid, d), terms in tday.items():
         cap = prob.teachers[tid].max_per_day - fixed.t_day.get((tid, d), 0)
         if sum(l for l, _ in terms) > cap:
             m.add(sum(l * v for l, v in terms) <= cap)
-
+        tweek[tid].extend(terms)
+    for tid, terms in tweek.items():  # weekly cap
+        wk = prob.teachers[tid].max_per_week
+        if wk is not None and sum(l for l, _ in terms) > wk - fixed.t_week.get(tid, 0):
+            m.add(sum(l * v for l, v in terms) <= wk - fixed.t_week.get(tid, 0))
     penalties = []
     if soft:
         for (cid, d), vs in cday.items():
@@ -313,6 +320,10 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
         for key, val in (a_vals or {}).items():
             B.m.add_hint(B.x[key], val)
         remaining = float(time_limit) - (time.time() - started)
+        if a_len == A.total_len:
+            # everything is placed already: polishing the soft terms gets a budget proportional to the
+            # time it took to place, instead of burning the whole limit
+            remaining = min(remaining, max(8.0, 1.5 * (time.time() - started)))
         solverB, stB = _run(B, remaining, seed, workers, cancel, t0, progress, "B")
         notes.append(f"B={solverB.status_name(stB)} ({time.time() - started:.1f}s)")
         if stB in ok:
@@ -397,7 +408,7 @@ def _batches(prob: Problem, units, limit: int):
 
 def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights: Optional[dict] = None,
                 deterministic: bool = False, hint: Optional[list[Placement]] = None, cancel=None,
-                batch_units: int = BATCH_UNITS) -> SolveResult:
+                batch_units: Optional[int] = None) -> SolveResult:
     t0 = time.time()
     w = {**DEFAULT_WEIGHTS, **(weights or {})}
     workers = 1 if deterministic else max(1, min(8, os.cpu_count() or 1))
@@ -405,11 +416,21 @@ def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights:
     opts = build_options(prob, units)
     progress: list = []
     fixed = Fixed()
+    for r in prob.rooms.values():  # rooms that are out of service at some times
+        for (d, p) in r.unavailable:
+            fixed.r_busy.add((r.id, d, p))
     all_timed, all_unplaced, notes = [], [], [f"workers={workers} seed={seed} blocks={len(units)}"]
     statuses = []
     a_opt: list = []
 
-    groups =_batches(prob, units, batch_units) if len(units) > batch_units else [units]
+    # Split into batches only when the single model would be too big (counted in start-time variables,
+    # which is what really drives memory/time), not by block count.
+    total_vars = sum(len(opts[u.uid].times) for u in units)
+    if batch_units is None:
+        limit = max(300, int(len(units) * MAX_VARS / total_vars)) if total_vars > MAX_VARS else None
+    else:
+        limit = batch_units if len(units) > batch_units else None
+    groups = _batches(prob, units, limit) if limit else [units]
     batched = len(groups) > 1
     if batched:
         notes.append(f"ข้อมูลใหญ่ ({len(units)} บล็อก): แบ่งจัดเป็น {len(groups)} ชุดตามกลุ่มเรียน แล้วต่อกัน")

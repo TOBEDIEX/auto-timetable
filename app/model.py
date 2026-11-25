@@ -77,6 +77,8 @@ class Teacher:
     max_per_day: int = 6
     unavailable: set = field(default_factory=set)  # {(day, period)}
     row: int = 0
+    max_per_week: Optional[int] = None  # None = no weekly cap
+    dept: str = ""
 
 
 @dataclass
@@ -86,6 +88,8 @@ class Room:
     capacity: int
     type: str = "ทั่วไป"
     row: int = 0
+    unavailable: set = field(default_factory=set)  # {(day, period)} the room cannot be used
+    dept: str = ""
 
 
 @dataclass
@@ -112,6 +116,9 @@ class Course:
     room_type: str = "ทั่วไป"
     block: int = 1  # consecutive periods per session
     row: int = 0
+    code: str = ""  # catalogue code shown on the timetable (id may be a plan-row id)
+    candidates: list = field(default_factory=list)  # eligible teacher ids when the teacher is left for the engine to choose
+    auto_teacher: bool = False  # teacher_id was chosen by the engine, not given in the data
 
 
 @dataclass
@@ -152,6 +159,8 @@ class Problem:
     groups: dict = field(default_factory=dict)
     courses: dict = field(default_factory=dict)
     students: dict = field(default_factory=dict)
+    weights_hint: dict = field(default_factory=dict)  # soft-rule weights found in the input file
+    notes: list = field(default_factory=list)  # things the importer noticed but could not model
 
     def units(self) -> list[Unit]:
         out: list[Unit] = []
@@ -180,19 +189,45 @@ class Problem:
             "periods_per_day": self.config.periods,
         }
 
-    # -- (de)serialisation -------------------------------------------------
+    # -- (de)serialisation (exact round trip, used to persist state) --------
     def to_dict(self) -> dict:
-        def tj(t: Teacher):
-            return {"id": t.id, "name": t.name, "max_per_day": t.max_per_day,
-                    "unavailable": sorted([list(x) for x in t.unavailable])}
+        slots = lambda s: sorted([list(x) for x in s])
         return {
             "config": {"days": self.config.days, "periods": self.config.periods,
                        "break_after": self.config.break_after, "period_times": self.config.period_times,
                        "start": self.config.start, "minutes": self.config.minutes},
-            "teachers": [tj(t) for t in self.teachers.values()],
-            "rooms": [{"id": r.id, "name": r.name, "capacity": r.capacity, "type": r.type} for r in self.rooms.values()],
-            "groups": [{"id": g.id, "name": g.name, "size": g.size} for g in self.groups.values()],
+            "teachers": [{"id": t.id, "name": t.name, "max_per_day": t.max_per_day, "unavailable": slots(t.unavailable),
+                          "max_per_week": t.max_per_week, "dept": t.dept} for t in self.teachers.values()],
+            "rooms": [{"id": r.id, "name": r.name, "capacity": r.capacity, "type": r.type,
+                       "unavailable": slots(r.unavailable), "dept": r.dept} for r in self.rooms.values()],
+            "groups": [{"id": g.id, "name": g.name, "size": g.size, "relax_to": g.relax_to} for g in self.groups.values()],
             "courses": [{"id": c.id, "subject": c.subject, "group_id": c.group_id, "teacher_id": c.teacher_id,
-                         "periods": c.periods, "room_type": c.room_type, "block": c.block} for c in self.courses.values()],
+                         "periods": c.periods, "room_type": c.room_type, "block": c.block, "code": c.code,
+                         "candidates": list(c.candidates), "auto_teacher": c.auto_teacher} for c in self.courses.values()],
             "students": [{"id": s.id, "name": s.name, "group_id": s.group_id} for s in self.students.values()],
+            "weights_hint": self.weights_hint, "notes": self.notes,
         }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Problem":
+        c = d.get("config", {})
+        cfg = Config(days=c.get("days", 5), periods=c.get("periods", 12), break_after=list(c.get("break_after", [5])),
+                     start=c.get("start", "08:00"), minutes=c.get("minutes", 60), period_times=c.get("period_times"))
+        p = cls(config=cfg)
+        sl = lambda xs: {tuple(x) for x in xs or []}
+        for t in d.get("teachers", []):
+            p.teachers[t["id"]] = Teacher(t["id"], t["name"], t.get("max_per_day", 6), sl(t.get("unavailable")), 0,
+                                          t.get("max_per_week"), t.get("dept", ""))
+        for r in d.get("rooms", []):
+            p.rooms[r["id"]] = Room(r["id"], r["name"], r["capacity"], r.get("type", "ทั่วไป"), 0, sl(r.get("unavailable")), r.get("dept", ""))
+        for g in d.get("groups", []):
+            p.groups[g["id"]] = Group(g["id"], g["name"], g["size"], 0, g.get("relax_to"))
+        for x in d.get("courses", []):
+            p.courses[x["id"]] = Course(x["id"], x["subject"], x["group_id"], x["teacher_id"], x["periods"],
+                                        x.get("room_type", "ทั่วไป"), x.get("block", 1), 0, x.get("code", ""),
+                                        list(x.get("candidates", [])), x.get("auto_teacher", False))
+        for s in d.get("students", []):
+            p.students[s["id"]] = Student(s["id"], s["name"], s["group_id"])
+        p.weights_hint = dict(d.get("weights_hint", {}))
+        p.notes = list(d.get("notes", []))
+        return p

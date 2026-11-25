@@ -68,9 +68,7 @@ S = State()
 
 
 def _problem_from_dict(doc: dict) -> Problem:
-    data = json.dumps(doc).encode()
-    prob, _ = loader.load_json(data, "state.json")
-    return prob
+    return Problem.from_dict(doc)
 
 
 def save_state():
@@ -368,6 +366,7 @@ def _fix_groups(issues: list) -> dict:
 def _adopt(prob: Problem, issues: list, source: str) -> dict:
     with S.lock:
         S.problem = prob
+        S.weights = {**DEFAULT_WEIGHTS, **prob.weights_hint}  # weights stated in the file win over defaults
         S.fix_log = _fix_groups(issues)
         S.fix_log["source"] = source
         S.runs.clear()

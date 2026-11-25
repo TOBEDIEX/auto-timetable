@@ -152,6 +152,20 @@ ul.rules .grow{flex:1;min-width:0}.rules input[type=range]{width:100%;padding:0;
 .explain{white-space:pre-wrap;font-family:inherit;font-size:13px;color:var(--muted);margin:8px 0 0}
 .toast{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:16px;background:var(--fg);color:var(--bg);padding:10px 14px;border-radius:6px;z-index:30;max-width:360px}
 
+/* manual page */
+.manual{max-width:980px}
+.manual .cardbody{line-height:1.7}
+.manual ol,.manual ul{margin:6px 0 6px;padding-left:22px}
+.manual li{margin:3px 0}
+.manual p{margin:6px 0}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.toc a{background:var(--accent-soft);color:var(--accent);border-radius:99px;padding:4px 12px;text-decoration:none;font-size:13px}
+.kv{margin:8px 0}
+.kv th{background:var(--accent-soft);color:var(--fg);font-weight:700}
+.kv td,.kv th{white-space:normal;vertical-align:top}
+.kv td:first-child{width:32%;font-weight:500}
+.manual .card{scroll-margin-top:70px}
+
 /* narrow screens: sidebar becomes a drawer */
 @media (max-width:860px){
   #burger{display:block}

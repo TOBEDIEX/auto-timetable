@@ -488,9 +488,9 @@ def _table_from_name(name: str) -> Optional[str]:
 
 def _add_grid(raw: dict, label: str, name_hint: str, grid: list[list], issues: list[Issue]) -> None:
     grid = [[_cellstr(c) for c in r] for r in grid]
-    grid = [r for r in grid if any(r)] if len(grid) > 2000000 else grid
     if not grid:
         return
+    raw.setdefault("_grids", []).append((label, grid))
     table = _table_from_name(name_hint) or detect_table(grid)
     if table is None:
         raw.setdefault("_unknown", []).append((label, grid))
@@ -545,6 +545,24 @@ def auto_load(files: list[tuple[str, bytes]]):
         if i.level == "error":
             i.level, i.kind = "warn", "unreadable_file"
     unknown = raw.pop("_unknown", [])
+    grids = raw.pop("_grids", [])
+    rel = None
+    try:
+        from . import relational
+        rel = relational.build(grids) if grids else None
+    except Exception as e:  # never let the specialised importer break the generic one
+        read_issues.append(Issue("warn", "relational", 0, f"อ่านแบบหลายชีตเชื่อมกันไม่สำเร็จ ({type(e).__name__}) ใช้แบบทั่วไปแทน", "", "relational_failed"))
+    if rel is not None:
+        prob, issues = rel
+        prob.config = prob.config
+        autofix(prob, issues)
+        from .assign import assign_teachers
+        st = assign_teachers(prob, seed=0)
+        if st["free"]:
+            issues.append(Issue("fix", "ครูที่สอนได้", 0,
+                                f"เลือกครูให้ {st['assigned']}/{st['free']} รายวิชา ภาระสูงสุด {st['max_util']}% ของเพดาน"
+                                + (f" · เกินเพดาน {st['overloaded']} จุด" if st["overloaded"] else ""), "", "teacher_assigned"))
+        return prob, [i for i in read_issues if i.kind == "unreadable_file"] + issues
     if "courses" not in raw and unknown:
         # last resort: the biggest sheet we could not classify is probably the course list,
         # but only if it looks like a table (several columns and rows), never for stray text

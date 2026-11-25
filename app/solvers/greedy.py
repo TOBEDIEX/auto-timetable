@@ -17,6 +17,10 @@ def solve_greedy(prob: Problem, seed: int = 0, cancel=None) -> SolveResult:
     order = sorted(units, key=lambda u: (len(opts[u.uid]), -u.length, u.uid))
 
     t_busy, g_busy, r_busy = set(), set(), set()
+    for r_ in prob.rooms.values():
+        for (d_, p_) in r_.unavailable:
+            r_busy.add((r_.id, d_, p_))
+    t_week = defaultdict(int)
     t_day = defaultdict(int)
     placements, unplaced = [], []
     for u in order:
@@ -27,6 +31,8 @@ def solve_greedy(prob: Problem, seed: int = 0, cancel=None) -> SolveResult:
         t = prob.teachers[c.teacher_id]
         times = list(opts[u.uid].times)
         rng.shuffle(times)
+        if t.max_per_week is not None and t_week[t.id] + u.length > t.max_per_week:
+            times = []
         done = False
         for (d, s) in times:
             slots = [(d, s + i) for i in range(u.length)]
@@ -40,6 +46,7 @@ def solve_greedy(prob: Problem, seed: int = 0, cancel=None) -> SolveResult:
             for x in slots:
                 t_busy.add((t.id, *x)); g_busy.add((c.group_id, *x)); r_busy.add((room, *x))
             t_day[(t.id, d)] += u.length
+            t_week[t.id] += u.length
             placements.append(Placement(c.id, u.index, d, s, u.length, room))
             done = True
             break

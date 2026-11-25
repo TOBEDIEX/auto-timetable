@@ -37,13 +37,16 @@ $("#loginform").addEventListener("submit", async (e) => {
 $("#logout").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); location.reload(); });
 $("#burger").addEventListener("click", () => $("#side").classList.toggle("open"));
 
-const PAGES = { overview: "ภาพรวม", schedule: "จัดตารางเรียน" };
+const PAGES = { overview: "ภาพรวม", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน" };
 function route() {
-  const id = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : "overview";
+  const h = location.hash.slice(1);
+  const id = h.startsWith("manual") ? "manual" : (PAGES[h] ? h : "overview");   // "#manual-3" = a section of the manual
   Object.keys(PAGES).forEach((p) => { $("#" + p).hidden = p !== id; });
   $$("#nav a").forEach((a) => (a.dataset.t === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   $("#pagetitle").textContent = PAGES[id]; $("#side").classList.remove("open");
-  if (id === "overview") loadOverview(); else loadSchedule();
+  if (id === "overview") loadOverview(); else if (id === "schedule") loadSchedule();
+  else if (h.startsWith("manual-")) { const el = document.getElementById(h); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }
+  else window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
 

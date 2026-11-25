@@ -34,7 +34,7 @@ def grid(prob: Problem, placements: list[Placement], view: str, ent_id: str) -> 
             continue
         c = prob.courses[pl.course_id]
         info = {
-            "course_id": c.id, "code": c.id, "subject": c.subject,
+            "course_id": c.id, "code": c.code or c.id, "subject": c.subject,
             "group": prob.groups[c.group_id].name, "teacher": prob.teachers[c.teacher_id].name,
             "room": prob.rooms[pl.room_id].name, "start": pl.start, "length": pl.length, "index": pl.index,
         }
