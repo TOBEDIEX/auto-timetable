@@ -45,6 +45,7 @@ class Fixed:
         self.t_week[c.teacher_id] += pl.length
 
 
+LONG_RUN_MAX_UNITS = 400  # above this the long-run term only competes with gaps/late for polish time (measured), so it is off
 KEEP_WEIGHT = 15  # cost of moving one block away from the earlier timetable: a block moves only if that saves more than this
 MAX_VARS = 60_000  # above this many start-time variables the problem is solved group-batch by group-batch
 B_MIN_SECONDS = 8.0  # soft-polish budget once everything is placed: at least this ...
@@ -476,6 +477,8 @@ def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights:
     w = {**DEFAULT_WEIGHTS, **(weights or {})}
     workers = 1 if deterministic else max(1, min(8, os.cpu_count() or 1))
     units = prob.units()
+    if len(units) > LONG_RUN_MAX_UNITS and "long_run" not in (weights or {}):
+        w["long_run"] = 0
     opts = build_options(prob, units)
     progress: list = []
     fixed = Fixed()

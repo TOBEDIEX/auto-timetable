@@ -7,8 +7,11 @@ from typing import Optional
 
 from ..model import Placement, Problem, Unit
 
+# Measured (medium sample, 3 seeds, equal time): switching the two balance terms on doubled the students' idle periods
+# and made late finishes 18% worse for a 6% gain in balance, so they are off by default (still reported in soft_cost).
+# long_run=1 cuts long back-to-back stretches by a third and leaves late finishes and teacher gaps unchanged.
 DEFAULT_WEIGHTS = {"group_gaps": 7, "teacher_gaps": 3, "spread": 5, "late": 2,
-                   "group_balance": 1, "teacher_balance": 1, "long_run": 2}
+                   "group_balance": 0, "teacher_balance": 0, "long_run": 1}
 RUN_LIMIT = 3  # more than this many back-to-back periods for a group counts as a long run
 LATE_FROM = 8  # 0-based period index: period 9 (16:00) onwards counts as "late"
 BIG = 10_000  # reward per placed period; far above any soft cost

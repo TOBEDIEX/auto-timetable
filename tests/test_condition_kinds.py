@@ -153,3 +153,11 @@ def test_guide_slides_are_listed_in_natural_order(tmp_path, monkeypatch):
     assert c.post("/api/login", json={"username": "student", "password": "student1234"}).status_code == 200
     names = [x["src"].split("/")[-1].split("?")[0] for x in c.get("/api/guide").json()]
     assert names == ["guide-1.webp", "guide-2.png", "guide-10.png"]
+
+
+def test_defaults_keep_main_soft_terms_and_switch_long_run_off_for_big_data():
+    from app.solvers import cpsat
+    from app.solvers.common import DEFAULT_WEIGHTS
+    assert DEFAULT_WEIGHTS["group_balance"] == 0 and DEFAULT_WEIGHTS["teacher_balance"] == 0 and DEFAULT_WEIGHTS["long_run"] == 1
+    assert DEFAULT_WEIGHTS["group_gaps"] > 0 and DEFAULT_WEIGHTS["late"] > 0
+    assert cpsat.LONG_RUN_MAX_UNITS == 400
