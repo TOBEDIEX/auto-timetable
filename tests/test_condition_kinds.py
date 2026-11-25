@@ -136,3 +136,20 @@ def test_room_assignment_fallback_with_closed_rooms_does_not_crash():
     busy0 = {(r.id, 0, 0) for r in prob.rooms.values()}  # every room closed Monday period 1
     assign, failed = assign_rooms(prob, [(u, 0, 0)], busy0=busy0)
     assert assign == {} and failed == [u.uid]
+
+
+def test_guide_slides_are_listed_in_natural_order(tmp_path, monkeypatch):
+    import os, tempfile
+    os.environ.setdefault("TT_DATA_DIR", tempfile.mkdtemp())
+    from fastapi.testclient import TestClient
+    from app import main
+    d = tmp_path / "guide"
+    d.mkdir()
+    for n in ("guide-10.png", "guide-2.png", "guide-1.webp", "notes.txt"):
+        (d / n).write_bytes(b"x")
+    monkeypatch.setattr(main, "STATIC", tmp_path)
+    c = TestClient(main.app)
+    assert c.get("/api/guide").status_code == 401
+    assert c.post("/api/login", json={"username": "student", "password": "student1234"}).status_code == 200
+    names = [x["src"].split("/")[-1].split("?")[0] for x in c.get("/api/guide").json()]
+    assert names == ["guide-1.webp", "guide-2.png", "guide-10.png"]

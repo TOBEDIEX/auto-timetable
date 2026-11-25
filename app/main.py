@@ -722,6 +722,16 @@ async def export(fmt: str, view: str = "group", id: str = "", _: dict = Depends(
     raise HTTPException(404)
 
 
+@app.get("/api/guide")
+async def guide_images(_: dict = Depends(user)):
+    """Picture guide slides: every image in app/static/guide, in natural file-name order (guide-1, guide-2, ... guide-10)."""
+    import re
+    d = STATIC / "guide"
+    files = [p for p in d.glob("*") if p.suffix.lower() in (".webp", ".png", ".jpg", ".jpeg", ".gif", ".svg")] if d.is_dir() else []
+    files.sort(key=lambda p: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", p.name)])
+    return [{"src": f"/static/guide/{p.name}?v={int(p.stat().st_mtime)}"} for p in files]
+
+
 @app.get("/healthz")
 async def healthz():
     return {"ok": True}

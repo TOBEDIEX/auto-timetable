@@ -71,6 +71,7 @@ async function boot() {
   $$(".admin-only").forEach((e) => { e.hidden = me.role !== "admin"; });
   loadRules(); loadLlm(); loadConditions();
   route();
+  loadGuide();
 }
 
 /* ---------- overview ---------- */
@@ -423,6 +424,44 @@ function renderTests(rep) {
   apply(on);
   btn.addEventListener("click", () => { on = !on; apply(on); try { localStorage.setItem("tt_big", on ? "1" : "0"); } catch { /* ignore */ } });
 })();
+
+/* ---------- picture guide: opens on entry (unless switched off), from the ? button, and sits in the manual ---------- */
+let guideSlides = [], gi = 0;
+function showSlide(i) {
+  gi = Math.max(0, Math.min(guideSlides.length - 1, i));
+  $("#gimg").src = guideSlides[gi]; $("#gimg").alt = `คู่มือแบบภาพ ภาพที่ ${gi + 1} จาก ${guideSlides.length}`;
+  $("#gcount").textContent = `${gi + 1} / ${guideSlides.length}`;
+  $("#gprev").disabled = gi === 0;
+  const last = gi === guideSlides.length - 1;
+  $("#gnext").textContent = last ? "เริ่มใช้งาน ✓" : "ถัดไป ▶";
+}
+function openGuide() {
+  if (!guideSlides.length) return;
+  const d = $("#guide"); if (!d.open) d.showModal();
+  showSlide(0);
+}
+function closeGuide() {
+  try { localStorage.setItem("tt_guide_off", $("#gskip").checked ? "1" : "0"); } catch { /* ignore */ }
+  const d = $("#guide"); if (d.open) d.close();
+}
+async function loadGuide() {
+  let list = []; try { list = await api("/api/guide"); } catch { return; }
+  guideSlides = list.map((x) => x.src);
+  if (!guideSlides.length) return;
+  $("#guidebtn").hidden = false; $("#manual-pics").hidden = false;
+  $("#gallery").innerHTML = guideSlides.map((s, i) => `<img src="${esc(s)}" alt="คู่มือแบบภาพ ภาพที่ ${i + 1}" loading="lazy">`).join("");
+  let off = false; try { off = localStorage.getItem("tt_guide_off") === "1"; } catch { /* ignore */ }
+  $("#gskip").checked = off;
+  if (!off && typeof HTMLDialogElement === "function") openGuide();
+}
+$("#guidebtn").addEventListener("click", openGuide);
+$("#gopen").addEventListener("click", openGuide);
+$("#gclose").addEventListener("click", closeGuide);
+$("#gprev").addEventListener("click", () => showSlide(gi - 1));
+$("#gnext").addEventListener("click", () => { if (gi >= guideSlides.length - 1) closeGuide(); else showSlide(gi + 1); });
+$("#gskip").addEventListener("change", () => { try { localStorage.setItem("tt_guide_off", $("#gskip").checked ? "1" : "0"); } catch { /* ignore */ } });
+$("#guide").addEventListener("click", (e) => { if (e.target === $("#guide")) closeGuide(); });   // click on the dim backdrop
+$("#guide").addEventListener("keydown", (e) => { if (e.key === "ArrowRight") showSlide(gi + 1); else if (e.key === "ArrowLeft") showSlide(gi - 1); });
 
 /* ---------- conditions: accept -> re-schedule automatically -> show what changed ---------- */
 let busyRegen = false;
