@@ -61,6 +61,7 @@ class State:
         self.fix_log: dict = {"total": 0, "groups": []}
         self.stats = {"runs": 0, "errors": 0, "seconds": []}  # session counters shown in the test summary
         self.file_report: list = []  # step 2: what each uploaded file is
+        self.findings: list = []     # steps 2-3: cross-file problems and feasibility
         self.conditions: list[dict] = []  # conditions the admin added by chat; each can be undone
 
     def current_run(self) -> Optional[RunResult]:
@@ -407,7 +408,7 @@ def _job_choice(method: str, quality: str) -> tuple[str, str]:
 
 
 def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", quality: str = "normal", start: bool = True,
-           files: Optional[list] = None) -> dict:
+           files: Optional[list] = None, findings: Optional[list] = None) -> dict:
     with S.lock:
         S.problem = prob
         S.weights = {**DEFAULT_WEIGHTS, **prob.weights_hint}  # weights stated in the file win over defaults
@@ -418,12 +419,13 @@ def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", qual
         S.undo.clear()
         S.conditions = []
         S.file_report = files or []
+        S.findings = findings or []
         S.pending = None
     save_state()
     # start=False: the data is loaded and the admin may add conditions first; the timetable is generated on request
     job_id = _start_job(method, 42, auto_time_limit(prob, quality), False, replace=True, quick=(quality == "fast")) if start else None
     return {"job_id": job_id, "summary": prob.summary(), "fixes": S.fix_log, "files": S.file_report,
-            "merge": filecheck.merge_summary(prob, S.file_report)}
+            "findings": S.findings, "merge": filecheck.merge_summary(prob, S.file_report)}
 
 
 @app.post("/api/auto/import")
@@ -442,7 +444,7 @@ async def auto_import(files: list[UploadFile] = File(...), method: str = Form("c
         raise HTTPException(422, "อ่านรายวิชาจากไฟล์นี้ไม่ได้เลย (ไม่พบตารางที่มีรหัสวิชา/ครู/กลุ่ม/จำนวนคาบ) ลองส่งไฟล์ที่มีรายวิชา")
     method, quality = _job_choice(method, quality)
     report = filecheck.check_files(data) + [{"file": zn, "kind": "ไฟล์ zip", "rows": 0, "status": "warn", "notes": [msg], "size": 0} for zn, msg in zip_notes]
-    return _adopt(prob, issues, ", ".join(n for n, _ in data), method, quality, start, report)
+    return _adopt(prob, issues, ", ".join(n for n, _ in data), method, quality, start, report, filecheck.crosscheck(data, prob))
 
 
 @app.get("/api/auto/sample/{size}")
@@ -451,7 +453,8 @@ async def auto_sample(size: str, method: str = "cpsat", quality: str = "normal",
         raise HTTPException(404, "ไม่มีชุดตัวอย่างนี้")
     prob, issues = loader.auto_load(sample.sample_files(size))
     method, quality = _job_choice(method, quality)
-    return _adopt(prob, issues, f"ตัวอย่าง {size}", method, quality, start, filecheck.check_files(sample.sample_files(size)))
+    sfiles = sample.sample_files(size)
+    return _adopt(prob, issues, f"ตัวอย่าง {size}", method, quality, start, filecheck.check_files(sfiles), filecheck.crosscheck(sfiles, prob))
 
 
 @app.get("/api/prep")
@@ -459,7 +462,8 @@ async def prep(_: dict = Depends(admin)):
     """Steps 2 and 3 of the flow: what each file is, and what they became once merged."""
     if not S.problem:
         raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
-    return {"files": S.file_report, "merge": filecheck.merge_summary(S.problem, S.file_report), "fixes": S.fix_log,
+    return {"files": S.file_report, "findings": S.findings or filecheck.feasibility(S.problem),
+            "merge": filecheck.merge_summary(S.problem, S.file_report), "fixes": S.fix_log,
             "summary": S.problem.summary()}
 
 

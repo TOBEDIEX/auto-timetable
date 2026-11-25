@@ -28,8 +28,14 @@ def _hinted(t, grid, fname):
     return t
 
 
-def _entry(name, kind, rows, status="ok", notes=None, size=0):
-    return {"file": name, "kind": kind, "rows": rows, "status": status, "notes": notes or [], "size": size}
+def _pv(grid):
+    """First rows of a table, for the 'look before processing' preview."""
+    cell = lambda v: ("" if v is None else str(v))[:40]
+    return {"headers": [cell(c) for c in (grid[0] if grid else [])][:8], "rows": [[cell(c) for c in r][:8] for r in grid[1:6]]}
+
+
+def _entry(name, kind, rows, status="ok", notes=None, size=0, preview=None):
+    return {"file": name, "kind": kind, "rows": rows, "status": status, "notes": notes or [], "size": size, "preview": preview}
 
 
 def _grid_notes(grid, dup_check: bool = True) -> tuple[int, list[str]]:
@@ -65,7 +71,7 @@ def check_files(files: list[tuple[str, bytes]]) -> list[dict]:
                 if best:
                     grid = [headers] + rows
                     n, notes = _grid_notes(grid, dup_check=best not in ("teach", "register", "timeslot"))
-                    out.append(_entry(fname, OFFICIAL_TH[best], n, "ok" if n else "error", notes or ([] if n else ["ไฟล์ไม่มีข้อมูล"]), size))
+                    out.append(_entry(fname, OFFICIAL_TH[best], n, "ok" if n else "error", notes or ([] if n else ["ไฟล์ไม่มีข้อมูล"]), size, _pv(grid)))
                     continue
                 grid = loader.read_csv_grid(data)
                 t = _hinted(loader.detect_table(grid), grid, fname)
@@ -73,9 +79,9 @@ def check_files(files: list[tuple[str, bytes]]) -> list[dict]:
                 if not grid or n == 0:
                     out.append(_entry(fname, "ไฟล์ว่าง", 0, "error", ["ไม่พบข้อมูลในไฟล์"], size))
                 elif t:
-                    out.append(_entry(fname, ROLE_TH[t], n, "ok", notes, size))
+                    out.append(_entry(fname, ROLE_TH[t], n, "ok", notes, size, _pv(grid)))
                 else:
-                    out.append(_entry(fname, "ไม่ทราบชนิด", n, "warn", ["ระบบเดาชนิดตารางจากหัวคอลัมน์ไม่ได้ จะลองใช้เป็นรายวิชา"], size))
+                    out.append(_entry(fname, "ไม่ทราบชนิด", n, "warn", ["ระบบเดาชนิดตารางจากหัวคอลัมน์ไม่ได้ จะลองใช้เป็นรายวิชา"], size, _pv(grid)))
             elif low.endswith(".xlsx") or low.endswith(".xlsm"):
                 import openpyxl
                 wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
@@ -91,9 +97,9 @@ def check_files(files: list[tuple[str, bytes]]) -> list[dict]:
                     if n == 0:
                         out.append(_entry(name, "ชีตว่าง", 0, "warn", ["ไม่มีข้อมูลในชีตนี้ (ข้าม)"], size))
                     elif t:
-                        out.append(_entry(name, ROLE_TH[t], n, "ok", notes, size))
+                        out.append(_entry(name, ROLE_TH[t], n, "ok", notes, size, _pv(grid[loader.find_header_row(t, grid):])))
                     else:
-                        out.append(_entry(name, "ไม่ทราบชนิด", n, "warn", ["ระบบเดาชนิดตารางจากหัวคอลัมน์ไม่ได้"], size))
+                        out.append(_entry(name, "ไม่ทราบชนิด", n, "warn", ["ระบบเดาชนิดตารางจากหัวคอลัมน์ไม่ได้"], size, _pv(grid)))
             elif low.endswith(".json"):
                 doc = json.loads(loader._decode(data))
                 keys = [k for k in ("teachers", "rooms", "groups", "courses", "students") if isinstance(doc, dict) and doc.get(k)]
@@ -113,3 +119,152 @@ def merge_summary(prob, files_report: list[dict]) -> dict:
     return {"counts": {"groups": s["groups"], "courses": s["courses"], "teachers": s["teachers"], "rooms": s["rooms"],
                        "periods_total": s["periods_total"], "days": s["days"], "periods_per_day": s["periods_per_day"]},
             "tables": kinds, "format": "7 ไฟล์ตามรูปแบบกรรมการ" if prob.source_format == "official" else "ไฟล์ทั่วไป / หลายชีต"}
+
+
+# ---------------------------------------------------------------- cross-file checks (step 2) and feasibility (step 3)
+def _finding(level, stage, file, message, fix=""):
+    return {"level": level, "stage": stage, "file": file, "message": message, "fix": fix}
+
+
+def _ids(found, key, col):
+    if key not in found:
+        return None
+    h, rows, _fn = found[key]
+    i = official._col(h, col)
+    return None if i is None else {str(r[i]).strip() for r in rows if i < len(r) and str(r[i]).strip()}
+
+
+def _sample(items, n=3):
+    items = sorted(items)
+    return ", ".join(items[:n]) + (f" และอีก {len(items) - n}" if len(items) > n else "")
+
+
+def crosscheck(files: list[tuple[str, bytes]], prob) -> list[dict]:
+    """Relations between files (official 7-file format) plus a feasibility check on the merged data.
+    Nothing here changes the data; the importer already repairs what it can, this says what it found and what happens next."""
+    out: list[dict] = []
+    found = official.classify(files)
+    if found is not None:
+        teachers, rooms = _ids(found, "teacher", "teacher_id"), _ids(found, "room", "room_id")
+        groups, subjects = _ids(found, "student_group", "group_id"), _ids(found, "subject", "subject_id")
+
+        def link(key, a_col, a_ids, a_label, b_col, b_ids, b_label):
+            h, rows, fn = found[key]
+            ia, ib = official._col(h, a_col), official._col(h, b_col)
+            if ia is None or ib is None:
+                return
+            seen, dup, bad_a, bad_b = set(), 0, set(), set()
+            for r in rows:
+                if max(ia, ib) >= len(r):
+                    continue
+                a, b = str(r[ia]).strip(), str(r[ib]).strip()
+                if not a or not b:
+                    continue
+                if (a, b) in seen:
+                    dup += 1
+                seen.add((a, b))
+                if a_ids is not None and a not in a_ids:
+                    bad_a.add(a)
+                if b_ids is not None and b not in b_ids:
+                    bad_b.add(b)
+            if dup:
+                out.append(_finding("warn", 2, fn, f"มีแถวซ้ำ {dup} แถว (คู่ {a_col}+{b_col} เดียวกัน)", "นับเป็นรายการเดียว"))
+            if bad_a:
+                out.append(_finding("warn", 2, fn, f"{a_col} ไม่มีใน {a_label}: {_sample(bad_a)}", "แถวเหล่านี้ถูกข้าม" if key == "teach" else "ระบบสร้างรายการให้เอง"))
+            if bad_b:
+                out.append(_finding("warn", 2, fn, f"{b_col} ไม่มีใน {b_label}: {_sample(bad_b)}", "แถวเหล่านี้ถูกข้าม"))
+
+        link("register", "group_id", groups, "student_group.csv", "subject_id", subjects, "subject.csv")
+        link("teach", "teacher_id", teachers, "teacher.csv", "subject_id", subjects, "subject.csv")
+
+        # subjects that are registered but nobody may teach
+        h, rows, _ = found["register"]
+        i_s = official._col(h, "subject_id")
+        registered = {str(r[i_s]).strip() for r in rows if i_s is not None and i_s < len(r) and str(r[i_s]).strip()}
+        h, rows, _ = found["teach"]
+        i_s = official._col(h, "subject_id")
+        taught = {str(r[i_s]).strip() for r in rows if i_s is not None and i_s < len(r) and str(r[i_s]).strip()}
+        orphan = registered - taught
+        if orphan:
+            out.append(_finding("error", 2, "teach.csv", f"{len(orphan)} วิชาที่มีกลุ่มลงทะเบียน แต่ไม่มีครูที่สอนได้: {_sample(orphan)}",
+                                "จัดวิชาเหล่านี้ไม่ได้ ต้องเพิ่มแถวใน teach.csv"))
+        idle_t = (teachers or set()) - {str(r[official._col(h, 'teacher_id')]).strip() for r in rows if official._col(h, 'teacher_id') is not None and official._col(h, 'teacher_id') < len(r)}
+        if idle_t:
+            out.append(_finding("info", 2, "teach.csv", f"{len(idle_t)} คนไม่มีวิชาที่สอนได้ (ไม่ถูกใช้): {_sample(idle_t)}"))
+        h, rows, _ = found["student_group"]
+        i_g, i_n = official._col(h, "group_id"), official._col(h, "student_count")
+        no_reg = (groups or set()) - registered_groups(found)
+        if no_reg:
+            out.append(_finding("warn", 2, "register.csv", f"{len(no_reg)} กลุ่มไม่มีวิชาลงทะเบียนเลย: {_sample(no_reg)}", "กลุ่มเหล่านี้ไม่มีตาราง"))
+        if i_n is not None:
+            bad = [str(r[i_g]).strip() for r in rows if i_g is not None and i_g < len(r) and (i_n >= len(r) or not str(r[i_n]).strip().isdigit() or int(str(r[i_n]).strip()) <= 0)]
+            if bad:
+                out.append(_finding("warn", 2, "student_group.csv", f"จำนวนผู้เรียนไม่ใช่ตัวเลขบวก {len(bad)} กลุ่ม: {_sample(bad)}", "ใช้ค่ามาตรฐาน 30 คน"))
+        h, rows, _ = found["subject"]
+        i_id, i_t, i_p = (official._col(h, k) for k in ("subject_id", "theory", "practice"))
+        zero = set()
+        for r in rows:
+            if i_id is None or i_id >= len(r) or not str(r[i_id]).strip():
+                continue
+            try:
+                hours = int(float(r[i_t] or 0)) + int(float(r[i_p] or 0)) if i_t is not None and i_p is not None else 0
+            except (ValueError, IndexError):
+                hours = 0
+            if hours <= 0:
+                zero.add(str(r[i_id]).strip())
+        zero &= registered
+        if zero:
+            out.append(_finding("warn", 2, "subject.csv", f"{len(zero)} วิชาที่มีกลุ่มลงทะเบียนแต่ theory+practice เป็น 0 หรือไม่ใช่ตัวเลข: {_sample(zero)}", "วิชาเหล่านี้ถูกข้าม"))
+        h, rows, _ = found["timeslot"]
+        i_d, i_p = official._col(h, "day"), official._col(h, "period")
+        if i_d is not None and i_p is not None:
+            keys = [(str(r[i_d]).strip(), str(r[i_p]).strip()) for r in rows if max(i_d, i_p) < len(r)]
+            dups = len(keys) - len(set(keys))
+            if dups:
+                out.append(_finding("warn", 2, "timeslot.csv", f"มีช่องเวลาซ้ำ {dups} แถว (วันและคาบเดียวกัน)", "ใช้แถวแรก"))
+
+    # feasibility on the merged data (any format): can this ever fit?
+    out += feasibility(prob)
+    return out
+
+
+def registered_groups(found) -> set:
+    h, rows, _ = found["register"]
+    i = official._col(h, "group_id")
+    return {str(r[i]).strip() for r in rows if i is not None and i < len(r) and str(r[i]).strip()}
+
+
+def feasibility(prob) -> list[dict]:
+    """Quick necessary conditions: a group or a teacher cannot hold more periods than the week has slots."""
+    out: list[dict] = []
+    cfg = prob.config
+    per_day = cfg.group_max_per_day or cfg.usable_periods
+    group_cap = cfg.days * min(per_day, cfg.usable_periods)
+    load, tload = Counter(), Counter()
+    for c in prob.courses.values():
+        load[c.group_id] += c.periods
+        if c.teacher_id:
+            tload[c.teacher_id] += c.periods
+    over = [(gid, n) for gid, n in load.items() if n > group_cap]
+    if over:
+        gid, n = max(over, key=lambda x: x[1])
+        g = prob.groups.get(gid)
+        out.append(_finding("error", 3, "รวมไฟล์", f"{len(over)} กลุ่มมีคาบเรียนเกินที่สัปดาห์จะรับได้ (สูงสุด {group_cap} คาบ): "
+                            f"{g.name if g else gid} มี {n} คาบ", "ตัวจัดตารางจะวางได้ไม่ครบ ต้องลดคาบของวิชาในกลุ่มนั้น"))
+    tcap = {}
+    for tid, n in tload.items():
+        t = prob.teachers.get(tid)
+        if t is None:
+            continue
+        cap = cfg.days * min(t.max_per_day, cfg.usable_periods) - len(t.unavailable)
+        if t.max_per_week is not None:
+            cap = min(cap, t.max_per_week)
+        if n > cap:
+            tcap[t.name] = (n, cap)
+    if tcap:
+        name, (n, cap) = max(tcap.items(), key=lambda kv: kv[1][0] - kv[1][1])
+        out.append(_finding("error", 3, "รวมไฟล์", f"{len(tcap)} ครูถูกกำหนดสอนเกินเวลาที่มี: {name} สอน {n} คาบ แต่มีเวลาว่างได้ {cap} คาบ",
+                            "จัดครบไม่ได้ ต้องย้ายวิชาไปครูคนอื่น"))
+    if not out:
+        out.append(_finding("ok", 3, "รวมไฟล์", "ตรวจความเป็นไปได้เบื้องต้นแล้ว ไม่พบกลุ่มหรือครูที่คาบเกินเวลาที่มี"))
+    return out

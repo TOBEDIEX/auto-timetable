@@ -435,3 +435,12 @@ details.more summary{cursor:pointer;min-height:46px;display:flex;align-items:cen
 .filerow b{display:block;overflow-wrap:anywhere}.filerow small{display:block;color:var(--ink2);font-size:14px;line-height:1.45}
 .filerow .n{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink2)}
 @media (max-width:640px){.filerow{grid-template-columns:34px 1fr}.filerow>:nth-child(3),.filerow>:nth-child(4){grid-column:2}.filerow .n{text-align:left}.stepper li span{display:none}.stepper li{min-width:0;justify-content:center;padding:8px}.stepper li.on span{display:inline}}
+
+.finding{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line2);font-size:16px}
+.finding:last-child{border-bottom:0}
+.finding .st{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font:700 15px var(--display)}
+.finding .st.ok{background:var(--ok-soft);color:var(--ok)}.finding .st.warn{background:var(--gold-soft);color:var(--gold-ink)}.finding .st.error{background:var(--bad-soft);color:var(--bad)}
+.finding small{display:block;color:var(--ink2);font-size:14px;line-height:1.45}
+.filerow .pvwrap{grid-column:1/-1}
+.pv summary{cursor:pointer;color:var(--ink2);font-size:14.5px;min-height:34px;display:flex;align-items:center}
+.pv table{font-size:13.5px}.pv .tablewrap{overflow:auto;max-height:220px;margin-bottom:6px}

@@ -130,3 +130,49 @@ def test_upload_of_the_real_rar_through_the_api():
     assert r.status_code == 200, r.text
     j = r.json()
     assert len(j["files"]) == 7 and all(f["status"] == "ok" for f in j["files"]) and j["summary"]["groups"] > 0
+
+
+# ---------------- step 2: cross-file findings and previews ----------------
+def test_crosscheck_names_the_problem_and_what_happens_next():
+    from app import filecheck
+    from app.loader import auto_load
+    files = dict(official.sample_files())
+    subj_ids = [l.split(",")[0] for l in files["subject.csv"].decode().splitlines()[1:] if l.strip()]
+    files["register.csv"] += f"G99,{subj_ids[0]}\nG1,NOPE-1\n".encode()      # unknown group, unknown subject
+    files["teach.csv"] += b"T99," + subj_ids[0].encode() + b"\n"             # unknown teacher
+    fs = list(files.items())
+    prob, _ = auto_load(fs)
+    msgs = [f["message"] for f in filecheck.crosscheck(fs, prob)]
+    assert any("G99" in m for m in msgs) and any("NOPE-1" in m for m in msgs) and any("T99" in m for m in msgs)
+
+
+def test_orphan_subject_is_an_error_and_clean_data_is_ok():
+    from app import filecheck
+    from app.loader import auto_load
+    fs = official.sample_files()
+    prob, _ = auto_load(fs)
+    levels = {f["level"] for f in filecheck.crosscheck(fs, prob)}
+    assert "error" not in levels
+    files = dict(fs)
+    files["teach.csv"] = b"teacher_id,subject_id\n"  # nobody may teach anything
+    fs2 = list(files.items())
+    prob2, _ = auto_load(fs2)
+    out = filecheck.crosscheck(fs2, prob2)
+    assert any(f["level"] == "error" and "ไม่มีครูที่สอนได้" in f["message"] for f in out)
+
+
+def test_feasibility_flags_overloaded_group_and_teacher():
+    from app import filecheck
+    from app.loader import auto_load
+    from app import sample
+    prob = auto_load(sample.sample_files("small"))[0]
+    c = next(iter(prob.courses.values()))
+    c.periods = 200
+    out = filecheck.feasibility(prob)
+    assert any(f["level"] == "error" and "กลุ่ม" in f["message"] for f in out) and any("ครู" in f["message"] for f in out)
+
+
+def test_previews_are_returned_for_each_table():
+    from app import filecheck
+    rep = filecheck.check_files(official.sample_files())
+    assert all(r["preview"] and r["preview"]["headers"] and 1 <= len(r["preview"]["rows"]) <= 5 for r in rep)

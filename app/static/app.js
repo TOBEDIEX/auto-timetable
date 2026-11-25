@@ -504,7 +504,13 @@ async function loadPrep() {
   let d; try { d = await api("/api/prep"); } catch { return; }
   const bad = d.files.filter((f) => f.status === "error").length, warn = d.files.filter((f) => f.status === "warn" || f.notes.length).length;
   $("#chk_lead").textContent = `ตรวจ ${d.files.length} ไฟล์/ชีต: ` + (bad ? `อ่านไม่ได้ ${bad} (ระบบข้ามไฟล์เหล่านั้น) · ` : "") + (warn ? `มีข้อสังเกต ${warn}` : "อ่านได้ครบ ไม่พบปัญหา");
-  $("#chk_files").innerHTML = d.files.map((f) => `<div class="filerow"><span class="st ${f.status}" aria-label="${f.status}">${FILE_ICON[f.status]}</span><div><b>${esc(f.file)}</b><small>${esc(f.kind)}</small></div><div>${f.notes.map((n) => `<small>${esc(n)}</small>`).join("") || '<small>ปกติ</small>'}</div><span class="n">${f.rows.toLocaleString()} แถว</span></div>`).join("");
+  const preview = (f) => f.preview && f.preview.rows.length ? `<details class="pv"><summary>ดูตัวอย่างข้อมูล ${f.preview.rows.length} แถวแรก</summary><div class="tablewrap"><table><tr>${f.preview.headers.map((x) => `<th>${esc(x)}</th>`).join("")}</tr>${f.preview.rows.map((r) => `<tr>${r.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</table></div></details>` : "";
+  $("#chk_files").innerHTML = d.files.map((f) => `<div class="filerow"><span class="st ${f.status}" aria-label="${f.status}">${FILE_ICON[f.status]}</span><div><b>${esc(f.file)}</b><small>${esc(f.kind)}</small></div><div>${f.notes.map((n) => `<small>${esc(n)}</small>`).join("") || '<small>ปกติ</small>'}</div><span class="n">${f.rows.toLocaleString()} แถว</span>${preview(f) ? `<div class="pvwrap">${preview(f)}</div>` : ""}</div>`).join("");
+  const LV = { error: ["error", "✕", "จัดไม่ได้"], warn: ["warn", "!", "ระบบจัดการให้"], info: ["ok", "i", "ข้อมูล"], ok: ["ok", "✓", ""] };
+  const fnd = (stage) => (d.findings || []).filter((x) => x.stage === stage).map((x) => { const [c, ic] = LV[x.level] || LV.info; return `<div class="finding ${c}"><span class="st ${c}">${ic}</span><div><b>${esc(x.file)}</b> ${esc(x.message)}${x.fix ? `<small>${esc(x.fix)}</small>` : ""}</div></div>`; }).join("");
+  const n2 = (d.findings || []).filter((x) => x.stage === 2).length;
+  $("#chk_findings").innerHTML = n2 ? `<h4 style="margin:18px 0 6px">ความสัมพันธ์ระหว่างไฟล์ (${n2} ข้อสังเกต)</h4>${fnd(2)}` : '<p class="muted" style="margin:14px 0 0">ตรวจความสัมพันธ์ระหว่างไฟล์แล้ว (ครู วิชา กลุ่ม ห้อง) ไม่พบรหัสที่อ้างลอย ๆ หรือแถวซ้ำ</p>';
+  $("#merge_findings").innerHTML = fnd(3);
   const fx = d.fixes && d.fixes.total ? d.fixes : null;
   $("#chk_fixes").innerHTML = fx ? `<details class="more" open><summary>ระบบแก้ให้เองแล้ว ${fx.total} อย่าง</summary>${fx.groups.map((g) => `<div class="fixrow"><span class="n">${g.count > 1 ? g.count : "·"}</span><div>${esc(FIX_LABEL[g.kind] || g.kind)}<small>${g.examples.map(esc).join(" · ")}</small></div></div>`).join("")}</details>` : "";
   const c = d.merge.counts;
