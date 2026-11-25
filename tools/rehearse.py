@@ -12,7 +12,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from app import conditions, rules_th, sample
+from app import conditions, filecheck, rules_th, sample
 from app.agent import run_agent
 from app.loader import auto_load
 from app.model import Problem
@@ -106,8 +106,12 @@ for n, (grp, text) in enumerate(CASES, 1):
     hard = r.verification["conflicts"] == 0
     full = r.metrics["placed_periods"] >= r.metrics["demand_periods"]
     rows.append((grp, True, hard, full, moved, dt))
+    why = ""
+    if not full:  # the quick feasibility check usually names the cause (a teacher with more periods than free time)
+        errs = [x["message"] for x in filecheck.feasibility(prob) if x["level"] == "error"]
+        why = " — " + (errs[0] if errs else "ไม่พบสาเหตุจากการตรวจเบื้องต้น")
     print(f"| {n} | {grp} | {text} | {len(good)} เงื่อนไข | {'✓' if hard else '✕ ' + str(r.verification['conflicts'])} | "
-          f"{'✓' if full else str(r.metrics['placed_periods']) + '/' + str(r.metrics['demand_periods'])} | {moved}/{len(r.placements)} | {dt:.0f} |", flush=True)
+          f"{'✓' if full else str(r.metrics['placed_periods']) + '/' + str(r.metrics['demand_periods']) + why} | {moved}/{len(r.placements)} | {dt:.0f} |", flush=True)
 
 ok = [x for x in rows if x[1]]
 print(f"\n## สรุป\n")
