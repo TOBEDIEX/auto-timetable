@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import assistant, editing, loader, official, sample, views
+from . import assistant, editing, filecheck, loader, official, sample, views
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -60,6 +60,7 @@ class State:
         self.undo: list = []
         self.fix_log: dict = {"total": 0, "groups": []}
         self.stats = {"runs": 0, "errors": 0, "seconds": []}  # session counters shown in the test summary
+        self.file_report: list = []  # step 2: what each uploaded file is
         self.conditions: list[dict] = []  # conditions the admin added by chat; each can be undone
 
     def current_run(self) -> Optional[RunResult]:
@@ -405,7 +406,8 @@ def _job_choice(method: str, quality: str) -> tuple[str, str]:
     return method, (quality if quality in QUALITY else "normal")
 
 
-def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", quality: str = "normal") -> dict:
+def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", quality: str = "normal", start: bool = True,
+           files: Optional[list] = None) -> dict:
     with S.lock:
         S.problem = prob
         S.weights = {**DEFAULT_WEIGHTS, **prob.weights_hint}  # weights stated in the file win over defaults
@@ -415,15 +417,18 @@ def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", qual
         S.current = None
         S.undo.clear()
         S.conditions = []
+        S.file_report = files or []
         S.pending = None
     save_state()
-    job_id = _start_job(method, 42, auto_time_limit(prob, quality), False, replace=True, quick=(quality == "fast"))
-    return {"job_id": job_id, "summary": prob.summary(), "fixes": S.fix_log}
+    # start=False: the data is loaded and the admin may add conditions first; the timetable is generated on request
+    job_id = _start_job(method, 42, auto_time_limit(prob, quality), False, replace=True, quick=(quality == "fast")) if start else None
+    return {"job_id": job_id, "summary": prob.summary(), "fixes": S.fix_log, "files": S.file_report,
+            "merge": filecheck.merge_summary(prob, S.file_report)}
 
 
 @app.post("/api/auto/import")
 async def auto_import(files: list[UploadFile] = File(...), method: str = Form("cpsat"), quality: str = Form("normal"),
-                      _: dict = Depends(admin)):
+                      start: bool = Form(True), _: dict = Depends(admin)):
     """Any file(s) in -> repaired -> timetable job started. Never asks the user to fix anything."""
     data = [(f.filename or "file", await f.read()) for f in files]
     if not data:
@@ -432,16 +437,25 @@ async def auto_import(files: list[UploadFile] = File(...), method: str = Form("c
     if not prob.courses:
         raise HTTPException(422, "อ่านรายวิชาจากไฟล์นี้ไม่ได้เลย (ไม่พบตารางที่มีรหัสวิชา/ครู/กลุ่ม/จำนวนคาบ) ลองส่งไฟล์ที่มีรายวิชา")
     method, quality = _job_choice(method, quality)
-    return _adopt(prob, issues, ", ".join(n for n, _ in data), method, quality)
+    return _adopt(prob, issues, ", ".join(n for n, _ in data), method, quality, start, filecheck.check_files(data))
 
 
 @app.get("/api/auto/sample/{size}")
-async def auto_sample(size: str, method: str = "cpsat", quality: str = "normal", _: dict = Depends(admin)):
+async def auto_sample(size: str, method: str = "cpsat", quality: str = "normal", start: bool = True, _: dict = Depends(admin)):
     if size not in sample.SIZES:
         raise HTTPException(404, "ไม่มีชุดตัวอย่างนี้")
     prob, issues = loader.auto_load(sample.sample_files(size))
     method, quality = _job_choice(method, quality)
-    return _adopt(prob, issues, f"ตัวอย่าง {size}", method, quality)
+    return _adopt(prob, issues, f"ตัวอย่าง {size}", method, quality, start, filecheck.check_files(sample.sample_files(size)))
+
+
+@app.get("/api/prep")
+async def prep(_: dict = Depends(admin)):
+    """Steps 2 and 3 of the flow: what each file is, and what they became once merged."""
+    if not S.problem:
+        raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    return {"files": S.file_report, "merge": filecheck.merge_summary(S.problem, S.file_report), "fixes": S.fix_log,
+            "summary": S.problem.summary()}
 
 
 @app.get("/api/heat")

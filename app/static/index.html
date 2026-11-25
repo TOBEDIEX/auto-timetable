@@ -74,6 +74,10 @@
   <div id="toast" class="toast" role="status" hidden></div>
 
   <main>
+    <ol class="stepper admin-only" id="stepper" aria-label="ขั้นตอนการใช้งาน">
+      <li data-n="1"><i>1</i><span>อัปโหลด</span></li><li data-n="2"><i>2</i><span>ตรวจสอบ</span></li><li data-n="3"><i>3</i><span>รวมไฟล์</span></li>
+      <li data-n="4"><i>4</i><span>ใส่เงื่อนไข</span></li><li data-n="5"><i>5</i><span>ดูตาราง</span></li><li data-n="6"><i>6</i><span>ส่งออก</span></li>
+    </ol>
     <!-- ============ ภาพรวม ============ -->
     <section id="overview" class="page">
       <div class="hero">
@@ -128,9 +132,9 @@
       <section class="howto" id="howto">
         <h3>ใช้งานง่าย 3 ขั้น</h3>
         <ol>
-          <li><span class="hn">1</span><div><b>วางไฟล์ข้อมูล</b><p>รายวิชา ครู ห้อง กลุ่มเรียน ตามไฟล์ที่วิทยาลัยมี ไม่ต้องจัดรูปแบบใหม่</p></div></li>
-          <li><span class="hn">2</span><div><b>ระบบจัดให้เอง</b><p>เลือกครู จัดห้อง และเรียงคาบ ไม่ให้ครู ห้อง หรือกลุ่มเรียนชนกัน</p></div></li>
-          <li><span class="hn">3</span><div><b>ตรวจและส่งออก</b><p>ดูตารางตามกลุ่ม ครู หรือห้อง ย้ายด้วยมือได้ แล้วส่งออก PDF หรือ Excel</p></div></li>
+          <li><span class="hn">1</span><div><b>เลือกวิธีและวางไฟล์ข้อมูล</b><p>รายวิชา ครู ห้อง กลุ่มเรียน ตามไฟล์ที่วิทยาลัยมี ไม่ต้องจัดรูปแบบใหม่</p></div></li>
+          <li><span class="hn">2</span><div><b>ตั้งเงื่อนไข แล้วให้ระบบจัด</b><p>บอกเงื่อนไขพิเศษเป็นข้อความ (ไม่ตั้งก็ได้) แล้วกดเริ่มจัดตาราง ระบบจัดไม่ให้ครู ห้อง หรือกลุ่มเรียนชนกัน</p></div></li>
+          <li><span class="hn">3</span><div><b>ตรวจและส่งออก</b><p>ดูตารางตามกลุ่ม ครู หรือห้อง แล้วส่งออก PDF หรือ Excel</p></div></li>
         </ol>
       </section>
 
@@ -167,6 +171,26 @@
           <button role="tab" data-s="settings" aria-selected="false" class="admin-only">แก้เงื่อนไข<span class="tabcount" id="condcount" hidden></span></button>
         </div>
 
+        <div id="sec-prep-check" hidden class="admin-only">
+          <section class="panel step">
+            <h3><span class="stepno">2</span>ตรวจสอบไฟล์ที่อัปโหลด</h3>
+            <p class="lead" id="chk_lead"></p>
+            <div id="chk_files"></div>
+            <div id="chk_fixes"></div>
+            <div class="row" style="margin-top:18px"><button class="btn primary lg" type="button" data-next>ถัดไป: รวมไฟล์ ▶</button></div>
+          </section>
+        </div>
+
+        <div id="sec-prep-merge" hidden class="admin-only">
+          <section class="panel step">
+            <h3><span class="stepno">3</span>รวมไฟล์เป็นชุดข้อมูลเดียว</h3>
+            <p class="lead" id="merge_lead"></p>
+            <div class="tests" id="merge_counts"></div>
+            <p class="muted" id="merge_note" style="margin:14px 0 0"></p>
+            <div class="row" style="margin-top:18px"><button class="btn lg" type="button" data-back>◀ ย้อนกลับ</button><button class="btn primary lg" type="button" data-next>ถัดไป: ใส่เงื่อนไข ▶</button></div>
+          </section>
+        </div>
+
         <div id="sec-grid">
           <div class="toolbar">
             <div class="seg" id="vm" role="group" aria-label="มุมมอง">
@@ -189,8 +213,6 @@
               </div>
             </details>
           </div>
-          <p class="editbar admin-only">คลิกหรือลากบล็อกวิชาเพื่อย้าย ช่องที่ย้ายได้จะเป็นสีเขียว
-            <button class="btn sm" id="undo" type="button">ย้อนกลับ</button> <span id="editmsg"></span></p>
           <div class="board">
             <div class="board-head" id="gridhead"></div>
             <div class="tablewrap" id="grid"></div>
@@ -222,8 +244,9 @@
         </div>
 
         <div id="sec-settings" hidden class="admin-only">
+          <button class="btn linkish onlypre" type="button" id="prep_back4">◀ ย้อนกลับไปดูการรวมไฟล์</button>
           <section class="panel step">
-            <h3><span class="stepno">1</span>บอกสิ่งที่อยากเปลี่ยน <span class="pill" id="llmmode">rule-based</span></h3>
+            <h3><span class="stepno">1</span><span id="step1title">บอกสิ่งที่อยากเปลี่ยน</span> <span class="pill" id="llmmode">rule-based</span></h3>
             <p class="lead">พิมพ์เป็นภาษาไทยธรรมดา เช่น ครูคนไหนไม่ว่างวันไหน ถ้าไม่ชัดเจน ผู้ช่วยจะถามกลับ แล้วจะสรุปให้ตรวจก่อน ยังไม่เปลี่ยนอะไรจนกว่าจะกดยืนยัน</p>
             <div id="ai_log" class="chatlog" aria-live="polite"></div>
             <div class="chips" id="ai_chips" aria-label="ตัวอย่างข้อความ"></div>
@@ -237,8 +260,8 @@
           </section>
 
           <section class="panel step">
-            <h3><span class="stepno">3</span>จัดตารางใหม่เอง</h3>
-            <p class="lead">เมื่อยืนยันเงื่อนไข ระบบจัดตารางใหม่ให้อัตโนมัติอยู่แล้ว ปุ่มนี้ใช้เมื่ออยากให้ลองจัดอีกรอบ</p>
+            <h3><span class="stepno">3</span><span id="step3title">จัดตารางใหม่เอง</span></h3>
+            <p class="lead" id="step3lead">เมื่อยืนยันเงื่อนไข ระบบจัดตารางใหม่ให้อัตโนมัติอยู่แล้ว ปุ่มนี้ใช้เมื่ออยากให้ลองจัดอีกรอบ</p>
             <div class="row"><button class="btn primary lg" id="go" type="button">จัดตารางใหม่</button><button class="btn lg" id="cancel" type="button" disabled>ยกเลิก</button></div>
             <div class="bar2" style="margin-top:14px"><i id="jbar2" style="width:0"></i></div>
             <ol class="trace" id="trace2"></ol>
@@ -273,7 +296,7 @@
       <div class="card"><div class="cardbody">
         <p style="margin:0 0 6px"><b>ระบบจัดตารางสอนอัตโนมัติ</b> รับไฟล์ข้อมูลของวิทยาลัย แล้วจัดตารางกลุ่มเรียน ครู และห้อง ให้ไม่ชนกันตามเงื่อนไขที่กำหนด พร้อมรายงานและส่งออกไฟล์</p>
         <div class="toc">
-          <a href="#manual-1">1. เริ่มใช้งานใน 3 ขั้น</a><a href="#manual-2">2. ไฟล์ข้อมูลที่รองรับ</a><a href="#manual-3">3. อ่านตารางสอน</a><a href="#manual-4">4. แก้ตารางด้วยมือ</a>
+          <a href="#manual-1">1. เริ่มใช้งานใน 3 ขั้น</a><a href="#manual-2">2. ไฟล์ข้อมูลที่รองรับ</a><a href="#manual-3">3. อ่านตารางสอน</a><a href="#manual-4">4. ลำดับ 6 ขั้นตอน</a>
           <a href="#manual-5">5. รายงานและส่งออก</a><a href="#manual-6">6. แก้เงื่อนไขและผู้ช่วย AI</a><a href="#manual-7">7. ระบบทำงานอย่างไร</a><a href="#manual-8">8. ข้อจำกัดและแก้ปัญหา</a>
         </div>
       </div></div>
@@ -286,7 +309,7 @@
         </ol>
         <p class="note">ไม่มีหน้าตรวจ error ให้ต้องแก้ ค่าที่อ่านไม่ได้หรือขาดไปจะถูกเติมให้และจดไว้ในกล่อง "ระบบปรับข้อมูลให้อัตโนมัติ" ที่หน้าภาพรวม</p>
         <table class="kv"><tr><th>บัญชีทดสอบ</th><th>สิทธิ์</th></tr>
-          <tr><td class="mono">admin / admin1234</td><td>ผู้ดูแล: นำเข้า จัดตาราง แก้ตาราง ตั้งค่า</td></tr>
+          <tr><td class="mono">admin / admin1234</td><td>ผู้ดูแล: นำเข้า จัดตาราง ตั้งค่า</td></tr>
           <tr><td class="mono">teacher / teacher1234</td><td>ดูตาราง ค้นหา ส่งออก</td></tr>
           <tr><td class="mono">student / student1234</td><td>ดูตาราง ค้นหาด้วยรหัสนักเรียน</td></tr></table>
       </div></div>
@@ -338,16 +361,16 @@
         </ul>
       </div></div>
 
-      <div class="card" id="manual-4"><div class="cardhead">4. แก้ตารางด้วยมือ (ผู้ดูแล)</div><div class="cardbody">
+      <div class="card" id="manual-4"><div class="cardhead">4. ลำดับ 6 ขั้นตอน</div><div class="cardbody">
         <ol>
-          <li>คลิกที่ช่องวิชา (หรือกดค้างแล้วลาก) ช่องที่ย้ายไปได้จะเป็นสีเขียว</li>
-          <li>คลิกช่องสีเขียวที่ต้องการ (หรือปล่อยเมาส์ที่ช่องนั้น) ระบบย้ายพร้อมหาห้องว่างให้</li>
-          <li>ถ้าไม่มีช่องสีเขียวเลย แปลว่าบล็อกนั้นย้ายไม่ได้โดยไม่ผิดกติกา</li>
-          <li>กด <b>↶ ย้อนกลับ</b> เพื่อยกเลิกการย้ายล่าสุด (ย้อนได้หลายขั้น)</li>
+          <li><b>อัปโหลดไฟล์</b> เลือกวิธีจัดตาราง แล้วเลือกไฟล์ (หรือใช้ข้อมูลตัวอย่าง)</li>
+          <li><b>ตรวจสอบไฟล์</b> ระบบบอกว่าแต่ละไฟล์คืออะไร มีกี่แถว มีปัญหาตรงไหน และแก้อะไรให้เองบ้าง</li>
+          <li><b>รวมไฟล์</b> ระบบรวมทุกไฟล์เป็นชุดข้อมูลเดียว แสดงจำนวนกลุ่ม รายวิชา ครู ห้อง ให้ตรวจก่อน</li>
+          <li><b>ใส่เงื่อนไข</b> พิมพ์เงื่อนไขพิเศษเป็นข้อความ (ไม่ใส่ก็ได้) แล้วกด เริ่มจัดตาราง</li>
+          <li><b>ดูตาราง</b> ระบบจัดตารางให้ถูกต้องเองทั้งหมด ผู้ใช้ไม่ต้องย้ายหรือแก้ตารางด้วยมือ ถ้าอยากเปลี่ยน ให้ตั้งเงื่อนไขใหม่ แล้วระบบจัดให้ใหม่</li>
+          <li><b>ส่งออกไฟล์</b> PDF, Excel, CSV หรือ output.csv ตามรูปแบบของกรรมการ</li>
         </ol>
-        <p class="note">ระบบตรวจกติกาทุกครั้งก่อนย้าย จึงไม่ทำให้เกิดการชนกัน</p>
       </div></div>
-
       <div class="card" id="manual-5"><div class="cardhead">5. รายงานและส่งออก</div><div class="cardbody">
         <ul>
           <li><b>PDF</b> ตารางของรายการที่เลือก หรือ <b>PDF ทั้งหมด</b> ทุกกลุ่ม/ครู/ห้อง หน้าละหนึ่งรายการ</li>
@@ -362,6 +385,7 @@
         <p>เปิดที่หน้า จัดตารางเรียน → แท็บ <b>แก้เงื่อนไข</b> (เฉพาะผู้ดูแลระบบ)</p>
         <ul>
           <li><b>1. บอกสิ่งที่อยากเปลี่ยน</b> พิมพ์เป็นภาษาไทย เช่น <span class="mono">ครูสมศรี ไม่ว่างบ่ายวันศุกร์</span> หรือ <span class="mono">ครูวิชัย สอนไม่เกิน 4 คาบต่อวัน</span> ถ้าข้อความไม่ชัด (เช่น ไม่บอกวัน) ผู้ช่วยจะถามกลับ เมื่อชัดแล้วจะสรุปเป็นรายการให้ตรวจ ยังไม่เปลี่ยนอะไรจนกว่าจะกด <b>ยืนยัน แล้วจัดตารางใหม่</b></li>
+          <li><b>ตั้งเงื่อนไขก่อนจัดตาราง</b> หลังวางไฟล์ ระบบอ่านข้อมูลแล้วพาไปหน้านี้ก่อน ตั้งเงื่อนไขพิเศษได้เลย (ไม่ตั้งก็ได้) แล้วกด <b>เริ่มจัดตาราง</b> ระบบจัดโดยนับเงื่อนไขเหล่านั้นตั้งแต่รอบแรก</li>
           <li><b>เปลี่ยนอะไรได้บ้าง</b> วัน/เวลา (ปิดวันหรือบางคาบทุกกลุ่ม, กลุ่มเรียนไม่ว่าง) · ห้อง (ห้องปิดใช้ช่วงใด) · วิชา (เปลี่ยนจำนวนคาบ, ยกเลิกวิชา, ล็อกให้เรียนวันและคาบที่กำหนด, ห้ามจัดช่วงใด) · ครู (ไม่ว่าง/ลา, จำกัดคาบต่อวันหรือต่อสัปดาห์, เปลี่ยนตัวครูผู้สอน) ก่อนยืนยัน ระบบแสดง <b>ผลกระทบ</b> ว่าจะกระทบกี่บล็อกและกลุ่มไหนในตารางตอนนี้</li>
           <li><b>หลังกดยืนยัน</b> ระบบจัดตารางใหม่ให้เอง แล้วแสดงกล่องสรุปด้านบนว่า เปลี่ยนเงื่อนไขอะไร ผลเป็นอย่างไร และย้ายไปกี่คาบ</li>
           <li><b>2. เงื่อนไขที่ตั้งเพิ่มไว้</b> แสดงทุกข้อที่เคยยืนยัน กด <b>ยกเลิกเงื่อนไขนี้</b> เพื่อเอากลับ ระบบจัดตารางใหม่ให้</li>

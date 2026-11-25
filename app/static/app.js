@@ -126,7 +126,7 @@ async function loadOverview() {
     $("#progtext").textContent = "ยังไม่มีข้อมูล"; setRing(0); $("#fixcard").hidden = true; $("#runline").innerHTML = "";
     $("#herotitle").innerHTML = "ตารางสอนทั้งวิทยาลัย<br>จากไฟล์เดียว";
     $("#herotext").textContent = "ลากไฟล์ข้อมูลมาวางบนตารางทางขวา ระบบอ่านไฟล์ เลือกครู จัดห้อง และตรวจให้ครบทุกคาบ ไม่ต้องแก้ข้อผิดพลาดเอง";
-    loadHeat(); return;
+    setStepper(1); loadHeat(); return;
   }
   const s = o.summary, cfg = o.config;
   $("#s_courses").textContent = s.courses; $("#s_teachers").textContent = s.teachers; $("#s_groups").textContent = s.groups; $("#s_rooms").textContent = s.rooms;
@@ -134,6 +134,7 @@ async function loadOverview() {
     ? `${o.placed.toLocaleString()} จาก ${o.demand.toLocaleString()} คาบ`
     : `ข้อมูล ${o.demand.toLocaleString()} คาบ ยังไม่ได้จัดตาราง`;
   setRing(o.pct);
+  setStepper(o.has_schedule ? 5 : setupStep);
   const r = o.run;
   if (o.has_schedule && r) {
     const clean = r.ok && !r.unplaced;
@@ -143,7 +144,8 @@ async function loadOverview() {
       : `มี ${r.unplaced} บล็อกที่ยังวางไม่ได้ ดูสาเหตุที่หน้าจัดตารางเรียน ตารางที่ได้ไม่มีคาบชนกัน`;
     $("#runline").innerHTML = `<a class="btn primary" href="#schedule">เปิดตาราง</a><span class="pill ${r.ok ? "ok" : "bad"}">${r.ok ? "ผ่านการตรวจสอบ" : "ยังมีข้อขัดแย้ง"}</span><span class="pill ${r.conflicts ? "bad" : "ok"}">ชนกัน ${r.conflicts}</span>${r.unplaced ? `<span class="pill warn">วางไม่ได้ ${r.unplaced} บล็อก</span>` : ""}`;
   } else {
-    $("#herotitle").innerHTML = "ข้อมูลพร้อมแล้ว<br>รอจัดตาราง"; $("#herotext").textContent = "โหลดข้อมูลแล้ว กดจัดตารางใหม่ได้ที่ ตั้งค่าขั้นสูง ในหน้าจัดตารางเรียน"; $("#runline").innerHTML = "";
+    $("#herotitle").innerHTML = "ข้อมูลพร้อมแล้ว<br>รอจัดตาราง"; $("#herotext").textContent = "อ่านไฟล์เรียบร้อย ตั้งเงื่อนไขพิเศษก่อนได้ (ไม่ตั้งก็ได้) แล้วกดเริ่มจัดตาราง";
+    $("#runline").innerHTML = me.role === "admin" ? '<a class="btn primary big" href="#schedule">ตั้งเงื่อนไข แล้วเริ่มจัดตาราง</a>' : "";
   }
   renderFixes(o.fixes);
   loadHeat();
@@ -172,8 +174,8 @@ $$("#setup input").forEach((i) => i.addEventListener("change", () => { syncAdvan
 restoreChoice(); syncAdvanced();
 function sendFiles(files) {
   const fd = new FormData(); [...files].forEach((f) => fd.append("files", f));
-  const c = chosen(); fd.append("method", c.method); fd.append("quality", c.quality);
-  startWatch(api("/api/auto/import", { method: "POST", body: fd }));
+  const c = chosen(); fd.append("method", c.method); fd.append("quality", c.quality); fd.append("start", "false");
+  startLoad(api("/api/auto/import", { method: "POST", body: fd }));
 }
 function startWatch(promise) {
   $("#howto").hidden = true; $("#tiles").hidden = false;
@@ -191,7 +193,21 @@ const drop = $("#drop");
 ["dragover", "dragenter"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
 drop.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) sendFiles(e.dataTransfer.files); });
-$$("[data-sample]").forEach((b) => b.addEventListener("click", () => { const c = chosen(); startWatch(api(`/api/auto/sample/${b.dataset.sample}?method=${c.method}&quality=${c.quality}`)); }));
+$$("[data-sample]").forEach((b) => b.addEventListener("click", () => { const c = chosen(); startLoad(api(`/api/auto/sample/${b.dataset.sample}?method=${c.method}&quality=${c.quality}&start=false`)); }));
+
+/* the file is read first; the timetable is generated only after the admin had the chance to add conditions */
+function startLoad(promise) {
+  $("#howto").hidden = true; $("#tiles").hidden = false; $("#job").hidden = false; setBar("#jbar", 8); setSteps([], "starting");
+  $("#trace").innerHTML = '<li class="muted">กำลังอ่านไฟล์และปรับข้อมูล…</li>'; $("#herogrid").classList.add("busy");
+  promise.then(async (r) => {
+    renderFixes(r.fixes);
+    ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = r.summary[k] ?? "–"));
+    $("#job").hidden = true; $("#herogrid").classList.remove("busy");
+    await loadOverview(); await loadConditions();
+    setupStep = 2; toast("อ่านไฟล์แล้ว ตรวจผลที่หน้านี้ แล้วกดถัดไป", 6000);
+    location.hash = "#schedule"; route();
+  }).catch((e) => { $("#job").hidden = true; $("#herogrid").classList.remove("busy"); toast(e.message, 8000); });
+}
 
 /* ---------- job polling (shared by overview and advanced) ---------- */
 const STEP = { plan: "วางแผน", act: "ลงมือ", check: "ตรวจ" };
@@ -297,9 +313,6 @@ function wireEditing(root) {
   root.addEventListener("dragover", (e) => { if (e.target.closest("td.ok-slot")) e.preventDefault(); });
   root.addEventListener("drop", (e) => { const td = e.target.closest("td.ok-slot"); if (td) { e.preventDefault(); dropOn(td, root); } });
 }
-$("#undo").addEventListener("click", async () => {
-  try { await api("/api/edit/undo", { method: "POST" }); editMsg("ย้อนกลับแล้ว", "good"); await loadSchedule(); } catch (e) { editMsg(e.message, "bad"); }
-});
 $("#printbtn").addEventListener("click", () => window.print());
 $$("#subnav button").forEach((b) => b.addEventListener("click", () => {
   $$("#subnav button").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
@@ -315,13 +328,18 @@ async function loadGrid() {
   const g = await api(`/api/timetable?view=${view}&id=${encodeURIComponent(entId)}`);
   const name = ($("#ent").selectedOptions[0] || {}).textContent || "";
   $("#gridhead").textContent = `ตารางสอน${{ group: "กลุ่มเรียน", teacher: "ครู", room: "ห้อง" }[view]} ${name}`;
-  renderGrid(g, $("#grid"), view, me.role === "admin");
+  renderGrid(g, $("#grid"), view, false);  // the system schedules by itself: no hand editing
   $("#xpdf").href = `/api/export/pdf?view=${view}&id=${encodeURIComponent(entId)}`;
   $("#xpdfall").href = `/api/export/pdf?view=${view}`;
 }
 async function loadSchedule() {
   let rep;
-  try { rep = await api("/api/report"); } catch { $("#noschedule").hidden = false; $("#schedbody").hidden = true; return; }
+  try { rep = await api("/api/report"); } catch {
+    let st = null; try { st = await api("/api/status"); } catch { /* ignore */ }
+    if (st && st.has_problem && me.role === "admin") { setSetupMode(true); await loadConditions(); return; }
+    $("#noschedule").hidden = false; $("#schedbody").hidden = true; return;
+  }
+  const wasSetup = document.body.classList.contains("presched"); if (wasSetup) setSetupMode(false);
   try { $("#xofficial").hidden = !(await api("/api/status")).official; } catch { /* ignore */ }
   $("#noschedule").hidden = true; $("#schedbody").hidden = false;
   const m = rep.metrics, v = rep.verification;
@@ -349,6 +367,7 @@ async function loadSchedule() {
   renderCompare(rep.comparison);
   renderTests(rep);
   await loadEntities(); await loadGrid(); doSearch();
+  if (wasSetup) goTab("grid");
 }
 $$("#vm button").forEach((b) => b.addEventListener("click", async () => {
   view = b.dataset.v; $$("#vm button").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false")); entId = ""; await loadEntities(); await loadGrid();
@@ -470,6 +489,48 @@ $("#gskip").addEventListener("change", () => { try { localStorage.setItem("tt_gu
 $("#guide").addEventListener("click", (e) => { if (e.target === $("#guide")) closeGuide(); });   // click on the dim backdrop
 $("#guide").addEventListener("keydown", (e) => { if (e.key === "ArrowRight") showSlide(gi + 1); else if (e.key === "ArrowLeft") showSlide(gi - 1); });
 
+/* ---------- the six steps: 1 upload · 2 check · 3 merge · 4 conditions · 5 view · 6 export ---------- */
+let setupStep = 2;
+function setStepper(n) {
+  $$("#stepper li").forEach((li) => { const k = +li.dataset.n; li.classList.toggle("done", k < n); li.classList.toggle("on", k === n); li.setAttribute("aria-current", k === n ? "step" : "false"); });
+}
+function showPrep(step) {
+  setupStep = step;
+  $("#sec-prep-check").hidden = step !== 2; $("#sec-prep-merge").hidden = step !== 3; $("#sec-settings").hidden = step !== 4;
+  setStepper(step); window.scrollTo({ top: 0 });
+}
+const FILE_ICON = { ok: "✓", warn: "!", error: "✕" };
+async function loadPrep() {
+  let d; try { d = await api("/api/prep"); } catch { return; }
+  const bad = d.files.filter((f) => f.status === "error").length, warn = d.files.filter((f) => f.status === "warn" || f.notes.length).length;
+  $("#chk_lead").textContent = `ตรวจ ${d.files.length} ไฟล์/ชีต: ` + (bad ? `อ่านไม่ได้ ${bad} (ระบบข้ามไฟล์เหล่านั้น) · ` : "") + (warn ? `มีข้อสังเกต ${warn}` : "อ่านได้ครบ ไม่พบปัญหา");
+  $("#chk_files").innerHTML = d.files.map((f) => `<div class="filerow"><span class="st ${f.status}" aria-label="${f.status}">${FILE_ICON[f.status]}</span><div><b>${esc(f.file)}</b><small>${esc(f.kind)}</small></div><div>${f.notes.map((n) => `<small>${esc(n)}</small>`).join("") || '<small>ปกติ</small>'}</div><span class="n">${f.rows.toLocaleString()} แถว</span></div>`).join("");
+  const fx = d.fixes && d.fixes.total ? d.fixes : null;
+  $("#chk_fixes").innerHTML = fx ? `<details class="more" open><summary>ระบบแก้ให้เองแล้ว ${fx.total} อย่าง</summary>${fx.groups.map((g) => `<div class="fixrow"><span class="n">${g.count > 1 ? g.count : "·"}</span><div>${esc(FIX_LABEL[g.kind] || g.kind)}<small>${g.examples.map(esc).join(" · ")}</small></div></div>`).join("")}</details>` : "";
+  const c = d.merge.counts;
+  $("#merge_lead").textContent = `รวมทุกไฟล์เป็นชุดข้อมูลเดียวแล้ว (${d.merge.format}) ตรวจตัวเลขด้านล่างว่าตรงกับที่คาดไว้`;
+  $("#merge_counts").innerHTML = [["กลุ่มเรียน", c.groups], ["รายวิชา", c.courses], ["ครู", c.teachers], ["ห้อง", c.rooms], ["คาบเรียนรวม/สัปดาห์", c.periods_total]]
+    .map(([k, v]) => `<div class="test ok"><span>${k}</span><b>${Number(v).toLocaleString()}</b></div>`).join("");
+  $("#merge_note").textContent = `ตารางเวลา ${c.days} วัน วันละ ${c.periods_per_day} คาบ · ข้อมูลที่ใช้: ${d.merge.tables.join(", ")}`;
+}
+$$("#sec-prep-check [data-next], #sec-prep-merge [data-next]").forEach((b) => b.addEventListener("click", () => showPrep(Math.min(4, setupStep + 1))));
+$$("#sec-prep-merge [data-back]").forEach((b) => b.addEventListener("click", () => showPrep(2)));
+$("#prep_back4").addEventListener("click", () => showPrep(3));
+$("#exportmenu").addEventListener("toggle", (e) => { if (window.hasSchedule !== false) setStepper(e.target.open ? 6 : 5); });
+
+/* ---------- before the first timetable: only the "conditions" step is shown, with a clear start button ---------- */
+function setSetupMode(on) {
+  window.hasSchedule = !on;
+  document.body.classList.toggle("presched", on);
+  $("#noschedule").hidden = true; $("#schedbody").hidden = false;
+  $("#go").textContent = on ? "เริ่มจัดตาราง" : "จัดตารางใหม่";
+  $("#step1title").textContent = on ? "ตั้งเงื่อนไขก่อนจัดตาราง (ไม่ตั้งก็ได้)" : "บอกสิ่งที่อยากเปลี่ยน";
+  $("#step3title").textContent = on ? "พร้อมแล้ว กดเริ่มจัดตาราง" : "จัดตารางใหม่เอง";
+  $("#step3lead").textContent = on ? "ระบบจะจัดตารางตามวิธีที่เลือกไว้ และเงื่อนไขที่ตั้งไว้ด้านบน" : "เมื่อยืนยันเงื่อนไข ระบบจัดตารางใหม่ให้อัตโนมัติอยู่แล้ว ปุ่มนี้ใช้เมื่ออยากให้ลองจัดอีกรอบ";
+  if (on) { $$("#sec-grid,#sec-report,#sec-find").forEach((e) => (e.hidden = true)); $("#notice").hidden = true; syncAdvanced(); loadPrep(); showPrep(setupStep); }
+  else { $$("#sec-prep-check,#sec-prep-merge").forEach((e) => (e.hidden = true)); setStepper(5); }
+}
+
 /* ---------- conditions: accept -> re-schedule automatically -> show what changed ---------- */
 let busyRegen = false;
 function renderConditions(list) {
@@ -483,6 +544,7 @@ function renderConditions(list) {
     try {
       const r = await api("/api/conditions/" + b.dataset.cid, { method: "DELETE" });
       renderConditions(r.conditions);
+      if (window.hasSchedule === false) { toast("ยกเลิกเงื่อนไขแล้ว"); return; }
       await regenerate(["ยกเลิกเงื่อนไข: " + r.removed]);
     } catch (e) { toast(e.message); }
   }));
@@ -550,7 +612,7 @@ async function aiSend() {
     const rej = (r.rejected || []).map((x) => `<div class="msg w">${esc(x.error)}</div>`).join("");
     const im = r.impact ? `<div class="impact"><b>ผลกระทบต่อตารางตอนนี้</b><span>${r.impact.blocks ? `ต้องย้ายหรือปรับ ${r.impact.blocks} บล็อก (${r.impact.periods} คาบ)` + (r.impact.groups.length ? ` ของกลุ่ม ${r.impact.groups.map(esc).join(", ")}${r.impact.groups_total > r.impact.groups.length ? ` และอีก ${r.impact.groups_total - r.impact.groups.length} กลุ่ม` : ""}` : "") : "ไม่กระทบตารางที่จัดไว้ตอนนี้"}</span></div>` : "";
     const acts = r.actions.length
-      ? `<div class="acts"><b>ผมจะตั้งเงื่อนไขนี้:</b>${r.actions.map((a, i) => `<label><input type="checkbox" data-i="${i}" checked> ${esc(a.text)}</label>`).join("")}${im}<button class="btn primary lg" type="button" data-apply>ยืนยัน แล้วจัดตารางใหม่</button><small>ไม่ถูกต้อง? พิมพ์บอกใหม่ได้เลย ยังไม่มีอะไรเปลี่ยนจนกว่าจะกดยืนยัน</small></div>` : "";
+      ? `<div class="acts"><b>ผมจะตั้งเงื่อนไขนี้:</b>${r.actions.map((a, i) => `<label><input type="checkbox" data-i="${i}" checked> ${esc(a.text)}</label>`).join("")}${im}<button class="btn primary lg" type="button" data-apply>${window.hasSchedule === false ? "ยืนยันเงื่อนไขนี้" : "ยืนยัน แล้วจัดตารางใหม่"}</button><small>ไม่ถูกต้อง? พิมพ์บอกใหม่ได้เลย ยังไม่มีอะไรเปลี่ยนจนกว่าจะกดยืนยัน</small></div>` : "";
     const b = aiBubble("bot" + (r.type === "ask" ? " ask" : ""), esc(r.text) + acts + rej + (r.mode !== "llm" ? `<div class="muted" style="font-size:13px;margin-top:4px">${esc(r.mode)}</div>` : ""));
     const ap = b.querySelector("[data-apply]");
     if (ap) ap.addEventListener("click", async () => {
@@ -563,6 +625,7 @@ async function aiSend() {
         renderConditions(a.conditions);
         aiHist.push({ role: "assistant", content: "ตั้งเงื่อนไขแล้ว: " + (a.applied.join(" · ") || "ไม่มีรายการใหม่") });
         if (!a.applied.length) { aiBubble("bot", esc((a.skipped || []).join(" · ") || "ไม่มีรายการที่ใช้ได้")); return; }
+        if (window.hasSchedule === false) { aiBubble("bot", "บันทึกเงื่อนไขแล้ว ตั้งเพิ่มได้อีก หรือกด เริ่มจัดตาราง ด้านล่างเมื่อพร้อม"); toast("บันทึกเงื่อนไขแล้ว"); return; }
         aiBubble("bot", "รับเงื่อนไขแล้ว กำลังจัดตารางใหม่ให้ ดูความคืบหน้าในกล่องด้านบน");
         goTab("grid");
         await regenerate(a.applied);

@@ -59,3 +59,42 @@ def test_apply_undo_rerun_and_changes():
     tch = TestClient(app)
     assert tch.post("/api/login", json={"username": "teacher", "password": "teacher1234"}).status_code == 200
     assert tch.delete("/api/conditions/x").status_code == 403 and tch.post("/api/assistant/apply", json={"actions": []}).status_code == 403
+
+
+def test_conditions_can_be_set_before_the_first_timetable():
+    c = TestClient(app)
+    assert c.post("/api/login", json={"username": "admin", "password": "admin1234"}).status_code == 200
+    r = c.get("/api/auto/sample/small?start=false").json()
+    assert r["job_id"] is None and r["summary"]["groups"] > 0
+    assert c.get("/api/status").json() == {**c.get("/api/status").json(), "has_problem": True, "has_schedule": False}
+    t = next(iter(S.problem.teachers.values()))
+    act = {"action": "teacher_unavailable", "teacher": t.id, "days": ["พฤหัสบดี"], "from": 4, "to": 4}
+    ap = c.post("/api/assistant/apply", json={"actions": [act]}).json()
+    assert len(ap["applied"]) == 1 and c.get("/api/conditions").json()[0]["teacher"] == t.id
+    j = _wait(c, c.post("/api/generate", json={"method": "cpsat", "seed": 1, "time_limit": 6, "quality": "normal"}).json()["job_id"])
+    assert j["status"] == "done" and j["changes"] is None  # first timetable, nothing to compare with
+    rep = c.get("/api/report").json()
+    assert next(x for x in rep["verification"]["checks"] if x["key"] == "unavailable")["ok"] and rep["verification"]["conflicts"] == 0
+    assert not any(pl for pl in S.current_run().placements if S.problem.courses[pl.course_id].teacher_id == t.id and pl.day == 3 and pl.start <= 3 < pl.start + pl.length)
+
+
+def test_prep_reports_each_file_and_the_merge():
+    c = TestClient(app)
+    assert c.post("/api/login", json={"username": "admin", "password": "admin1234"}).status_code == 200
+    r = c.get("/api/auto/sample/small?start=false").json()
+    assert len(r["files"]) == 5 and all(f["status"] == "ok" for f in r["files"])
+    kinds = {f["file"]: f["kind"] for f in r["files"]}
+    assert kinds["students.csv"] == "รายชื่อนักเรียน" and kinds["teachers.csv"] == "ข้อมูลครู"
+    prep = c.get("/api/prep").json()
+    assert prep["merge"]["counts"]["groups"] == 6 and prep["merge"]["counts"]["courses"] == 48
+    tch = TestClient(app)
+    assert tch.post("/api/login", json={"username": "teacher", "password": "teacher1234"}).status_code == 200
+    assert tch.get("/api/prep").status_code == 403
+
+
+def test_filecheck_flags_bad_files():
+    from app import filecheck
+    out = filecheck.check_files([("notes.pdf", b"x"), ("empty.csv", b""), ("t.csv", "teacher_id,teacher_name\nT1,A\nT1,B\n".encode())])
+    by = {e["file"]: e for e in out}
+    assert by["notes.pdf"]["status"] == "error" and by["empty.csv"]["status"] == "error"
+    assert by["t.csv"]["rows"] == 2
