@@ -146,3 +146,11 @@ def test_big_teacher_lists_are_trimmed_to_named_teachers():
     assert "X42=ครูทดสอบ042" in ctx and "X7=" not in ctx and len(ctx) < 1500
     ctx2 = assistant._chat_context(prob, None, [{"role": "user", "content": "ครูไม่มีจริง"}])
     assert "ask for the exact name" in ctx2
+
+
+def test_index_versions_static_assets():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    r = TestClient(app).get("/")
+    assert r.status_code == 200 and "/static/app.js?v=" in r.text and "/static/app.css?v=" in r.text
+    assert r.headers["cache-control"] == "no-cache"

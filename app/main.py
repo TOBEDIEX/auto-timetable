@@ -666,4 +666,9 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 @app.get("/")
 async def index():
-    return FileResponse(STATIC / "index.html")
+    """Serve the page with a version on app.css/app.js so a browser never mixes a new page with old cached scripts."""
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    for name in ("app.css", "app.js"):
+        ver = int((STATIC / name).stat().st_mtime)
+        html = html.replace(f'/static/{name}"', f'/static/{name}?v={ver}"')
+    return Response(html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
