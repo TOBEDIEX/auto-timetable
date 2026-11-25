@@ -266,6 +266,9 @@ period table). Omit "from"/"to" when the whole day is meant.
             {"action":"teacher_max_per_day","teacher":"<teacher id>","value":<int>}
             {"action":"teacher_max_per_week","teacher":"<teacher id>","value":<int>}
             {"action":"teacher_replace","from_teacher":"<id>","to_teacher":"<id>","subject":"<optional>","group":"<optional>"}
+Wording hints: "ล็อก / กำหนดให้เรียน / ย้ายไปเรียนที่ <day> คาบ n" = subject_pin; "ยกเลิกวิชา" = subject_periods with value 0;
+"ลา / ไม่มา / ออก" (teacher) = teacher_unavailable with days ["ทุกวัน"], and if someone is named to cover, also teacher_replace.
+For subject actions never ask about teachers or clashes: the checker validates availability itself, just emit the action.
 Rules: never invent or guess a teacher - if the name matches none or several, ask. If a time is given without a day, ask which
 day(s) (do not assume every day). Remember what the user already told you in this conversation and do not ask for it again.
 Convert times to period numbers yourself with the period table, do not ask the user for periods: "ช่วงเช้า" = the periods before the lunch
@@ -388,6 +391,7 @@ def chat(prob: Problem, messages, facts: Optional[list[str]] = None) -> dict:
         actions, rejected = ([], [])
         if typ == "propose":
             actions, rejected = _validate_all(prob, obj.get("actions"))
+            first_rejected = list(rejected)
             if rejected:  # one self-correction round: tell the model what the checker rejected
                 fix = "The checker rejected: " + "; ".join(x["error"] for x in rejected) + \
                       ". Reply again with the JSON object: fix it, or ask the user if you need more information."
@@ -396,7 +400,7 @@ def chat(prob: Problem, messages, facts: Optional[list[str]] = None) -> dict:
                 if obj2 is not None:
                     obj = obj2
                     typ = obj.get("type") if obj.get("type") in ("ask", "propose", "answer") else "answer"
-                    actions, rejected = _validate_all(prob, obj.get("actions")) if typ == "propose" else ([], [])
+                    actions, rejected = _validate_all(prob, obj.get("actions")) if typ == "propose" else ([], first_rejected)
             if typ == "propose" and not actions:
                 typ = "ask" if not rejected else "answer"
         text = str(obj.get("text") or "").strip()[:1500]

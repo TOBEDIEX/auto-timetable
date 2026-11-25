@@ -130,7 +130,7 @@ def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int 
     if st in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         for uid in by_uid:
             for r in rooms_of[uid]:
-                if sv.value(y[(uid, r.id)]):
+                if (uid, r.id) in y and sv.value(y[(uid, r.id)]):  # rooms closed at that time have no variable
                     assign[uid] = r.id
                     break
             else:

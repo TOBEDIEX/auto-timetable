@@ -126,3 +126,13 @@ def test_save_and_load_keep_the_new_fields():
     back = Problem.from_dict(prob.to_dict())
     assert back.config.blocked == prob.config.blocked and back.groups[g.id].unavailable == prob.groups[g.id].unavailable
     assert back.courses[c.id].forbid == prob.courses[c.id].forbid
+
+
+def test_room_assignment_fallback_with_closed_rooms_does_not_crash():
+    """Regression: when best-fit fails and the exact assignment runs, rooms closed at that time have no variable."""
+    from app.solvers.cpsat import assign_rooms
+    prob = _prob()
+    u = prob.units()[0]
+    busy0 = {(r.id, 0, 0) for r in prob.rooms.values()}  # every room closed Monday period 1
+    assign, failed = assign_rooms(prob, [(u, 0, 0)], busy0=busy0)
+    assert assign == {} and failed == [u.uid]
