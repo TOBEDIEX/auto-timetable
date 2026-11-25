@@ -58,7 +58,9 @@ def preflight(prob: Problem) -> dict:
             room_pressure.append((n / (k * total), rt))
     room_pressure.sort(reverse=True)
     no_opts = [u.uid for u in units if not opts[u.uid]]
+    from .metrics import forced_late_group_days
     return {
+        "late_forced": forced_late_group_days(prob),
         "units": len(units), "no_options": no_opts,
         "avg_options": round(sum(len(v) for v in opts.values()) / max(1, len(units)), 1),
         "busiest_teachers": [(prob.teachers[t].name, round(100 * p)) for p, t in busiest],
@@ -121,7 +123,7 @@ def _evaluate(prob, res: SolveResult, weights) -> dict:
 
 def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: float = 30.0,
               deterministic: bool = False, weights: Optional[dict] = None, cancel=None,
-              log: Optional[Callable[[str, str], None]] = None) -> RunResult:
+              log: Optional[Callable[[str, str], None]] = None, quick: bool = False) -> RunResult:
     weights = {**DEFAULT_WEIGHTS, **(weights or {})}
     run = RunResult(uuid.uuid4().hex[:8], method, seed,
                     {"time_limit": time_limit, "deterministic": deterministic, "weights": weights})
@@ -140,6 +142,9 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
         step("plan", f"คอขวดฝั่งครู (โหลดต่อเวลาว่าง): {txt}")
     if pf["room_pressure"]:
         step("plan", "ความแน่นของห้อง: " + ", ".join(f"{rt} {p}%" for rt, p in pf["room_pressure"]))
+    if pf.get("late_forced"):
+        step("plan", f"ห้องแน่นจนบางคาบสุดท้ายของวันต้องถูกใช้: เลิกดึก (หลัง 16:00) เลี่ยงไม่ได้อย่างน้อย {pf['late_forced']} วัน-กลุ่ม "
+                     "ตารางจะเลิกดึกหลายวันแม้จัดดีที่สุด ต้องเพิ่มห้องหรือลดคาบถึงจะเลิกเร็วขึ้น")
     if pf["no_options"]:
         step("plan", f"พบ {len(pf['no_options'])} บล็อกที่ไม่มีช่องลงได้เลย จะรายงานแยกให้")
     step("plan", {
@@ -170,7 +175,7 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
 
     def act_cpsat(hint):
         step("act", f"รัน CP-SAT สูงสุด {time_limit:.0f} วินาที (seed {seed}{', 1 เธรดเพื่อทำซ้ำได้' if deterministic else ''})")
-        r = solve_cpsat(prob, seed, time_limit, weights, deterministic, hint, cancel)
+        r = solve_cpsat(prob, seed, time_limit, weights, deterministic, hint, cancel, quick=quick)
         results["cpsat"] = r
         step("act", f"CP-SAT: สถานะ {r.status}, วาง {sum(p.length for p in r.placements)} คาบ ใน {r.seconds:.1f} วิ")
         return r
@@ -197,7 +202,7 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
             and not cancelled() and time.time() - t0 < time_limit * 3:
         step("act", "ยังวางไม่ครบ: ลองรอบสองด้วยเวลาเพิ่มอีก 50% โดยใช้ผลรอบแรกเป็นจุดเริ่มต้น")
         tl_bak = time_limit
-        r2 = solve_cpsat(prob, seed + 1, tl_bak * 1.5, weights, deterministic, primary.placements, cancel)
+        r2 = solve_cpsat(prob, seed + 1, tl_bak * 1.5, weights, deterministic, primary.placements, cancel, quick=quick)
         if sum(p.length for p in r2.placements) >= sum(p.length for p in primary.placements):
             primary = r2
             results["cpsat"] = r2

@@ -218,7 +218,8 @@ async function loadSchedule() {
   const m = rep.metrics, v = rep.verification;
   $("#vstats").innerHTML = [
     [v.conflicts, "conflict", v.conflicts ? "bad" : "ok"], [`${m.placed_periods}/${m.demand_periods}`, "คาบที่วางได้", m.placed_periods < m.demand_periods ? "bad" : "ok"],
-    [m.room_utilization_pct + "%", "อัตราใช้ห้อง"], [m.idle_periods, "คาบว่างของกลุ่มรวม"], [m.avg_teacher_per_day, "คาบ/วัน ครูเฉลี่ย"], [rep.run.seconds + "s", "เวลาคำนวณ"],
+    [m.room_utilization_pct + "%", "อัตราใช้ห้อง"], [m.idle_periods, "คาบว่างของกลุ่มรวม"],
+    [`${m.late_group_days}/${m.group_days}`, m.late_forced_min ? `วันเรียนที่เลิกดึก (เลี่ยงไม่ได้ ≥ ${m.late_forced_min})` : "วันเรียนที่เลิกดึก (หลัง 16:00)"], [m.avg_teacher_per_day, "คาบ/วัน ครูเฉลี่ย"], [rep.run.seconds + "s", "เวลาคำนวณ"],
   ].map(([b, k, c]) => `<div class="stat"><b ${c ? `class="pill ${c}" style="font-size:20px;padding:0 8px"` : ""}>${esc(b)}</b><small>${k}</small></div>`).join("");
   $("#checks").innerHTML = v.checks.map((c) => `<div class="check"><span class="pill ${c.ok ? "ok" : "bad"}">${c.ok ? "ผ่าน" : c.count}</span><span>${esc(c.label)}</span></div>` +
     (c.ok ? "" : `<details open><summary>รายละเอียด</summary>${c.details.slice(0, 8).map((d) => `<div>${esc(d)}</div>`).join("")}</details>`)).join("");
@@ -262,7 +263,7 @@ $("#sid").addEventListener("keydown", (e) => e.key === "Enter" && studentLookup(
 /* ---------- advanced: rerun, rules, assistant, compare ---------- */
 $("#go").addEventListener("click", async () => {
   try {
-    const r = await api("/api/generate", { json: { method: $("#alg").value, seed: +$("#seed").value, time_limit: $("#tl").value ? +$("#tl").value : null, deterministic: $("#det").checked } });
+    const r = await api("/api/generate", { json: { method: $("#alg").value, seed: +$("#seed").value, time_limit: $("#tl").value ? +$("#tl").value : null, quality: $("#quality").value, deterministic: $("#det").checked } });
     renderTrace("#trace2", []); watchJob(r.job_id, { bar: "#jbar2", trace: "#trace2", done: () => { toast("จัดตารางเสร็จแล้ว"); loadSchedule(); } });
   } catch (e) { toast(e.message); }
 });

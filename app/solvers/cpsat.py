@@ -17,6 +17,7 @@ plus a list of what could not be placed, and the agent explains why.
 from __future__ import annotations
 
 import os
+import re
 import time
 from collections import defaultdict
 from typing import Optional
@@ -45,6 +46,8 @@ class Fixed:
 
 
 MAX_VARS = 60_000  # above this many start-time variables the problem is solved group-batch by group-batch
+B_MIN_SECONDS = 8.0  # soft-polish budget once everything is placed: at least this ...
+B_FACTOR = 1.5       # ... or this many times the time phase A took
 
 
 class _Progress(cp_model.CpSolverSolutionCallback):
@@ -291,7 +294,8 @@ def _filter_opts(prob, units, opts, fixed: Fixed):
     return out
 
 
-def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel, t0, progress, fixed: Fixed):
+def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel, t0, progress, fixed: Fixed,
+                  quick: bool = False):
     """Two-phase CP-SAT over `units`. Returns (timed, unplaced_uids, notes, status_name, objective)."""
     ok = (cp_model.OPTIMAL, cp_model.FEASIBLE)
     notes: list[str] = []
@@ -299,6 +303,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     started = time.time()
     unplaced = [u.uid for u in units if not opts[u.uid].times]
 
+    # Phase A: place everything (no soft terms, small model)
     A = _build(prob, units, opts, w, False, fixed)
     if hint:
         for key, val in _hint_from_placements(units, opts, hint).items():
@@ -320,10 +325,10 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
         for key, val in (a_vals or {}).items():
             B.m.add_hint(B.x[key], val)
         remaining = float(time_limit) - (time.time() - started)
-        if a_len == A.total_len:
+        if quick and a_len == A.total_len:
             # everything is placed already: polishing the soft terms gets a budget proportional to the
             # time it took to place, instead of burning the whole limit
-            remaining = min(remaining, max(8.0, 1.5 * (time.time() - started)))
+            remaining = min(remaining, max(B_MIN_SECONDS, B_FACTOR * (time.time() - started)))
         solverB, stB = _run(B, remaining, seed, workers, cancel, t0, progress, "B")
         notes.append(f"B={solverB.status_name(stB)} ({time.time() - started:.1f}s)")
         if stB in ok:
@@ -408,7 +413,7 @@ def _batches(prob: Problem, units, limit: int):
 
 def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights: Optional[dict] = None,
                 deterministic: bool = False, hint: Optional[list[Placement]] = None, cancel=None,
-                batch_units: Optional[int] = None) -> SolveResult:
+                batch_units: Optional[int] = None, quick: bool = False) -> SolveResult:
     t0 = time.time()
     w = {**DEFAULT_WEIGHTS, **(weights or {})}
     workers = 1 if deterministic else max(1, min(8, os.cpu_count() or 1))
@@ -448,8 +453,10 @@ def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights:
             ids = {(u.course_id, u.index) for u in sub}
             sub_hint = [h for h in hint if (h.course_id, h.index) in ids]
         timed, unp, nts, st, _obj = _solve_subset(prob, sub, opts, w, seed, share, workers, sub_hint, cancel, t0,
-                                                  progress, fixed)
-        a_opt.append(any(n.startswith("A=OPTIMAL") for n in nts))
+                                                  progress, fixed, quick)
+        # placement can't be improved when everything placeable is placed (or the solver proved the optimum)
+        a_opt.append(any(re.match(r"^A=(\w+) (\d+)/(\d+)", n) and (re.match(r"^A=OPTIMAL", n) or
+                         re.match(r"^A=\w+ (\d+)/\1\b", n)) for n in nts))
         statuses.append(st)
         notes += [f"[{bi + 1}/{len(groups)}] " + n for n in nts] if batched else nts
         if timed:

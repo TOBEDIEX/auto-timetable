@@ -287,10 +287,15 @@ async def set_rules(request: Request, _: dict = Depends(admin)):
 
 
 # ---------------------------------------------------------------- generate
-def auto_time_limit(prob: Problem) -> float:
-    """Time budget chosen from problem size so the user never has to think about it."""
+QUALITY = {"fast": 0.5, "normal": 1.0, "best": 3.0}  # multiplier on the automatic time budget
+
+
+def auto_time_limit(prob: Problem, quality: str = "normal") -> float:
+    """Time budget chosen from problem size so the user never has to think about it.
+    More time = a more even, more compact timetable (the polishing phase uses all of it)."""
     n = len(prob.units())
-    return float(max(10, min(240, 10 + n / 8)))
+    base = max(10, min(240, 10 + n / 8))
+    return float(min(600, max(10, base * QUALITY.get(quality, 1.0))))
 
 
 @app.post("/api/generate")
@@ -303,13 +308,15 @@ async def generate(request: Request, _: dict = Depends(admin)):
         raise HTTPException(400, "วิธีไม่ถูกต้อง")
     try:
         seed = int(body.get("seed", 42))
-        tl = float(body["time_limit"]) if body.get("time_limit") not in (None, "", 0) else auto_time_limit(S.problem)
+        quality = body.get("quality", "normal")
+        tl = float(body["time_limit"]) if body.get("time_limit") not in (None, "", 0) else auto_time_limit(S.problem, quality)
     except (TypeError, ValueError):
         raise HTTPException(400, "seed/เวลาต้องเป็นตัวเลข")
-    return {"job_id": _start_job(method, seed, max(2.0, min(300.0, tl)), bool(body.get("deterministic", False)))}
+    return {"job_id": _start_job(method, seed, max(2.0, min(600.0, tl)), bool(body.get("deterministic", False)),
+                                 quick=(quality == "fast"))}
 
 
-def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = False) -> str:
+def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = False, quick: bool = False) -> str:
     running = [j for j in S.jobs.values() if j["status"] == "running"]
     if running and not replace:
         raise HTTPException(409, "มีงานจัดตารางกำลังทำงานอยู่")
@@ -327,7 +334,7 @@ def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = Fal
         try:
             def log(kind, text):
                 job["trace"].append({"step": kind, "text": text, "t": round(time.time() - job["started"], 1)})
-            run = run_agent(prob, method, seed, tl, det, weights, job["cancel"], log)
+            run = run_agent(prob, method, seed, tl, det, weights, job["cancel"], log, quick=quick)
             with S.lock:
                 if job.get("superseded"):
                     return

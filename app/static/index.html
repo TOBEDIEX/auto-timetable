@@ -140,6 +140,8 @@
               <div>
                 <div class="field"><label for="alg">วิธีจัด</label>
                   <select id="alg"><option value="cpsat">CP-SAT (แนะนำ)</option><option value="compare">เทียบทุกวิธี (greedy, GA, CP-SAT)</option><option value="ga">Genetic Algorithm</option><option value="greedy">Greedy (baseline)</option></select></div>
+                <div class="field"><label for="quality">ความละเอียด (ยิ่งนาน ตารางยิ่งโปร่งและเลิกเร็วขึ้น)</label>
+                  <select id="quality"><option value="fast">เร็ว (เวลา ½ เท่า)</option><option value="normal" selected>ปกติ</option><option value="best">ละเอียด (เวลา 3 เท่า)</option></select></div>
                 <div class="field"><label for="seed">Seed</label><input id="seed" type="number" value="42"></div>
                 <div class="field"><label for="tl">เวลาจำกัด (วินาที, เว้นว่าง = อัตโนมัติ)</label><input id="tl" type="number" min="2" max="300" placeholder="อัตโนมัติ"></div>
                 <div class="field"><label><input id="det" type="checkbox"> ทำซ้ำได้แน่นอน (1 เธรด ช้ากว่า)</label></div>
