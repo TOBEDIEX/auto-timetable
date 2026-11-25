@@ -16,7 +16,7 @@ import re
 from typing import Optional
 
 from .loader import _fz, parse_slots
-from .model import DAY_SHORT, Problem
+from .model import DAY_NAMES, DAY_SHORT, Problem
 
 LLM_URL = "https://api.anthropic.com/v1/messages"
 SOFT_KEYS = {"group_gaps": "คาบว่างของกลุ่มเรียน", "teacher_gaps": "คาบว่างของครู", "spread": "วิชาเดียวกันซ้ำวันเดียวกัน",
@@ -56,8 +56,9 @@ def call_llm_chat(system: str, messages: list[dict], max_tokens: int = 900) -> s
     cfg = _openai_cfg()
     if cfg:
         base, key = cfg
-        # gpt-oss is a reasoning model: hidden reasoning tokens count against max_tokens, so leave headroom.
-        body = {"model": os.environ.get("TT_LLM_MODEL", DEFAULT_OPENAI_MODEL), "max_tokens": max_tokens + 1500,
+        # gpt-oss is a reasoning model: hidden reasoning tokens count against max_tokens, so leave headroom
+        # (but not too much: free tiers count the reserved max_tokens against the per-minute token limit).
+        body = {"model": os.environ.get("TT_LLM_MODEL", DEFAULT_OPENAI_MODEL), "max_tokens": max_tokens + 800,
                 "temperature": 0.2, "messages": [{"role": "system", "content": system}] + messages}
         effort = os.environ.get("TT_LLM_EFFORT", "low").strip()
         if effort:
@@ -95,6 +96,60 @@ def _find_teacher(prob: Problem, ref: str):
     return hits[0] if len(hits) == 1 else None
 
 
+_DAY_ALIASES = {"พฤหัส": 3, "mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+
+
+def _day_index(name) -> Optional[int]:
+    n = re.sub(r"^วัน", "", str(name or "").strip().lower())
+    for i, full in enumerate(DAY_NAMES):
+        if n == full or n == DAY_SHORT[i].rstrip(".") or (len(n) >= 3 and n[:3] == full[:3] and n.startswith(full[:3]) and len(n) <= len(full)):
+            return i
+    return _DAY_ALIASES.get(n) if n in _DAY_ALIASES else _DAY_ALIASES.get(n[:3])
+
+
+def _slots_from_days(a: dict) -> tuple[Optional[str], str]:
+    """Structured form {"days":["จันทร์","พุธ"],"from":2,"to":2} -> 'จ.2-2;พ.2-2'. No 'from' = the whole day."""
+    days = a.get("days")
+    if not isinstance(days, list) or not days:
+        return None, "ต้องระบุวัน"
+    idx = []
+    for dn in days:
+        i = _day_index(dn)
+        if i is None:
+            return None, f"ไม่รู้จักวัน '{dn}'"
+        idx.append(i)
+    f, t = a.get("from"), a.get("to", a.get("from"))
+    toks = []
+    for i in idx:
+        letter = DAY_SHORT[i].rstrip(".")
+        if f is None:
+            toks.append(letter)
+        else:
+            try:
+                f_, t_ = int(f), int(t)
+            except (TypeError, ValueError):
+                return None, "คาบต้องเป็นจำนวนเต็ม"
+            toks.append(f"{letter}.{f_}-{t_}")
+    return ";".join(toks), ""
+
+
+def describe_slots(slots: set, cfg) -> str:
+    """Readable form of {(day, period)} for the confirm screen, e.g. 'จันทร์ คาบ 2 (09:00); พุธ คาบ 2 (09:00)'.
+    Built from the parsed slots, not from the model's own wording, so a wrong day cannot hide behind a nice sentence."""
+    out = []
+    for d in sorted({d for d, _ in slots}):
+        ps = sorted(p for dd, p in slots if dd == d)
+        runs, start = [], ps[0]
+        for prev, cur in zip(ps, ps[1:] + [None]):
+            if cur is None or cur != prev + 1:
+                runs.append((start, prev))
+                start = cur
+        name = DAY_NAMES[d] if d < len(DAY_NAMES) else str(d + 1)
+        for a, b in runs:
+            out.append(f"{name} คาบ {a + 1}" + (f"-{b + 1}" if b != a else "") + f" ({cfg.time_of(a)})")
+    return "; ".join(out)
+
+
 def validate_action(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
     """Return (clean_action, error). Anything not recognised or out of range is rejected."""
     kind = a.get("action")
@@ -103,12 +158,17 @@ def validate_action(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         if t is None:
             return None, f"ไม่พบครู '{a.get('teacher')}' (หรือชื่อกำกวมหลายคน)"
         if kind == "teacher_unavailable":
+            if a.get("days") is not None:
+                built, derr = _slots_from_days(a)
+                if built is None:
+                    return None, derr
+                a = {**a, "slots": built}
             slots, bad = parse_slots(str(a.get("slots", "")), prob.config)
             if bad or not slots:
                 return None, f"อ่านช่วงเวลา '{a.get('slots')}' ไม่ได้"
             lab = ";".join(sorted({f"{DAY_SHORT[d]}{p + 1}" for d, p in slots}))
             return ({"action": kind, "teacher": t.id, "slots": str(a["slots"]),
-                     "text": f"ครู {t.name} ไม่ว่าง {a['slots']} ({len(slots)} คาบ)"}, "")
+                     "text": f"ครู {t.name} ไม่ว่าง {describe_slots(slots, prob.config)} ({len(slots)} คาบ)"}, "")
         try:
             v = int(a.get("value"))
         except (TypeError, ValueError):
@@ -271,21 +331,35 @@ Reply with ONLY one JSON object, no other text. Its shape depends on "type":
 {"type":"answer","text":"<Thai answer>"}
    -> for questions about the data or the latest results. Use ONLY the facts given below; if the fact is not given, say you do not know.
 Allowed actions:
-{"action":"teacher_unavailable","teacher":"<teacher id>","slots":"<slot list>"}
+{"action":"teacher_unavailable","teacher":"<teacher id>","days":["จันทร์","พุธ"],"from":<first period>,"to":<last period>}
+   (days = full Thai day names; "from"/"to" are period numbers from the period table; omit both when the whole day is unavailable)
 {"action":"teacher_max_per_day","teacher":"<teacher id>","value":<int>}
 {"action":"set_weight","key":"group_gaps|teacher_gaps|spread|late","value":<0-20>}
-Slot list = items joined by ';'. Day letters: จ อ พ พฤ ศ ส อา. Item forms: "ศ" (whole day), "ศ.3" (period 3), "ศ.6-12" (periods 6 to 12).
 Rules: never invent or guess a teacher - if the name matches none or several, ask. If a time is given without a day, ask which
 day(s) (do not assume every day). Remember what the user already told you in this conversation and do not ask for it again.
-Convert times (e.g. "9 โมง", "ช่วงบ่าย") to period numbers with the period table. Ask one question at a time."""
+Convert times to period numbers yourself with the period table, do not ask the user for periods: "ช่วงเช้า" = the periods before the lunch
+break, "ช่วงบ่าย" = the periods after it, "9 โมง" = the period that starts at 09:00. Ask one question at a time.
+For a question about the data or results, answer directly from the facts (type "answer"); do not ask a question back unless the
+question itself is unclear. If the facts do not contain the answer, say so."""
 
 MAX_HISTORY = 12
 MAX_ASKS = 3  # after this many questions in a row the model must stop asking
 
 
-def _chat_context(prob: Problem, facts: Optional[list[str]]) -> str:
-    names = ", ".join(f"{t.id}={t.name}" for t in list(prob.teachers.values())[:200])
-    parts = [_schedule_hint(prob), f"Teachers: {names}"]
+def _teacher_list(prob: Problem, hist: list[dict]) -> str:
+    """All teachers when there are few; otherwise only those mentioned by name (keeps the prompt small)."""
+    ts = list(prob.teachers.values())
+    if len(ts) <= 60:
+        return ", ".join(f"{t.id}={t.name}" for t in ts)
+    said = _fz(" ".join(m["content"] for m in hist if m["role"] == "user"))
+    hit = [t for t in ts if len(_fz(re.sub(r"^(ครู|อาจารย์)", "", t.name))) >= 2 and _fz(re.sub(r"^(ครู|อาจารย์)", "", t.name)) in said]
+    if hit:
+        return ", ".join(f"{t.id}={t.name}" for t in hit[:40]) + f" (matches only; {len(ts)} teachers in total)"
+    return f"(none matches the name the user typed; {len(ts)} teachers in total - ask for the exact name)"
+
+
+def _chat_context(prob: Problem, facts: Optional[list[str]], hist: Optional[list[dict]] = None) -> str:
+    parts = [_schedule_hint(prob), "Teachers: " + _teacher_list(prob, hist or [])]
     if facts:
         parts.append("Latest results (facts):\n" + "\n".join(facts))
     else:
@@ -350,7 +424,7 @@ def chat(prob: Problem, messages, facts: Optional[list[str]] = None) -> dict:
         return {"mode": "rule", "type": "answer", "rejected": rejected, "actions": [],
                 "text": "ยังไม่ได้ตั้งค่า LLM จึงคุยต่อเนื่องไม่ได้ ลองรูปแบบ: ครูสมศรี ไม่ว่างวันศุกร์ / ครูวิชัย สอนไม่เกิน 4 คาบ / เพิ่มน้ำหนักคาบว่างครู 10"}
 
-    system = CHAT_SYSTEM + "\n\n" + _chat_context(prob, facts)
+    system = CHAT_SYSTEM + "\n\n" + _chat_context(prob, facts, hist)
     if _trailing_asks(hist) >= MAX_ASKS:
         system += "\n\nYou have already asked several questions. Do NOT ask again: either propose with your assumptions stated in text, or answer that you cannot."
     msgs = [{"role": m["role"], "content": m["content"]} for m in hist]
@@ -382,7 +456,9 @@ def chat(prob: Problem, messages, facts: Optional[list[str]] = None) -> dict:
         return {"mode": "llm", "type": typ, "text": text, "actions": actions, "rejected": rejected}
     except Exception as e:  # network/model failure must not break the feature
         actions, rejected = _validate_all(prob, rule_based_parse(prob, last))
-        note = f"LLM ใช้ไม่ได้ ({type(e).__name__})"
+        code = getattr(getattr(e, "response", None), "status_code", None)
+        why = {429: "โควตา/ความถี่ของ API เต็ม รอสักครู่แล้วลองใหม่", 401: "API key ไม่ถูกต้อง", 403: "API key ไม่มีสิทธิ์หรือเครือข่ายถูกบล็อก"}.get(code, type(e).__name__)
+        note = f"LLM ใช้ไม่ได้ ({why})"
         if actions:
             return {"mode": f"rule ({note})", "type": "propose", "text": f"{note} จึงแปลงด้วยกฎแทน", "actions": actions, "rejected": rejected}
-        return {"mode": f"rule ({note})", "type": "answer", "text": f"{note} ลองใหม่อีกครั้ง หรือใช้รูปแบบ: ครูสมศรี ไม่ว่างวันศุกร์", "actions": [], "rejected": rejected}
+        return {"mode": f"rule ({note})", "type": "answer", "text": f"{note} หรือใช้รูปแบบ: ครูสมศรี ไม่ว่างวันศุกร์", "actions": [], "rejected": rejected}

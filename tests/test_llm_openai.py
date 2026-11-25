@@ -124,3 +124,25 @@ def test_chat_endpoint_requires_admin_and_data(monkeypatch):
     from app.main import app
     c = TestClient(app)
     assert c.post("/api/assistant/chat", json={"messages": []}).status_code in (401, 403)
+
+
+def test_structured_days_are_converted_and_shown_readably():
+    prob = _prob()
+    t = next(iter(prob.teachers.values()))
+    ok, err = assistant.validate_action(prob, {"action": "teacher_unavailable", "teacher": t.id, "days": ["จันทร์", "วันพุธ"], "from": 2, "to": 2})
+    assert not err and "จันทร์ คาบ 2 (09:00)" in ok["text"] and "พุธ คาบ 2" in ok["text"] and ok["slots"] == "จ.2-2;พ.2-2"
+    whole, _ = assistant.validate_action(prob, {"action": "teacher_unavailable", "teacher": t.id, "days": ["ศุกร์"]})
+    assert "ศุกร์ คาบ 1-" in whole["text"]
+    bad, e = assistant.validate_action(prob, {"action": "teacher_unavailable", "teacher": t.id, "days": ["วันพรุ่งนี้"], "from": 1, "to": 2})
+    assert bad is None and "ไม่รู้จักวัน" in e
+
+
+def test_big_teacher_lists_are_trimmed_to_named_teachers():
+    from app.model import Teacher
+    prob = _prob()
+    for i in range(100):
+        prob.teachers[f"X{i}"] = Teacher(f"X{i}", f"ครูทดสอบ{i:03d}", 6, set(), 0)
+    ctx = assistant._chat_context(prob, None, [{"role": "user", "content": "ครูทดสอบ042 ไม่ว่างวันศุกร์"}])
+    assert "X42=ครูทดสอบ042" in ctx and "X7=" not in ctx and len(ctx) < 1500
+    ctx2 = assistant._chat_context(prob, None, [{"role": "user", "content": "ครูไม่มีจริง"}])
+    assert "ask for the exact name" in ctx2
