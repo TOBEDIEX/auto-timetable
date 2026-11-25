@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import assistant, editing, filecheck, loader, official, sample, views
+from . import archives, assistant, editing, filecheck, loader, official, sample, views
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -433,11 +433,16 @@ async def auto_import(files: list[UploadFile] = File(...), method: str = Form("c
     data = [(f.filename or "file", await f.read()) for f in files]
     if not data:
         raise HTTPException(400, "ไม่พบไฟล์")
+    try:
+        data, zip_notes = archives.expand(data)  # a .zip is treated as the files inside it
+    except archives.ArchiveError as e:
+        raise HTTPException(422, str(e))
     prob, issues = loader.auto_load(data)
     if not prob.courses:
         raise HTTPException(422, "อ่านรายวิชาจากไฟล์นี้ไม่ได้เลย (ไม่พบตารางที่มีรหัสวิชา/ครู/กลุ่ม/จำนวนคาบ) ลองส่งไฟล์ที่มีรายวิชา")
     method, quality = _job_choice(method, quality)
-    return _adopt(prob, issues, ", ".join(n for n, _ in data), method, quality, start, filecheck.check_files(data))
+    report = filecheck.check_files(data) + [{"file": zn, "kind": "ไฟล์ zip", "rows": 0, "status": "warn", "notes": [msg], "size": 0} for zn, msg in zip_notes]
+    return _adopt(prob, issues, ", ".join(n for n, _ in data), method, quality, start, report)
 
 
 @app.get("/api/auto/sample/{size}")
