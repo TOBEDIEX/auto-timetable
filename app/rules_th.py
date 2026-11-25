@@ -1,0 +1,309 @@
+"""Thai request -> condition actions WITHOUT a language model (used when no LLM is configured or it is unavailable).
+
+It finds real names from the data (teachers, groups, rooms, subjects) in the sentence, reads days / periods / clock times
+("9 โมง", "หลัง 17:00", "ช่วงบ่าย", "คาบ 3-5", "จันทร์ถึงศุกร์"), and fills the same structured actions the model would produce.
+Everything it returns still goes through conditions.validate, so a wrong guess is rejected or shown on the confirm screen.
+
+parse(prob, text) -> (actions, need)
+  need is a short Thai question when the sentence is understood but incomplete (e.g. no day given), else None.
+"""
+from __future__ import annotations
+
+import re
+
+from .model import DAY_NAMES, Problem
+
+_DAY = r"(จันทร์|อังคาร|พุธ|พฤหัสบดี|พฤหัส|ศุกร์|เสาร์|อาทิตย์)"
+_DAY_IDX = {"จันทร์": 0, "อังคาร": 1, "พุธ": 2, "พฤหัสบดี": 3, "พฤหัส": 3, "ศุกร์": 4, "เสาร์": 5, "อาทิตย์": 6}
+_ALL_DAYS = r"ทุกวัน|ทั้งสัปดาห์|ทั้งอาทิตย์|ตลอดสัปดาห์|ทุกๆวัน"
+KW_UNAVAIL = r"ไม่ว่าง|ไม่สะดวก|ติดธุระ|ไม่มา|ลา(?:ป่วย|กิจ|พักร้อน)?(?![ก-ฮ])|ไปอบรม|ไปราชการ|ไปสัมมนา|ว่างไม่ได้"
+KW_LEAVE = r"ลา(?:ป่วย|กิจ|พักร้อน)?(?![ก-ฮ])|ไปอบรม|ไปราชการ|ไปสัมมนา|ไม่มา"
+KW_CLOSE = r"ปิด|ใช้ไม่ได้|ซ่อม|เสีย|งดใช้|ไม่เปิด"
+KW_BLOCK = r"ปิด|ห้ามจัด|ไม่จัด|ไม่ให้จัด|งดเรียน|ไม่เรียน|หยุดเรียน|เลิกไม่เกิน|ห้ามเรียน|ห้ามมี"
+KW_FORBID = r"ไม่จัด|ห้ามจัด|ไม่ให้จัด|ไม่ให้เรียน|ห้ามเรียน|ห้ามอยู่|ไม่เรียน"
+KW_PIN = r"ล็อก|ล็อค|กำหนดให้เรียน|กำหนดให้เริ่ม|ให้เริ่มเรียน|ให้เรียน|ย้าย(?:วิชา)?.{0,40}?ไป(?:เรียน)?|เรียน.{0,15}เสมอ"
+TITLE = r"(?:ครู|อาจารย์|อ\.)"
+
+
+# ------------------------------------------------------------------ entities found in the sentence
+def _title_free(name: str) -> str:
+    return re.sub(r"^(ครู|อาจารย์|อ\.|คุณครู|ห้องเรียน|ห้อง|กลุ่ม)\s*", "", str(name or "").strip())
+
+
+def _best(items, text, prefix_re, min_len=2, bare=False):
+    """items = [(id, name)] -> list of (id, position) found in text, longest names first, no overlaps."""
+    cands = []
+    for iid, name in items:
+        core = _title_free(name)
+        if len(core) < min_len:
+            continue
+        pat = (prefix_re + r"\s*" if prefix_re else "") + re.escape(core)
+        flags = re.I
+        m = re.search(pat, text, flags)
+        if m is None and bare and len(core) >= 4:
+            m = re.search(re.escape(core), text, flags)
+        if m:
+            cands.append((len(core), m.start(), m.end(), iid))
+    cands.sort(key=lambda x: (-x[0], x[1]))
+    taken, out = [], []
+    for ln, s, e, iid in cands:
+        if any(not (e <= ts or s >= te) for ts, te in taken):
+            continue
+        taken.append((s, e))
+        out.append((iid, s))
+    return sorted(out, key=lambda x: x[1])
+
+
+def find_teachers(prob, text):
+    return _best([(t.id, t.name) for t in prob.teachers.values()], text, TITLE)
+
+
+def find_groups(prob, text):
+    return _best([(g.id, g.name) for g in prob.groups.values()], text, r"กลุ่ม(?:เรียน)?", bare=True)
+
+
+def find_rooms(prob, text):
+    return _best([(r.id, r.name) for r in prob.rooms.values()], text, r"ห้อง(?:เรียน)?", min_len=1)
+
+
+def find_subjects(prob, text):
+    seen, items = set(), []
+    for c in prob.courses.values():
+        for key in {c.code, c.subject}:
+            if key and key not in seen:
+                seen.add(key)
+                items.append((key, key))
+    return _best(items, text, r"วิชา", min_len=3, bare=True)
+
+
+# ------------------------------------------------------------------ days and periods
+def parse_days(text: str):
+    if re.search(_ALL_DAYS, text):
+        return ["ทุกวัน"]
+    out = []
+    for m in re.finditer(_DAY + r"\s*(?:-|–|ถึง|ไปจนถึง)\s*" + _DAY, text):
+        a, b = _DAY_IDX[m.group(1)], _DAY_IDX[m.group(2)]
+        out += [DAY_NAMES[i] for i in range(a, b + 1)] if a <= b else []
+    for m in re.finditer(_DAY, text):
+        d = DAY_NAMES[_DAY_IDX[m.group(1)]]
+        if d not in out:
+            out.append(d)
+    return out or None
+
+
+def _hm_to_min(h, m=0):
+    return int(h) * 60 + int(m)
+
+
+def _period_starts(cfg):
+    out = []
+    for p in range(cfg.periods):
+        if cfg.is_break(p):
+            continue
+        hh, mm = cfg.time_of(p).split(":")[:2]
+        eh, em = cfg.time_of(p + 1).split(":")[:2]
+        out.append((p + 1, _hm_to_min(hh, mm), _hm_to_min(eh, em)))
+    return out
+
+
+def _clock(text):
+    """All clock mentions in the sentence as minutes after midnight, with their position."""
+    found = []
+    for m in re.finditer(r"(\d{1,2})[:.](\d{2})\s*(?:น\.?)?", text):
+        found.append((m.start(), _hm_to_min(m.group(1), m.group(2)), m.end()))
+    for m in re.finditer(r"(?:(บ่าย|เย็น|ตอนบ่าย|ตอนเย็น)\s*)?(\d{1,2})\s*โมง(?:\s*(เช้า|เย็น|บ่าย))?", text):
+        h, q = int(m.group(2)), (m.group(1) or m.group(3) or "")
+        if "บ่าย" in q or "เย็น" in q:
+            h = h + 12 if h < 12 else h
+        elif "เช้า" not in q and 1 <= h <= 6:
+            h += 12  # "1 โมง" ... "6 โมง" without a qualifier is the afternoon/evening
+        found.append((m.start(), h * 60, m.end()))
+    if re.search(r"เที่ยง", text):
+        found.append((text.find("เที่ยง"), 12 * 60, text.find("เที่ยง") + 5))
+    return sorted(found)
+
+
+def parse_periods(text: str, cfg):
+    """-> {"from": a, "to": b} (1-based periods), or None when the whole day is meant / nothing was said."""
+    m = re.search(r"คาบ(?:ที่)?\s*(\d{1,2})(?:\s*(?:-|–|ถึง)\s*(\d{1,2}))?", text)
+    if m:
+        a = int(m.group(1))
+        b = int(m.group(2)) if m.group(2) else a
+        return {"from": min(a, b), "to": max(a, b)}
+    per = _period_starts(cfg)
+    clocks = _clock(text)
+    if re.search(r"ทั้งวัน", text) and not clocks:
+        return None
+    if clocks:
+        rng = re.search(r"(?:-|–|ถึง|จนถึง)", text[clocks[0][2]:clocks[1][0]]) if len(clocks) >= 2 else None
+        if rng:
+            a, b = clocks[0][1], clocks[1][1]
+            ps = [p for p, s, e in per if s >= a and e <= b]
+            return {"from": ps[0], "to": ps[-1]} if ps else None
+        t = clocks[0][1]
+        pos = clocks[0][0]
+        before = text[max(0, pos - 14):pos]
+        if re.search(r"หลัง|ตั้งแต่|เกิน|หลังจาก", before):
+            ps = [p for p, s, e in per if s >= t]
+            return {"from": ps[0], "to": per[-1][0]} if ps else None
+        if re.search(r"ก่อน|ไม่เกิน.*เลิก|จนถึง", before):
+            ps = [p for p, s, e in per if e <= t]
+            return {"from": per[0][0], "to": ps[-1]} if ps else None
+        exact = [p for p, s, e in per if s == t]
+        if exact:
+            return {"from": exact[0], "to": exact[0]}
+        return None
+    brk = sorted(cfg.break_set())
+    morning_to = brk[0] if brk else cfg.periods // 2          # periods before the lunch break (1-based count)
+    afternoon_from = (brk[0] + 2) if brk else cfg.periods // 2 + 1  # the break itself is period brk[0]+1
+    if re.search(r"เช้า", text):
+        return {"from": 1, "to": morning_to}
+    if re.search(r"บ่าย", text):
+        return {"from": afternoon_from, "to": cfg.periods}
+    if re.search(r"เย็น", text):
+        ps = [p for p, s, e in per if s >= 16 * 60]
+        return {"from": ps[0], "to": per[-1][0]} if ps else None
+    return None
+
+
+def _time_fields(text: str, cfg) -> dict:
+    d, p = parse_days(text), parse_periods(text, cfg)
+    out: dict = {}
+    if d:
+        out["days"] = d
+    if p:
+        out.update(p)
+    return out
+
+
+# ------------------------------------------------------------------ sentence -> actions
+def _clauses(text: str) -> list[str]:
+    parts = re.split(r"[\n;]+|\s+(?=(?:และ|แล้วก็|แล้ว|กับ|ส่วน)\s*(?:ครู|อาจารย์|ห้อง|วิชา|กลุ่ม|ปิด|ห้าม|ล็อก))", text)
+    return [x.strip() for x in parts if x and x.strip()]
+
+
+def _need_time(kind, tf, text, leave=False):
+    """Question to ask when the day is missing."""
+    if tf.get("days"):
+        return None
+    if leave and "from" not in tf:
+        tf["days"] = ["ทุกวัน"]   # "ครู A ลา" with no day = away all week (shown on the confirm screen)
+        return None
+    if "from" in tf:
+        return "ช่วงเวลานี้ตรงกับวันไหนครับ (เช่น จันทร์ หรือ ทุกวัน)"
+    return "ไม่ว่างวันไหน ช่วงเวลาใดครับ (เช่น วันศุกร์ช่วงบ่าย)"
+
+
+def parse(prob: Problem, text: str) -> tuple[list[dict], str | None]:
+    cfg = prob.config
+    actions: list[dict] = []
+    need = None
+    last_away = None  # a teacher who was just said to be away: "ครูสมศรีลา ให้ครูวิชัยสอนแทน"
+    for c in _clauses(text):
+        teachers, groups, rooms, subjects = find_teachers(prob, c), find_groups(prob, c), find_rooms(prob, c), find_subjects(prob, c)
+        tf = _time_fields(c, cfg)
+
+        # --- teacher replaced by another teacher
+        m = re.search(r"สอนแทน|แทนครู|มาแทน", c)
+        sw = re.search(r"เปลี่ยน\s*(?:ครู|อาจารย์|อ\.)", c)
+        if (m or sw) and (teachers or last_away):
+            old = new = None
+            if sw and len(teachers) >= 2:
+                old, new = teachers[0][0], teachers[1][0]
+            elif m:
+                pos = m.start()
+                before = [t for t in teachers if t[1] < pos]
+                after = [t for t in teachers if t[1] >= pos]
+                if before and after:                 # "B สอนแทน A"
+                    new, old = before[-1][0], after[0][0]
+                elif len(before) >= 2:               # "A ลา ให้ B สอนแทน"
+                    new, old = before[-1][0], before[-2][0]
+                elif len(before) == 1 and last_away:
+                    new, old = before[0][0], last_away
+            if old and new:
+                if re.search(KW_LEAVE, c):           # the replaced teacher is away: block their time too
+                    actions.append({"action": "teacher_unavailable", "teacher": old, "days": ["ทุกวัน"]})
+                act = {"action": "teacher_replace", "from_teacher": old, "to_teacher": new}
+                if subjects:
+                    act["subject"] = subjects[0][0]
+                if groups:
+                    act["group"] = groups[0][0]
+                actions.append(act)
+                continue
+
+        # --- limits per day / week
+        m = re.search(r"สอน\s*ไม่เกิน\s*(\d+)\s*คาบ(?:\s*(?:ต่อ|/)\s*(วัน|สัปดาห์|อาทิตย์))?", c)
+        if m and teachers:
+            kind = "teacher_max_per_week" if (m.group(2) in ("สัปดาห์", "อาทิตย์") or re.search(r"ต่อสัปดาห์|ต่ออาทิตย์|/สัปดาห์", c)) else "teacher_max_per_day"
+            actions.append({"action": kind, "teacher": teachers[0][0], "value": int(m.group(1))})
+            continue
+
+        # --- subject: periods / cancel / pin / forbid
+        if subjects:
+            sid = subjects[0][0]
+            base = {"subject": sid, **({"group": groups[0][0]} if groups else {})}
+            m = re.search(r"(?:เหลือ|ปรับเป็น|ลดเป็น|เปลี่ยนเป็น|เพิ่มเป็น)\s*(\d+)\s*(?:คาบ|ชั่วโมง|ชม)", c)
+            if m:
+                actions.append({"action": "subject_periods", **base, "value": int(m.group(1))})
+                continue
+            if re.search(r"ยกเลิก|ไม่เปิดสอน|ปิดวิชา|งดสอน", c):
+                actions.append({"action": "subject_periods", **base, "value": 0})
+                continue
+            if re.search(KW_PIN, c) and tf.get("days") and "from" in tf and tf["days"] != ["ทุกวัน"]:
+                actions.append({"action": "subject_pin", **base, "day": tf["days"][0], "period": tf["from"]})
+                continue
+            if re.search(KW_PIN, c):
+                need = need or "ให้เริ่มเรียนวันไหน คาบที่เท่าไรครับ (เช่น วันอังคาร คาบ 3)"
+                continue
+            if re.search(KW_FORBID, c):
+                q = _need_time("subject_forbid", tf, c)
+                if q:
+                    need = need or q
+                    continue
+                actions.append({"action": "subject_forbid", **base, **tf})
+                continue
+
+        # --- unavailable / closed
+        if rooms and not teachers and re.search(KW_CLOSE + "|" + KW_UNAVAIL, c):
+            if not tf:
+                tf = {"days": ["ทุกวัน"]}  # "ห้อง X ปิดซ่อม" = out of service all week (the confirm screen shows it)
+            q = _need_time("room_unavailable", tf, c)
+            if q:
+                need = need or q
+                continue
+            actions.append({"action": "room_unavailable", "room": rooms[0][0], **tf})
+            continue
+        if groups and not teachers and re.search(KW_UNAVAIL + "|ไม่เรียน|หยุด", c):
+            q = _need_time("group_unavailable", tf, c)
+            if q:
+                need = need or q
+                continue
+            actions.append({"action": "group_unavailable", "group": groups[0][0], **tf})
+            continue
+        if teachers and re.search(KW_UNAVAIL, c):
+            leave = bool(re.search(KW_LEAVE, c))
+            q = _need_time("teacher_unavailable", tf, c, leave=leave)
+            if q:
+                need = need or q
+                continue
+            actions.append({"action": "teacher_unavailable", "teacher": teachers[0][0], **tf})
+            if leave:
+                last_away = teachers[0][0]
+            continue
+
+        # --- close time for everybody
+        if not (teachers or rooms or groups or subjects) and re.search(KW_BLOCK, c):
+            if re.search(r"เลิกไม่เกิน", c):  # "เลิกไม่เกิน 17:00" = nothing after 17:00
+                cl = _clock(c)
+                if cl:
+                    ps = [p for p, s, e in _period_starts(cfg) if s >= cl[0][1]]
+                    if ps:
+                        tf = {**{k: v for k, v in tf.items() if k == "days"}, "from": ps[0], "to": cfg.periods}
+            if not tf.get("days") and ("from" in tf or "days" not in tf):
+                tf.setdefault("days", ["ทุกวัน"]) if "from" in tf else None
+            if tf.get("days"):
+                actions.append({"action": "block_time", **tf})
+            else:
+                need = need or "ปิดวันไหน หรือช่วงเวลาใดครับ"
+            continue
+    return actions, (need if not actions else (need if need else None))

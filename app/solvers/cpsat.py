@@ -145,7 +145,8 @@ class _Model:
     pass
 
 
-def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixed] = None, keep: Optional[dict] = None):
+def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixed] = None, keep: Optional[dict] = None,
+           freeze: Optional[set] = None):
     cfg = prob.config
     fixed = fixed or Fixed()
     rooms_by_type = defaultdict(list)
@@ -178,6 +179,8 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
             vs.append(v)
             if want == (d, s):
                 keep_vars.append(v)
+                if freeze and u.uid in freeze:
+                    m.add(v == 1)  # local repair: this block stays exactly where it was
             for p in range(s, s + u.length):
                 tcov[(c.teacher_id, d, p)].append(v)
                 gcov[(c.group_id, d, p)].append(v)
@@ -350,7 +353,7 @@ def _filter_opts(prob, units, opts, fixed: Fixed):
 
 
 def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel, t0, progress, fixed: Fixed,
-                  quick: bool = False, keep: Optional[dict] = None):
+                  quick: bool = False, keep: Optional[dict] = None, freeze: Optional[set] = None):
     """Two-phase CP-SAT over `units`. Returns (timed, unplaced_uids, notes, status_name, objective)."""
     ok = (cp_model.OPTIMAL, cp_model.FEASIBLE)
     notes: list[str] = []
@@ -359,7 +362,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     unplaced = [u.uid for u in units if not opts[u.uid].times]
 
     # Phase A: place everything (no soft terms, small model)
-    A = _build(prob, units, opts, w, False, fixed, keep)
+    A = _build(prob, units, opts, w, False, fixed, keep, freeze)
     if hint:
         for key, val in _hint_from_placements(units, opts, hint).items():
             if key in A.x:
@@ -375,7 +378,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     chosen, status_name, soft_ok = None, solverA.status_name(stA), False
     run_b = stA in ok and not (cancel is not None and cancel.is_set()) and time.time() - started < float(time_limit) - 2
     if run_b:
-        B = _build(prob, units, opts, w, True, fixed, keep)
+        B = _build(prob, units, opts, w, True, fixed, keep, freeze)
         B.m.add(B.placed_len >= a_len)
         for key, val in (a_vals or {}).items():
             B.m.add_hint(B.x[key], val)
@@ -466,6 +469,62 @@ def _batches(prob: Problem, units, limit: int):
     return batches
 
 
+def _freeze_uids(prob, units, opts, keep, fixed, level):
+    """Blocks of the earlier timetable that can stay exactly where they are, for a local repair.
+
+    Free (may move): blocks whose old time is no longer allowed, blocks that now clash (e.g. a replaced teacher),
+    blocks of teachers who now exceed a daily/weekly cap, and every other block of the teachers involved.
+    level 1 also frees the other blocks of the affected student groups."""
+    opts = _filter_opts(prob, units, opts, fixed)
+    valid = {}
+    for u in units:
+        want = keep.get((u.course_id, u.index))
+        if want is not None and want in set(opts[u.uid].times):
+            valid[u.uid] = want
+    broken = {u.uid for u in units if (u.course_id, u.index) in keep and u.uid not in valid}
+    t_busy, g_busy, load = set(), set(), defaultdict(int)
+    for u in units:
+        if u.uid not in valid:
+            continue
+        c = prob.courses[u.course_id]
+        d, st = valid[u.uid]
+        slots = [(d, st + i) for i in range(u.length)]
+        if any((c.teacher_id, *x) in t_busy or (c.group_id, *x) in g_busy for x in slots):
+            broken.add(u.uid)  # two blocks of the same teacher/group at one time after a change
+            continue
+        for x in slots:
+            t_busy.add((c.teacher_id, *x))
+            g_busy.add((c.group_id, *x))
+        load[(c.teacher_id, d)] += u.length
+    bad_t = {t for (t, d), n in load.items() if n > prob.teachers[t].max_per_day}
+    wk = defaultdict(int)
+    for (t, d), n in load.items():
+        wk[t] += n
+    bad_t |= {t for t, n in wk.items() if prob.teachers[t].max_per_week is not None and n > prob.teachers[t].max_per_week}
+    teachers = bad_t | {prob.courses[u.course_id].teacher_id for u in units if u.uid in broken}
+    free = set(broken) | {u.uid for u in units if prob.courses[u.course_id].teacher_id in teachers}
+    if level >= 1:
+        groups = {prob.courses[u.course_id].group_id for u in units if u.uid in free}
+        free |= {u.uid for u in units if prob.courses[u.course_id].group_id in groups}
+    return {uid for uid in valid if uid not in free}, len(free)
+
+
+def _solve_keeping(prob, units, opts, w, seed, time_limit, workers, hint, cancel, t0, progress, fixed, quick, keep):
+    """Re-solve with as few moved blocks as possible: first a local repair (everything unaffected is frozen),
+    then a wider one, and only then the whole problem with a soft 'stay put' preference."""
+    baseline_unplaced = sum(1 for u in units if (u.course_id, u.index) not in keep or not opts[u.uid].times)
+    for level in (0, 1):
+        freeze, n_free = _freeze_uids(prob, units, opts, keep, fixed, level)
+        if not freeze:
+            break
+        res = _solve_subset(prob, units, opts, w, seed, max(3.0, 0.3 * float(time_limit)), workers, hint, cancel, t0, progress,
+                            fixed, quick, keep, freeze)
+        timed, unp, nts, st, obj = res
+        if len(unp) <= baseline_unplaced and st != "GREEDY_FALLBACK":
+            return timed, unp, [f"ซ่อมเฉพาะจุด (ระดับ {level}): ขยับได้ {n_free} บล็อก ที่เหลืออยู่ที่เดิม"] + nts, st, obj
+    return _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel, t0, progress, fixed, quick, keep)
+
+
 def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights: Optional[dict] = None,
                 deterministic: bool = False, hint: Optional[list[Placement]] = None, cancel=None,
                 batch_units: Optional[int] = None, quick: bool = False,
@@ -513,8 +572,12 @@ def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights:
         if hint:
             ids = {(u.course_id, u.index) for u in sub}
             sub_hint = [h for h in hint if (h.course_id, h.index) in ids]
-        timed, unp, nts, st, _obj = _solve_subset(prob, sub, opts, w, seed, share, workers, sub_hint, cancel, t0,
-                                                  progress, fixed, quick, keep_map)
+        if keep_map:
+            timed, unp, nts, st, _obj = _solve_keeping(prob, sub, opts, w, seed, share, workers, sub_hint, cancel, t0,
+                                                       progress, fixed, quick, keep_map)
+        else:
+            timed, unp, nts, st, _obj = _solve_subset(prob, sub, opts, w, seed, share, workers, sub_hint, cancel, t0,
+                                                      progress, fixed, quick, keep_map)
         # placement can't be improved when everything placeable is placed (or the solver proved the optimum)
         a_opt.append(any(re.match(r"^A=(\w+) (\d+)/(\d+)", n) and (re.match(r"^A=OPTIMAL", n) or
                          re.match(r"^A=\w+ (\d+)/\1\b", n)) for n in nts))

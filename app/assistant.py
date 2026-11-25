@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from typing import Optional
 
 from .loader import _fz, parse_slots
@@ -46,6 +47,16 @@ def llm_info() -> dict:
     return {"provider": None, "model": None}
 
 
+def _retry_after(r) -> float:
+    """Seconds the host asks us to wait after a 429 (Retry-After header, or 'try again in 7.5s' in the body)."""
+    try:
+        return float(r.headers.get("retry-after"))
+    except (TypeError, ValueError):
+        pass
+    m = re.search(r"try again in (?:(\d+)m)?\s*([\d.]+)s", getattr(r, "text", "") or "")
+    return (int(m.group(1) or 0) * 60 + float(m.group(2))) if m else 5.0
+
+
 def call_llm(system: str, user: str, max_tokens: int = 900) -> str:
     return call_llm_chat(system, [{"role": "user", "content": user}], max_tokens)
 
@@ -63,8 +74,13 @@ def call_llm_chat(system: str, messages: list[dict], max_tokens: int = 900) -> s
         effort = os.environ.get("TT_LLM_EFFORT", "low").strip()
         if effort:
             body["reasoning_effort"] = effort
-        r = httpx.post(f"{base}/chat/completions", timeout=60, json=body,
-                       headers={"Authorization": f"Bearer {key}", "content-type": "application/json"})
+        for attempt in (0, 1):
+            r = httpx.post(f"{base}/chat/completions", timeout=60, json=body,
+                           headers={"Authorization": f"Bearer {key}", "content-type": "application/json"})
+            wait = _retry_after(r) if r.status_code == 429 else None
+            if wait is None or attempt == 1 or wait > 25:
+                break
+            time.sleep(wait + 0.5)  # free tiers refill within seconds: wait once instead of failing the demo
         r.raise_for_status()
         msg = (r.json().get("choices") or [{}])[0].get("message") or {}
         text = (msg.get("content") or "").strip()
@@ -84,7 +100,7 @@ def call_llm_chat(system: str, messages: list[dict], max_tokens: int = 900) -> s
 
 
 # ------------------------------------------------------------------ instructions -> actions
-from . import conditions  # noqa: E402
+from . import conditions, rules_th  # noqa: E402
 from .conditions import describe_slots, find_teacher as _find_teacher  # noqa: E402,F401  (re-exported)
 
 CHAT_ACTIONS = conditions.KINDS  # soft-rule weights are no longer offered to users
@@ -364,6 +380,31 @@ def _validate_all(prob: Problem, raw) -> tuple[list[dict], list[dict]]:
     return actions, rejected
 
 
+def _rule_chat(prob: Problem, hist: list[dict], facts: Optional[list[str]] = None, note: str = "") -> dict:
+    """The same chat turn without a language model: Thai patterns (rules_th), a follow-up question when the day is missing,
+    and the stored result summary for 'why' questions."""
+    mode = f"rule ({note})" if note else "rule"
+    pre = f"{note} จึงใช้ตัวแปลงแบบกฎแทน " if note else ""
+    last_ai = max([i for i, m in enumerate(hist) if m["role"] == "assistant" and m.get("kind") != "ask"], default=-1)
+    texts = [m["content"] for m in hist[last_ai + 1:] if m["role"] == "user"] or [hist[-1]["content"]]
+    last = texts[-1]
+    if facts and re.search(r"ทำไม|สาเหตุ|ไม่ครบ|วางไม่ได้|ผลเป็น|สรุป", last) and not re.search(r"ปิด|ไม่ว่าง|ลา|ล็อก|ยกเลิก", last):
+        return {"mode": mode, "type": "answer", "text": pre + "\n".join(facts), "actions": [], "rejected": []}
+    need, rejected = None, []
+    for cand in dict.fromkeys([last] + ([" ".join(texts)] if len(texts) > 1 else [])):
+        raw, q = rules_th.parse(prob, cand)
+        need = need or q
+        if raw:
+            actions, rej = _validate_all(prob, raw)
+            if actions:
+                return {"mode": mode, "type": "propose", "text": pre + "แปลงเป็นเงื่อนไขได้ดังนี้ ตรวจรายการก่อนกดยืนยัน", "actions": actions, "rejected": rej}
+            rejected += rej
+    if need and not rejected:
+        return {"mode": mode, "type": "ask", "text": pre + need, "actions": [], "rejected": []}
+    return {"mode": mode, "type": "answer", "rejected": rejected, "actions": [],
+            "text": pre + "ไม่แน่ใจว่าหมายถึงอะไร ลองพิมพ์ให้ชัดขึ้น เช่น ครูสมศรี ไม่ว่างวันศุกร์ช่วงบ่าย / ปิดวันศุกร์ทุกกลุ่ม / ห้อง LAB1 ปิดวันพุธ / วิชาการพัฒนาเว็บ เหลือ 2 คาบ"}
+
+
 def chat(prob: Problem, messages, facts: Optional[list[str]] = None) -> dict:
     """One assistant turn. Returns {"mode","type":"ask|propose|answer","text","actions","rejected"}."""
     hist = _clean_history(messages)
@@ -371,12 +412,8 @@ def chat(prob: Problem, messages, facts: Optional[list[str]] = None) -> dict:
         return {"mode": "rule", "type": "answer", "text": "พิมพ์คำสั่งหรือคำถามได้เลย", "actions": [], "rejected": []}
     last = hist[-1]["content"]
 
-    if not llm_available():  # no key: single-shot rule parser, nothing to remember
-        actions, rejected = _validate_all(prob, rule_based_parse(prob, last))
-        if actions:
-            return {"mode": "rule", "type": "propose", "text": "แปลงคำสั่งได้ดังนี้ (โหมดไม่มี LLM)", "actions": actions, "rejected": rejected}
-        return {"mode": "rule", "type": "answer", "rejected": rejected, "actions": [],
-                "text": "ยังไม่ได้ตั้งค่า LLM จึงคุยต่อเนื่องไม่ได้ ลองรูปแบบ: ครูสมศรี ไม่ว่างวันศุกร์ / ครูวิชัย สอนไม่เกิน 4 คาบ / เพิ่มน้ำหนักคาบว่างครู 10"}
+    if not llm_available():  # no key: Thai rules, with a short follow-up question when something is missing
+        return _rule_chat(prob, hist, facts)
 
     system = CHAT_SYSTEM + "\n\n" + _chat_context(prob, facts, hist)
     if _trailing_asks(hist) >= MAX_ASKS:
@@ -410,10 +447,6 @@ def chat(prob: Problem, messages, facts: Optional[list[str]] = None) -> dict:
             text = "ไม่แน่ใจว่าหมายถึงอะไร ช่วยบอกให้ชัดขึ้นอีกนิดได้ไหม" if typ != "answer" else "ไม่มีข้อมูลพอจะตอบ"
         return {"mode": "llm", "type": typ, "text": text, "actions": actions, "rejected": rejected}
     except Exception as e:  # network/model failure must not break the feature
-        actions, rejected = _validate_all(prob, rule_based_parse(prob, last))
         code = getattr(getattr(e, "response", None), "status_code", None)
-        why = {429: "โควตา/ความถี่ของ API เต็ม รอสักครู่แล้วลองใหม่", 401: "API key ไม่ถูกต้อง", 403: "API key ไม่มีสิทธิ์หรือเครือข่ายถูกบล็อก"}.get(code, type(e).__name__)
-        note = f"LLM ใช้ไม่ได้ ({why})"
-        if actions:
-            return {"mode": f"rule ({note})", "type": "propose", "text": f"{note} จึงแปลงด้วยกฎแทน", "actions": actions, "rejected": rejected}
-        return {"mode": f"rule ({note})", "type": "answer", "text": f"{note} หรือใช้รูปแบบ: ครูสมศรี ไม่ว่างวันศุกร์", "actions": [], "rejected": rejected}
+        why = {429: "โควตา/ความถี่ของ API เต็ม", 401: "API key ไม่ถูกต้อง", 403: "API key ไม่มีสิทธิ์หรือเครือข่ายถูกบล็อก"}.get(code, type(e).__name__)
+        return _rule_chat(prob, hist, facts, note=f"LLM ใช้ไม่ได้ ({why})")

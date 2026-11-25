@@ -61,6 +61,10 @@ def _find_one(items: dict, ref, name_of=lambda x: x.name):
     return hits[0] if len(hits) == 1 else None
 
 
+def _room_label(name: str) -> str:
+    return name if str(name).startswith("ห้อง") else f"ห้อง {name}"
+
+
 def find_group(prob: Problem, ref):
     return _find_one(prob.groups, ref)
 
@@ -269,7 +273,7 @@ def validate(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         slots, s, err = resolve_slots(a, cfg)
         if err:
             return None, err
-        return {"action": kind, "room": r.id, "slots": s, "text": f"ห้อง {r.name} ปิดใช้ {describe_slots(slots, cfg)} ({len(slots)} คาบ)"}, ""
+        return {"action": kind, "room": r.id, "slots": s, "text": f"{_room_label(r.name)} ปิดใช้ {describe_slots(slots, cfg)} ({len(slots)} คาบ)"}, ""
 
     if kind == "block_time":
         slots, s, err = resolve_slots(a, cfg)
