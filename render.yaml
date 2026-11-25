@@ -17,3 +17,9 @@ services:
         sync: false
       - key: ANTHROPIC_API_KEY # optional
         sync: false
+      - key: TT_LLM_BASE_URL # optional, e.g. https://api.groq.com/openai/v1
+        sync: false
+      - key: TT_LLM_API_KEY # optional
+        sync: false
+      - key: TT_LLM_MODEL # optional, e.g. openai/gpt-oss-120b
+        sync: false

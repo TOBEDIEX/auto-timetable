@@ -8,6 +8,11 @@ services:
       TT_ADMIN_PASSWORD: "change-me"
       # Optional: enables the LLM mode of the AI assistant (works without it)
       # ANTHROPIC_API_KEY: "sk-ant-..."
+      # or an OpenAI-compatible host (e.g. gpt-oss-120b). Do NOT commit real keys:
+      # put them in a .env file next to this one (ignored by git) and use ${TT_LLM_API_KEY}
+      TT_LLM_BASE_URL: "${TT_LLM_BASE_URL:-}"
+      TT_LLM_API_KEY: "${TT_LLM_API_KEY:-}"
+      TT_LLM_MODEL: "${TT_LLM_MODEL:-openai/gpt-oss-120b}"
     volumes:
       - ttdata:/srv/data
     restart: unless-stopped
