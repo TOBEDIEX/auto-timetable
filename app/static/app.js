@@ -69,6 +69,7 @@ async function boot() {
   $("#whoname").textContent = me.username; $("#avatar").textContent = me.username.slice(0, 1).toUpperCase();
   $("#whorole").textContent = { admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" }[me.role] || me.role;
   $$(".admin-only").forEach((e) => { e.hidden = me.role !== "admin"; });
+  if (me.insecure && me.insecure.length) { const w = $("#warnbar"); w.textContent = "ระบบยังใช้ค่าเริ่มต้นของ " + me.insecure.join(", ") + " ถ้าเปิดให้คนอื่นเข้าได้ ให้ตั้งค่าใหม่ก่อน (ดูคู่มือ DEPLOY.md)"; w.hidden = false; }
   loadRules(); loadLlm(); loadConditions();
   route();
   loadGuide();

@@ -4,8 +4,12 @@ services:
     ports:
       - "8000:8000"
     environment:
-      TT_SECRET: "change-me-to-a-long-random-string"
-      TT_ADMIN_PASSWORD: "change-me"
+      # put the values in a .env file next to this one (ignored by git); the app refuses to start on the defaults
+      TT_SECRET: "${TT_SECRET:?set TT_SECRET in .env}"
+      TT_ADMIN_PASSWORD: "${TT_ADMIN_PASSWORD:?set TT_ADMIN_PASSWORD in .env}"
+      TT_TEACHER_PASSWORD: "${TT_TEACHER_PASSWORD:?set TT_TEACHER_PASSWORD in .env}"
+      TT_STUDENT_PASSWORD: "${TT_STUDENT_PASSWORD:?set TT_STUDENT_PASSWORD in .env}"
+      TT_REQUIRE_SECURE: "1"
       # Optional: enables the LLM mode of the AI assistant (works without it)
       # ANTHROPIC_API_KEY: "sk-ant-..."
       # or an OpenAI-compatible host (e.g. gpt-oss-120b). Do NOT commit real keys:

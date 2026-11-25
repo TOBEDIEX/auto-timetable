@@ -444,3 +444,7 @@ details.more summary{cursor:pointer;min-height:46px;display:flex;align-items:cen
 .filerow .pvwrap{grid-column:1/-1}
 .pv summary{cursor:pointer;color:var(--ink2);font-size:14.5px;min-height:34px;display:flex;align-items:center}
 .pv table{font-size:13.5px}.pv .tablewrap{overflow:auto;max-height:220px;margin-bottom:6px}
+
+.warnbar{background:var(--bad);color:#fff;padding:10px 20px;font:600 16px var(--body);text-align:center}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .warnbar{color:#2a0a07}}
+:root[data-theme="dark"] .warnbar{color:#2a0a07}

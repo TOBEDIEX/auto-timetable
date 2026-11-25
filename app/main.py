@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import archives, assistant, editing, filecheck, loader, official, sample, views
+from . import archives, assistant, editing, filecheck, loader, official, sample, security, views
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -35,6 +35,8 @@ USERS = {
     "student": {"password": os.environ.get("TT_STUDENT_PASSWORD", "student1234"), "role": "student"},
 }
 
+security.enforce()  # exits when TT_REQUIRE_SECURE=1 and a default password/secret is still in use
+INSECURE = security.insecure_defaults()
 app = FastAPI(title="Auto Timetable")
 app.add_middleware(SessionMiddleware, secret_key=os.environ.get("TT_SECRET", "dev-secret-change-me"),
                    max_age=60 * 60 * 12, same_site="lax")
@@ -145,7 +147,7 @@ async def logout(request: Request):
 
 @app.get("/api/me")
 async def me(u: dict = Depends(user)):
-    return u
+    return {**u, "insecure": INSECURE if u.get("role") == "admin" else []}
 
 
 # ---------------------------------------------------------------- import
