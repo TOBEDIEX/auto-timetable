@@ -234,37 +234,50 @@ def registered_groups(found) -> set:
     return {str(r[i]).strip() for r in rows if i is not None and i < len(r) and str(r[i]).strip()}
 
 
+def _capacity(cfg, per_day_cap, unavailable, weekly_cap=None) -> int:
+    """Most periods one teacher or group can hold in a week: for each day, the smaller of the daily cap and the free
+    schedulable periods that day (breaks, closed times and own unavailability removed), summed over the days.
+    Summing day by day matters: a day that is closed entirely removes at most one day's capacity, not more."""
+    total = 0
+    for d in range(cfg.days):
+        free = sum(1 for p in range(cfg.periods)
+                   if not cfg.is_break(p) and (d, p) not in unavailable and (d, p) not in cfg.blocked)
+        total += min(per_day_cap, free)
+    return total if weekly_cap is None else min(total, weekly_cap)
+
+
 def feasibility(prob) -> list[dict]:
-    """Quick necessary conditions: a group or a teacher cannot hold more periods than the week has slots."""
+    """Necessary conditions only: if one of these fails the data truly cannot be placed completely.
+    (Passing them does not prove it fits; the solver decides that.)"""
     out: list[dict] = []
     cfg = prob.config
-    per_day = cfg.group_max_per_day or cfg.usable_periods
-    group_cap = cfg.days * min(per_day, cfg.usable_periods)
     load, tload = Counter(), Counter()
     for c in prob.courses.values():
         load[c.group_id] += c.periods
         if c.teacher_id:
             tload[c.teacher_id] += c.periods
-    over = [(gid, n) for gid, n in load.items() if n > group_cap]
-    if over:
-        gid, n = max(over, key=lambda x: x[1])
+    gcap = {}
+    for gid, n in load.items():
         g = prob.groups.get(gid)
-        out.append(_finding("error", 3, "รวมไฟล์", f"{len(over)} กลุ่มมีคาบเรียนเกินที่สัปดาห์จะรับได้ (สูงสุด {group_cap} คาบ): "
-                            f"{g.name if g else gid} มี {n} คาบ", "ตัวจัดตารางจะวางได้ไม่ครบ ต้องลดคาบของวิชาในกลุ่มนั้น"))
+        cap = _capacity(cfg, cfg.group_max_per_day or cfg.usable_periods, g.unavailable if g else set())
+        if n > cap:
+            gcap[g.name if g else gid] = (n, cap)
+    if gcap:
+        name, (n, cap) = max(gcap.items(), key=lambda kv: kv[1][0] - kv[1][1])
+        out.append(_finding("error", 3, "รวมไฟล์", f"{len(gcap)} กลุ่มมีคาบเรียนมากกว่าที่ช่วงเวลาเปิดให้เรียนได้: {name} มี {n} คาบ แต่เรียนได้สูงสุด {cap} คาบ",
+                            "จัดครบไม่ได้แน่นอน ต้องลดคาบของวิชาในกลุ่มนั้น หรือเปิดเวลาเพิ่ม"))
     tcap = {}
     for tid, n in tload.items():
         t = prob.teachers.get(tid)
         if t is None:
             continue
-        cap = cfg.days * min(t.max_per_day, cfg.usable_periods) - len(t.unavailable)
-        if t.max_per_week is not None:
-            cap = min(cap, t.max_per_week)
+        cap = _capacity(cfg, min(t.max_per_day, cfg.usable_periods), t.unavailable, t.max_per_week)
         if n > cap:
             tcap[t.name] = (n, cap)
     if tcap:
         name, (n, cap) = max(tcap.items(), key=lambda kv: kv[1][0] - kv[1][1])
-        out.append(_finding("error", 3, "รวมไฟล์", f"{len(tcap)} ครูถูกกำหนดสอนเกินเวลาที่มี: {name} สอน {n} คาบ แต่มีเวลาว่างได้ {cap} คาบ",
-                            "จัดครบไม่ได้ ต้องย้ายวิชาไปครูคนอื่น"))
+        out.append(_finding("error", 3, "รวมไฟล์", f"{len(tcap)} ครูถูกกำหนดสอนมากกว่าเวลาที่สอนได้จริง: {name} สอน {n} คาบ แต่สอนได้สูงสุด {cap} คาบ (หลังหักเวลาไม่ว่างและเพดานต่อวัน)",
+                            "จัดครบไม่ได้แน่นอน ต้องย้ายวิชาไปครูคนอื่น หรือขยายเวลาของครู"))
     if not out:
-        out.append(_finding("ok", 3, "รวมไฟล์", "ตรวจความเป็นไปได้เบื้องต้นแล้ว ไม่พบกลุ่มหรือครูที่คาบเกินเวลาที่มี"))
+        out.append(_finding("ok", 3, "รวมไฟล์", "ตรวจเบื้องต้นแล้ว ไม่พบกลุ่มหรือครูที่คาบเกินเวลาที่สอนได้ (ผ่านเงื่อนไขขั้นต่ำ ตัวจัดตารางจะตัดสินว่าลงครบหรือไม่)"))
     return out

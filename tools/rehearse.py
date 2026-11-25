@@ -107,9 +107,16 @@ for n, (grp, text) in enumerate(CASES, 1):
     full = r.metrics["placed_periods"] >= r.metrics["demand_periods"]
     rows.append((grp, True, hard, full, moved, dt))
     why = ""
-    if not full:  # the quick feasibility check usually names the cause (a teacher with more periods than free time)
+    if not full:
         errs = [x["message"] for x in filecheck.feasibility(prob) if x["level"] == "error"]
-        why = " — " + (errs[0] if errs else "ไม่พบสาเหตุจากการตรวจเบื้องต้น")
+        if errs:   # necessary conditions fail: no timetable could place everything
+            why = " — พิสูจน์แล้วว่าจัดครบไม่ได้: " + errs[0]
+        else:      # not proven impossible: try once more from scratch with a longer budget, to tell solver limits from data limits
+            r2 = run_agent(prob, "cpsat", 11, max(60.0, 3 * secs))
+            if r2.metrics["placed_periods"] >= r2.metrics["demand_periods"] and r2.verification["conflicts"] == 0:
+                why = " — จัดไม่ครบในการรันนี้ แต่จัดครบได้เมื่อจัดใหม่ทั้งหมดด้วยเวลา 60 วินาที (ยังไม่ครบเพราะซ่อมเฉพาะจุดไม่พอ)"
+            else:
+                why = f" — จัดไม่ครบในการรันนี้ (จัดใหม่ทั้งหมด 60 วินาทีได้ {r2.metrics['placed_periods']}/{r2.metrics['demand_periods']}) ยังไม่ได้พิสูจน์ว่าเป็นไปไม่ได้"
     print(f"| {n} | {grp} | {text} | {len(good)} เงื่อนไข | {'✓' if hard else '✕ ' + str(r.verification['conflicts'])} | "
           f"{'✓' if full else str(r.metrics['placed_periods']) + '/' + str(r.metrics['demand_periods']) + why} | {moved}/{len(r.placements)} | {dt:.0f} |", flush=True)
 
@@ -117,7 +124,7 @@ ok = [x for x in rows if x[1]]
 print(f"\n## สรุป\n")
 print(f"- แปลงเงื่อนไขได้ {len(ok)}/{len(rows)} ข้อ (ตัวแปลงแบบกฎ ไม่ใช้ LLM)")
 print(f"- Hard ผ่านทุกข้อที่แปลงได้: {sum(1 for x in ok if x[2])}/{len(ok)}")
-print(f"- วางครบทุกคาบ: {sum(1 for x in ok if x[3])}/{len(ok)} (ที่ไม่ครบ เหตุผลระบุไว้ในตาราง: เงื่อนไขทำให้ครูมีคาบมากกว่าเวลาว่างที่เหลือจริง จัดให้ครบไม่ได้ทางคณิตศาสตร์)")
+print(f"- วางครบทุกคาบ: {sum(1 for x in ok if x[3])}/{len(ok)} (ที่ไม่ครบ เหตุผลอยู่ในตาราง: "พิสูจน์แล้วว่าจัดครบไม่ได้" หมายถึงเช็กเงื่อนไขขั้นต่ำแล้วไม่ผ่านจริง ส่วน "จัดไม่ครบในการรันนี้" ยังไม่ได้พิสูจน์ว่าเป็นไปไม่ได้)")
 if ok:
     mv = [x[4] for x in ok]
     print(f"- บล็อกที่ย้าย: มัธยฐาน {statistics.median(mv)} สูงสุด {max(mv)} ของ {len(base.placements)}")

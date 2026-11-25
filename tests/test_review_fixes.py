@@ -51,3 +51,58 @@ def test_conditions_cannot_change_the_data_while_a_job_runs():
     assert c.post("/api/assistant/apply", json={"actions": [act]}).status_code == 409
     c.get("/api/auto/sample/small?start=false")
     _wait_idle(c)
+
+
+# ---------------------------------------------------------------- #5 feasibility check must never call possible data impossible
+@pytest.mark.parametrize("size", ["small", "medium", "large"])
+def test_feasibility_finds_no_error_on_data_that_was_scheduled_fine(size):
+    from app import filecheck
+    from app.loader import auto_load
+    prob = auto_load(sample.sample_files(size))[0]
+    errs = [f for f in filecheck.feasibility(prob) if f["level"] == "error"]
+    assert errs == [], errs  # the base timetables for these sets place every period
+
+
+def test_feasibility_on_the_official_sample():
+    from app import filecheck
+    from app.loader import auto_load
+    prob = auto_load(official.sample_files())[0]
+    assert not [f for f in filecheck.feasibility(prob) if f["level"] == "error"]
+
+
+def test_teacher_capacity_is_summed_per_day_not_subtracted_from_the_week():
+    from app import filecheck
+    from app.loader import auto_load
+    prob = auto_load(sample.sample_files("small"))[0]
+    t = next(iter(prob.teachers.values()))
+    cfg = prob.config
+    for c in prob.courses.values():          # make this teacher the only one with a known load
+        if c.teacher_id == t.id:
+            c.periods = 1
+    mine = [c for c in prob.courses.values() if c.teacher_id == t.id]
+    t.max_per_day = 6
+    t.unavailable = {(d, p) for d in range(3) for p in range(cfg.periods)}   # Monday-Wednesday gone entirely
+    # two days remain, 6 periods each: 12 periods fit. 12 must be fine, 13 must be flagged.
+    mine[0].periods = 12
+    for c in mine[1:]:
+        c.periods = 0
+    assert not [f for f in filecheck.feasibility(prob) if "ครู" in f["message"] and f["level"] == "error"]
+    mine[0].periods = 13
+    assert [f for f in filecheck.feasibility(prob) if "ครู" in f["message"] and f["level"] == "error"]
+
+
+def test_blocked_time_reduces_capacity_and_group_unavailability_too():
+    from app import filecheck
+    from app.loader import auto_load
+    prob = auto_load(sample.sample_files("small"))[0]
+    cfg = prob.config
+    g = next(iter(prob.groups.values()))
+    mine = [c for c in prob.courses.values() if c.group_id == g.id]
+    per_day = cfg.group_max_per_day or cfg.usable_periods
+    for c in mine:
+        c.periods = 0
+    mine[0].periods = 3 * min(per_day, cfg.usable_periods)   # exactly three full days
+    g.unavailable = {(d, p) for d in range(2) for p in range(cfg.periods)}   # two days gone: three days remain
+    assert not [f for f in filecheck.feasibility(prob) if "กลุ่ม" in f["message"] and f["level"] == "error"]
+    cfg.blocked = {(2, p) for p in range(cfg.periods)}                     # and the school is closed on day three
+    assert [f for f in filecheck.feasibility(prob) if "กลุ่ม" in f["message"] and f["level"] == "error"]
