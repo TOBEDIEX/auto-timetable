@@ -64,9 +64,11 @@ class _Progress(cp_model.CpSolverSolutionCallback):
 
 
 def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int = 0, busy0: Optional[set] = None,
-                 prefer: Optional[dict] = None):
+                 prefer: Optional[dict] = None, kept_times: Optional[dict] = None):
     """timed: [(unit, day, start)] -> ({uid: room_id}, [uids that got no room]).
-    prefer: {(course_id, index): room_id} tried first, so a re-run keeps rooms where it can."""
+    prefer: {(course_id, index): room_id} tried first, so a re-run keeps rooms where it can.
+    kept_times: {(course_id, index): (day, start)} earlier times; blocks still at their old time are served first, so
+    their old room is always free for them and only the blocks that really moved look for another room."""
     rooms_of = {}
     cache = {}
     for u, d, s in timed:
@@ -81,7 +83,8 @@ def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int 
     busy: set = set(busy0 or ())
     assign: dict[int, str] = {}
     failed = []
-    order = sorted(timed, key=lambda t: (-(prob.groups[prob.courses[t[0].course_id].group_id].need), -t[0].length, t[0].uid))
+    anchored = lambda t: bool(kept_times) and kept_times.get((t[0].course_id, t[0].index)) == (t[1], t[2])
+    order = sorted(timed, key=lambda t: (not anchored(t), -(prob.groups[prob.courses[t[0].course_id].group_id].need), -t[0].length, t[0].uid))
     day_rooms: dict = defaultdict(set)  # (group, day) -> rooms already used: a group prefers to stay in one room
     for u, d, s in order:
         slots = [(d, s + i) for i in range(u.length)]
@@ -121,7 +124,9 @@ def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int 
     for lits in cover.values():
         if len(lits) > 1:
             m.add_at_most_one(lits)
-    m.maximize(sum(y.values()))
+    # place as many as possible first; among equal answers keep earlier rooms (and so avoid reshuffling every room)
+    wants = {(uid, (prefer or {}).get((by_uid[uid][0].course_id, by_uid[uid][0].index))) for uid in by_uid}
+    m.maximize(1000 * sum(y.values()) + sum(y[(uid, rid)] for uid, rid in wants if rid and (uid, rid) in y))
     sv = cp_model.CpSolver()
     sv.parameters.max_time_in_seconds = 10
     sv.parameters.num_workers = workers
@@ -590,7 +595,7 @@ def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights:
         statuses.append(st)
         notes += [f"[{bi + 1}/{len(groups)}] " + n for n in nts] if batched else nts
         if timed:
-            assign, failed = assign_rooms(prob, timed, workers, seed, busy0=fixed.r_busy, prefer=prefer_room)
+            assign, failed = assign_rooms(prob, timed, workers, seed, busy0=fixed.r_busy, prefer=prefer_room, kept_times=keep_map)
             unp = list(unp) + failed
             if failed:
                 notes.append(f"จัดห้องไม่ได้ {len(failed)} บล็อก")
