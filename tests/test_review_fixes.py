@@ -106,3 +106,44 @@ def test_blocked_time_reduces_capacity_and_group_unavailability_too():
     assert not [f for f in filecheck.feasibility(prob) if "กลุ่ม" in f["message"] and f["level"] == "error"]
     cfg.blocked = {(2, p) for p in range(cfg.periods)}                     # and the school is closed on day three
     assert [f for f in filecheck.feasibility(prob) if "กลุ่ม" in f["message"] and f["level"] == "error"]
+
+
+# ---------------------------------------------------------------- #1 slots missing from timeslot.csv must never be used
+def _trim_timeslots(files, drop):
+    out = []
+    for name, data in files:
+        if name == "timeslot.csv":
+            lines = data.decode("utf-8-sig").splitlines()
+            keep = [lines[0]] + [l for l in lines[1:] if l.strip() and not drop(l.split(","))]
+            data = ("\n".join(keep) + "\n").encode()
+        out.append((name, data))
+    return out
+
+
+def test_output_only_uses_timeslots_present_in_the_file():
+    import csv
+    import io
+    from app.agent import run_agent
+    from app.loader import auto_load
+    files = _trim_timeslots(official.sample_files(), lambda r: (r[1] == "Mon" and int(r[2]) >= 7) or (r[1] == "Wed" and r[2] == "2"))
+    have = {l.split(",")[0] for l in dict(files)["timeslot.csv"].decode().splitlines()[1:] if l.strip()}
+    assert len(have) == 60 - 6 - 1
+    prob, _ = auto_load(files)
+    run = run_agent(prob, "cpsat", 1, 4)
+    assert run.verification["conflicts"] == 0
+    rows = list(csv.DictReader(io.StringIO(official.to_output_csv(prob, run.placements).decode())))
+    assert rows and {r["timeslot_id"] for r in rows} <= have
+    used_days = {(r["day"], r["period"]) for r in rows}
+    assert ("Wed", "2") not in used_days and not any(d == "Mon" and int(p) >= 7 for d, p in used_days)
+
+
+def test_verifier_reports_a_class_in_a_closed_slot():
+    from app.agent import run_agent
+    from app.loader import auto_load
+    from app.verify import verify
+    prob, _ = auto_load(official.sample_files())
+    run = run_agent(prob, "cpsat", 1, 3)
+    pl = run.placements[0]
+    prob.config.blocked = {(pl.day, pl.start)}   # that slot "does not exist" in the source file
+    out = verify(prob, run.placements)
+    assert out["conflicts"] >= 1 and next(c for c in out["checks"] if c["key"] == "unavailable")["ok"] is False

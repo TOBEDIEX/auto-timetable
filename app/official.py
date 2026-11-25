@@ -129,6 +129,13 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
             except ValueError:
                 pass
     cfg.timeslot_ids = {f"{day_idx[d]},{p - 1}": tid for tid, d, p, *_ in slots if d in day_idx}
+    # The grid is days x max period, but the file may not list every cell. A cell the file does not list is not a real
+    # slot: nothing may be scheduled there, and output.csv must never invent an id for it.
+    missing = {(d, p) for d in range(cfg.days) for p in range(cfg.periods)
+               if f"{d},{p}" not in cfg.timeslot_ids and not cfg.is_break(p)}
+    cfg.blocked |= missing
+    if missing:
+        note("slots_missing", f"timeslot.csv ไม่มี {len(missing)} ช่องจากตาราง {cfg.days} วัน × {cfg.periods} คาบ: ช่องเหล่านั้นถูกปิด ไม่จัดวิชาลง", fn)
     note("grid", f"อ่านตารางคาบ: {cfg.days} วัน × {cfg.periods} คาบ เริ่ม {cfg.start} คาบละ {cfg.minutes} นาที "
                  f"(คาบ {BREAK_PERIOD} = พัก, กลุ่มเรียนไม่เกิน {GROUP_MAX_PER_DAY} คาบ/วัน ตามเอกสาร)", fn)
 
@@ -241,7 +248,10 @@ def to_output_csv(prob: Problem, placements: list[Placement]) -> bytes:
         c = prob.courses[pl.course_id]
         for i in range(pl.length):
             d, p = pl.day, pl.start + i
-            rows.append((c.group_id, d, p, tid_of.get(f"{d},{p}", d * cfg.periods + p + 1), days[d] if d < len(days) else d,
+            tid = tid_of.get(f"{d},{p}")
+            if tid is None:   # never invent a timeslot id: a class outside the source slots is a bug to surface, not hide
+                raise ValueError(f"วิชา {c.id} ถูกวางที่วัน {d + 1} คาบ {p + 1} ซึ่งไม่มีใน timeslot.csv")
+            rows.append((c.group_id, d, p, tid, days[d] if d < len(days) else d,
                          p + 1, c.code or c.id, c.teacher_id, pl.room_id))
     rows.sort(key=lambda r: (r[0], r[1], r[2]))
     buf = io.StringIO()
