@@ -448,3 +448,5 @@ details.more summary{cursor:pointer;min-height:46px;display:flex;align-items:cen
 .warnbar{background:var(--bad);color:#fff;padding:10px 20px;font:600 16px var(--body);text-align:center}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .warnbar{color:#2a0a07}}
 :root[data-theme="dark"] .warnbar{color:#2a0a07}
+
+.msg.onlypre-block{margin:0 0 14px}

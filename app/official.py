@@ -78,6 +78,32 @@ def _col(headers, name):
     return headers.index(name) if name in headers else None
 
 
+REQUIRED_FILES = {"teacher": "teacher.csv", "student_group": "student_group.csv", "subject": "subject.csv",
+                  "teach": "teach.csv", "register": "register.csv", "timeslot": "timeslot.csv"}
+
+
+def missing_files(files: list[tuple[str, bytes]]) -> list[str]:
+    """If the upload looks like the competition's 7-file set but some required file is absent, name them.
+    (Empty list = not that format, or complete.) Without this the generic importer would quietly read a different problem."""
+    found = {}
+    for fname, data in files:
+        if not fname.lower().endswith(".csv"):
+            continue
+        headers, _rows = _read_csv(data)
+        hs = set(headers)
+        best, score = None, 0
+        for kind, sig in SIGNATURE.items():
+            if sig <= hs and len(sig) > score:
+                best, score = kind, len(sig)
+        if best == "teach" and "group_id" in hs:
+            best = "register"
+        if best and best not in found:
+            found[best] = fname
+    if len(found) < 3 or set(REQUIRED_FILES) <= set(found):
+        return []
+    return [REQUIRED_FILES[k] for k in REQUIRED_FILES if k not in found]
+
+
 def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]]]:
     found = classify(files)
     if found is None:
@@ -216,6 +242,7 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
         name, periods = subj.get(s, (s, 0))
         if periods <= 0:
             no_periods.add(s)
+            prob.skipped.append(f"register.csv แถว {n}: กลุ่ม {g} ลงทะเบียนวิชา {s} ซึ่ง" + ("ไม่มีใน subject.csv" if s not in subj else "มี theory+practice เป็น 0"))
             continue
         cands = can_teach.get(s, [])
         if not cands:

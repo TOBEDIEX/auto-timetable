@@ -114,7 +114,8 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         chk("group_day", f"กลุ่มเรียนไม่เกิน {cfg.group_max_per_day} คาบต่อวัน", over_group) if cfg.group_max_per_day else None,
         chk("eligible", "ครูสอนเฉพาะวิชาที่มีสิทธิ์สอน", bad_teach) if any(c.candidates for c in prob.courses.values()) else None,
         chk("block", "คาบติดกันไม่ข้ามพัก/ไม่เกินวัน", bad_block),
-        chk("coverage", "วางครบทุกคาบของทุกวิชา", missing + bad_ref),
+        chk("coverage", "วางครบทุกคาบของทุกวิชา" + (" (รวมรายการที่ข้ามตอนอ่านไฟล์)" if prob.skipped else ""),
+            missing + bad_ref + [f"ข้ามตอนอ่านไฟล์: {x}" for x in prob.skipped]),
     ]
     checks = [c for c in checks if c]  # optional checks are None when they do not apply
     hard = sum(c["count"] for c in checks if c["key"] != "coverage")

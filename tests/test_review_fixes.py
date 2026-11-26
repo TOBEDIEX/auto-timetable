@@ -199,3 +199,51 @@ def test_verifier_uses_the_real_group_size_even_after_autofix_relaxed_it():
     run = run_agent(prob, "cpsat", 1, 4)
     chk = _room_check(run)
     assert chk["ok"] is False and chk["count"] > 0 and not run.verification["ok"]
+
+
+# ---------------------------------------------------------------- #2 missing files and dangling references must not look like a pass
+def _upload(c, files, **data):
+    return c.post("/api/auto/import", files=[("files", (n, d, "text/csv")) for n, d in files], data={"start": "false", **data})
+
+
+def test_official_set_with_a_missing_file_is_refused_by_name():
+    c = _client()
+    files = [(n, d) for n, d in official.sample_files() if n != "timeslot.csv"]
+    r = _upload(c, files)
+    assert r.status_code == 422 and "timeslot.csv" in r.json()["detail"]
+    files = [(n, d) for n, d in official.sample_files() if n != "register.csv"]
+    r = _upload(c, files)
+    assert r.status_code == 422 and "register.csv" in r.json()["detail"]
+    # a general (non-official) upload is still accepted as before
+    assert _upload(c, sample.sample_files("small")).status_code == 200
+
+
+def test_registration_with_an_unknown_subject_is_reported_and_makes_the_result_incomplete():
+    from app.agent import run_agent
+    from app.loader import auto_load
+    files = dict(official.sample_files())
+    files["register.csv"] = files["register.csv"].rstrip(b"\n") + b"\nG1,NOPE-1\n"
+    prob, _ = auto_load(list(files.items()))
+    assert any("NOPE-1" in s for s in prob.skipped)
+    run = run_agent(prob, "cpsat", 1, 3)
+    cov = next(c for c in run.verification["checks"] if c["key"] == "coverage")
+    assert cov["ok"] is False and any("NOPE-1" in d for d in cov["details"]) and not run.verification["ok"]
+
+
+def test_first_run_with_blocking_problems_needs_an_explicit_ack():
+    c = _client()
+    files = dict(official.sample_files())
+    files["register.csv"] = files["register.csv"].rstrip(b"\n") + b"\nG1,NOPE-1\n"
+    r = _upload(c, list(files.items()))
+    assert r.status_code == 200
+    assert any(f["level"] == "error" for f in r.json()["findings"])
+    body = {"method": "cpsat", "seed": 1, "time_limit": 3, "quality": "fast"}
+    g = c.post("/api/generate", json=body)
+    assert g.status_code == 409 and g.json()["detail"].startswith("พบปัญหา")
+    g2 = c.post("/api/generate", json={**body, "ack": True})
+    assert g2.status_code == 200
+    _wait_idle(c)
+    # clean data never asks
+    c.get("/api/auto/sample/small?start=false")
+    assert c.post("/api/generate", json=body).status_code == 200
+    _wait_idle(c)

@@ -401,10 +401,17 @@ $("#sid").addEventListener("keydown", (e) => e.key === "Enter" && studentLookup(
 
 /* ---------- advanced: rerun, rules, assistant, compare ---------- */
 $("#go").addEventListener("click", async () => {
+  const body = { method: $("#alg").value, seed: +$("#seed").value, time_limit: $("#tl").value ? +$("#tl").value : null, quality: $("#quality").value, deterministic: $("#det").checked };
   try {
-    const r = await api("/api/generate", { json: { method: $("#alg").value, seed: +$("#seed").value, time_limit: $("#tl").value ? +$("#tl").value : null, quality: $("#quality").value, deterministic: $("#det").checked } });
+    let r;
+    try { r = await api("/api/generate", { json: body }); }
+    catch (e) {
+      // first timetable with known problems in the files: never silent, one explicit "go on anyway"
+      if (!/^พบปัญหา/.test(e.message) || !confirm(e.message + "\n\nจัดต่อโดยข้ามรายการที่ผิดใช่ไหม?")) throw e;
+      r = await api("/api/generate", { json: { ...body, ack: true } });
+    }
     renderTrace("#trace2", []); watchJob(r.job_id, { bar: "#jbar2", trace: "#trace2", done: () => { toast("จัดตารางเสร็จแล้ว"); loadSchedule(); } });
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(e.message, 8000); }
 });
 $("#cancel").addEventListener("click", async () => { if (curJob) { try { await api(`/api/jobs/${curJob}/cancel`, { method: "POST" }); toast("กำลังยกเลิก…"); } catch (e) { toast(e.message); } } });
 function renderCompare(list) {
@@ -514,6 +521,10 @@ async function loadPrep() {
   const n2 = (d.findings || []).filter((x) => x.stage === 2).length;
   $("#chk_findings").innerHTML = n2 ? `<h4 style="margin:18px 0 6px">ความสัมพันธ์ระหว่างไฟล์ (${n2} ข้อสังเกต)</h4>${fnd(2)}` : '<p class="muted" style="margin:14px 0 0">ตรวจความสัมพันธ์ระหว่างไฟล์แล้ว (ครู วิชา กลุ่ม ห้อง) ไม่พบรหัสที่อ้างลอย ๆ หรือแถวซ้ำ</p>';
   $("#merge_findings").innerHTML = fnd(3);
+  const errs = (d.findings || []).filter((x) => x.level === "error");
+  const bw = $("#blockwarn");
+  bw.hidden = !errs.length;
+  bw.innerHTML = errs.length ? `<b>พบ ${errs.length} ปัญหาที่ทำให้จัดตารางไม่ครบ</b><small>${esc(errs[0].file)} ${esc(errs[0].message)} · ดูรายละเอียดที่ขั้นที่ 2 ถ้ากด เริ่มจัดตาราง ระบบจะถามยืนยันอีกครั้ง</small>` : "";
   const fx = d.fixes && d.fixes.total ? d.fixes : null;
   $("#chk_fixes").innerHTML = fx ? `<details class="more" open><summary>ระบบแก้ให้เองแล้ว ${fx.total} อย่าง</summary>${fx.groups.map((g) => `<div class="fixrow"><span class="n">${g.count > 1 ? g.count : "·"}</span><div>${esc(FIX_LABEL[g.kind] || g.kind)}<small>${g.examples.map(esc).join(" · ")}</small></div></div>`).join("")}</details>` : "";
   const c = d.merge.counts;

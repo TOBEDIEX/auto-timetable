@@ -169,6 +169,7 @@ class Problem:
     weights_hint: dict = field(default_factory=dict)  # soft-rule weights found in the input file
     notes: list = field(default_factory=list)  # things the importer noticed but could not model
     source_format: str = ""  # "official" = the 7-CSV competition format (enables output.csv export)
+    skipped: list = field(default_factory=list)  # input rows the importer could not use (reported as incomplete, never hidden)
 
     def units(self) -> list[Unit]:
         out: list[Unit] = []
@@ -219,7 +220,7 @@ class Problem:
                          "candidates": list(c.candidates), "auto_teacher": c.auto_teacher,
                          "pin": list(c.pin) if c.pin else None, "forbid": slots(c.forbid)} for c in self.courses.values()],
             "students": [{"id": s.id, "name": s.name, "group_id": s.group_id} for s in self.students.values()],
-            "weights_hint": self.weights_hint, "notes": self.notes,
+            "weights_hint": self.weights_hint, "notes": self.notes, "skipped": self.skipped,
         }
 
     @classmethod
@@ -249,4 +250,5 @@ class Problem:
             p.students[s["id"]] = Student(s["id"], s["name"], s["group_id"])
         p.weights_hint = dict(d.get("weights_hint", {}))
         p.notes = list(d.get("notes", []))
+        p.skipped = list(d.get("skipped", []))
         return p

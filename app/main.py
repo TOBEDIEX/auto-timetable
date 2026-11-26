@@ -320,6 +320,10 @@ async def generate(request: Request, _: dict = Depends(admin)):
     method = body.get("method", "cpsat")
     if method not in ("greedy", "ga", "cpsat", "compare"):
         raise HTTPException(400, "วิธีไม่ถูกต้อง")
+    blocking = [f for f in S.findings if f["level"] == "error"]
+    if S.current_run() is None and blocking and not body.get("ack"):   # first timetable only: a deliberate "go on anyway"
+        raise HTTPException(409, f"พบปัญหา {len(blocking)} ข้อที่ทำให้จัดไม่ครบ เช่น: {blocking[0]['message']} "
+                                 "กดยืนยันเพื่อจัดต่อโดยข้ามรายการที่ผิด หรือแก้ไฟล์แล้วอัปโหลดใหม่")
     try:
         seed = int(body.get("seed", 42))
         quality = body.get("quality", "normal")
@@ -456,6 +460,9 @@ async def auto_import(files: list[UploadFile] = File(...), method: str = Form("c
         data, zip_notes = archives.expand(data)  # a .zip is treated as the files inside it
     except archives.ArchiveError as e:
         raise HTTPException(422, str(e))
+    gone = official.missing_files(data)
+    if gone:
+        raise HTTPException(422, "ชุดไฟล์กรรมการไม่ครบ: ขาด " + ", ".join(gone) + " (ระบบไม่เดาข้อมูลแทน) กรุณาเพิ่มไฟล์แล้วอัปโหลดใหม่")
     prob, issues = loader.auto_load(data)
     if not prob.courses:
         raise HTTPException(422, "อ่านรายวิชาจากไฟล์นี้ไม่ได้เลย (ไม่พบตารางที่มีรหัสวิชา/ครู/กลุ่ม/จำนวนคาบ) ลองส่งไฟล์ที่มีรายวิชา")

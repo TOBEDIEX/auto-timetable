@@ -172,7 +172,10 @@ def crosscheck(files: list[tuple[str, bytes]], prob) -> list[dict]:
             if bad_a:
                 out.append(_finding("warn", 2, fn, f"{a_col} ไม่มีใน {a_label}: {_sample(bad_a)}", "แถวเหล่านี้ถูกข้าม" if key == "teach" else "ระบบสร้างรายการให้เอง"))
             if bad_b:
-                out.append(_finding("warn", 2, fn, f"{b_col} ไม่มีใน {b_label}: {_sample(bad_b)}", "แถวเหล่านี้ถูกข้าม"))
+                if key == "register":   # the registration is dropped, so those periods can never appear in the timetable
+                    out.append(_finding("error", 2, fn, f"{b_col} ไม่มีใน {b_label}: {_sample(bad_b)}", "แถวเหล่านี้ถูกข้าม ทำให้ผลไม่ครบ ต้องแก้ไฟล์"))
+                else:
+                    out.append(_finding("warn", 2, fn, f"{b_col} ไม่มีใน {b_label}: {_sample(bad_b)}", "แถวเหล่านี้ถูกข้าม"))
 
         link("register", "group_id", groups, "student_group.csv", "subject_id", subjects, "subject.csv")
         link("teach", "teacher_id", teachers, "teacher.csv", "subject_id", subjects, "subject.csv")
