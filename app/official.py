@@ -56,6 +56,19 @@ def settings_table(files) -> tuple[dict, str]:
     return {}, ""
 
 
+# the printed form's header: key words in the settings table -> field of Problem.meta
+META_KEYS = {"college": ("ชื่อสถานศึกษา", "สถานศึกษา", "วิทยาลัย", "college", "school"), "term": ("ภาคเรียน", "term", "semester"),
+             "year": ("ปีการศึกษา", "year", "academic_year"), "table_no": ("ตารางที่", "table_no"),
+             "date_from": ("วันที่เริ่ม", "date_from", "start_date"), "date_to": ("วันที่สิ้นสุด", "date_to", "end_date")}
+for _i in range(1, 5):
+    META_KEYS[f"sign{_i}_name"] = (f"ผู้ลงนาม{_i}", f"sign{_i}_name")
+    META_KEYS[f"sign{_i}_title"] = (f"ตำแหน่งผู้ลงนาม{_i}", f"sign{_i}_title")
+
+
+def read_meta(kv: dict) -> dict:
+    return {f: v for f, keys in META_KEYS.items() if (v := _pick(kv, keys))}
+
+
 def _pick(kv: dict, keys) -> Optional[str]:
     from .loader import _norm
     for k in keys:
@@ -334,6 +347,7 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
     cfg.periods = max(p for _, _, p, *_ in slots)
     cfg.day_labels = day_order
     blk_where = _resolve_settings(files, cfg, rows, h, slots, fn, note)
+    prob.meta = read_meta(settings_table(files)[0])
     first = next((s for s in slots if s[2] == 1 and s[3]), None)
     if first and re.match(r"^\d{1,2}:\d{2}", first[3]):
         cfg.start = first[3][:5]
@@ -363,6 +377,8 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
     i_dep = _anycol(h, ("dept", "department", "แผนก"))
     i_hrs = _anycol(h, ("hours", "weekly_hours", "ชั่วโมงสอน", "ชั่วโมง"))
     i_lo, i_hi = _anycol(h, ("min_hours", "min_per_week", "ชั่วโมงขั้นต่ำ")), _anycol(h, ("max_hours", "max_per_week", "ชั่วโมงสูงสุด"))
+    i_qual = _anycol(h, ("วุฒิการศึกษา", "วุฒิ", "qualification", "degree"))
+    i_duty = _anycol(h, ("หน้าที่พิเศษ", "หน้าที่", "duty", "duties"))
     i_mpd = _anycol(h, ("max_per_day", "maxperday", "ชั่วโมงสูงสุดต่อวัน", "สอนสูงสุดต่อวัน", "เพดานต่อวัน"))
     bad_mpd = []
     i_un = _anycol(h, ("unavailable", "ไม่ว่าง", "เวลาไม่ว่าง"))   # strict: the teacher cannot come then
@@ -378,6 +394,7 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
             t = prob.teachers[tid] = Teacher(tid, nm or tid, cfg.usable_periods, set(), n)
             cell = lambda i: _cellstr(r[i]) if i is not None and i < len(r) else ""
             t.role, t.dept = cell(i_pos), cell(i_dep)
+            t.qualification, t.duty = cell(i_qual), cell(i_duty)
             if cell(i_mpd):
                 v = _to_int(cell(i_mpd))
                 if v is None or v < 1:
@@ -474,9 +491,13 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
     subj_blk, bad_blk = {}, []
     subj_rt, subj_joint, subj_pin = {}, set(), {}
     subj = {}
+    i_cr = _col(h, "credit")
+    subj_hrs = {}
     for r in rows:
         sid = _cellstr(r[i_id]) if i_id is not None and i_id < len(r) else ""
         if sid:
+            subj_hrs[sid] = (_to_int(r[i_t]) if i_t is not None and i_t < len(r) else None, _to_int(r[i_p]) if i_p is not None and i_p < len(r) else None,
+                             _to_int(r[i_cr]) if i_cr is not None and i_cr < len(r) else None)
             th = _to_int(r[i_t]) if i_t is not None and i_t < len(r) else 0
             pr = _to_int(r[i_p]) if i_p is not None and i_p < len(r) else 0
             subj[sid] = (_cellstr(r[i_nm]) if i_nm is not None and i_nm < len(r) else sid, (th or 0) + (pr or 0))
@@ -535,6 +556,7 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
         block = min(periods, subj_blk.get(s, cfg.max_block))
         prob.courses[f"{g}|{s}"] = Course(f"{g}|{s}", name, g, "", periods, subj_rt.get(s, "ทั่วไป"), block, n, s, list(cands), False,
                                           pin=subj_pin.get(s), joint=("J:" + s) if s in subj_joint else "")
+        prob.courses[f"{g}|{s}"].theory, prob.courses[f"{g}|{s}"].practice, prob.courses[f"{g}|{s}"].credit = subj_hrs.get(s, (None, None, None))
     if not subj_rt and not any(r.type != "ทั่วไป" for r in prob.rooms.values()):
         note("unspecified_room_kind", "วิชา: ไม่ได้ระบุชนิดห้องที่ต้องใช้ → ใช้ห้องไหนก็ได้ · ผลต่อตาราง: แยกห้องคอมพิวเตอร์/ทฤษฎี/สนามไม่ได้", fn)
     if not any(g.advisors for g in prob.groups.values()):

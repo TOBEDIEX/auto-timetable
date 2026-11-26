@@ -438,6 +438,8 @@ async function loadGrid() {
   renderGrid(g, $("#grid"), view, false);  // the system schedules by itself: no hand editing
   $("#xpdf").href = `/api/export/pdf?view=${view}&id=${encodeURIComponent(entId)}`;
   $("#xpdfall").href = `/api/export/pdf?view=${view}`;
+  $("#xxlsx").href = `/api/export/xlsx?style=form&view=${view}&id=${encodeURIComponent(entId)}`;
+  $("#xxlsxall").href = `/api/export/xlsx?style=form&view=${view}`;
 }
 /* "complete" means every period was placed AND no input row was skipped on reading (the verifier's coverage check agrees) */
 function completeness(rep) {
@@ -518,6 +520,30 @@ async function studentLookup() {
 }
 $("#sgo").addEventListener("click", studentLookup);
 $("#sid").addEventListener("keydown", (e) => e.key === "Enter" && studentLookup());
+
+/* ---------- the printed form's header (college, term, signatories): typed once, used by every PDF ---------- */
+const MD_LABEL = { college: "ชื่อสถานศึกษา", term: "ภาคเรียน", year: "ปีการศึกษา", table_no: "ตารางที่", date_from: "วันที่เริ่ม (เช่น 19/10/2569)", date_to: "วันที่สิ้นสุด (เช่น 20/02/2570)",
+  sign1_name: "ผู้ลงนาม 1 ชื่อ", sign1_title: "ผู้ลงนาม 1 ตำแหน่ง (ว่าง = หัวหน้าแผนกวิชา…)", sign2_name: "ผู้ลงนาม 2 ชื่อ", sign2_title: "ผู้ลงนาม 2 ตำแหน่ง (ว่าง = หัวหน้างานพัฒนาหลักสูตรฯ)",
+  sign3_name: "ผู้ลงนาม 3 ชื่อ", sign3_title: "ผู้ลงนาม 3 ตำแหน่ง (ว่าง = รองผู้อำนวยการฝ่ายวิชาการ)", sign4_name: "ผู้ลงนาม 4 ชื่อ", sign4_title: "ผู้ลงนาม 4 ตำแหน่ง (ว่าง = ผู้อำนวยการวิทยาลัย)" };
+async function openMeta() {
+  let d; try { d = await api("/api/report/meta"); } catch (e) { toast(e.message); return; }
+  $("#md_fields").replaceChildren(...d.fields.map((k) => { const l = document.createElement("label"); l.textContent = MD_LABEL[k] || k; const i = document.createElement("input"); i.id = "md_" + k; i.maxLength = 120; i.value = d.meta[k] || ""; l.append(i); return l; }));
+  $("#md_logo_state").textContent = d.logo ? "มีตราแล้ว" : "ยังไม่มีตรา";
+  $("#metadlg").showModal();
+}
+$("#metabtn").addEventListener("click", (e) => { e.preventDefault(); $("#exportmenu").open = false; openMeta(); });
+$("#md_close").addEventListener("click", () => $("#metadlg").close());
+$("#md_save").addEventListener("click", async () => {
+  const body = {}; $$("#md_fields input").forEach((i) => { body[i.id.slice(3)] = i.value; });
+  try { await api("/api/report/meta", { method: "PUT", json: body }); toast("บันทึกหัวกระดาษแล้ว PDF ที่ส่งออกต่อไปจะใช้ค่านี้"); $("#metadlg").close(); } catch (e) { toast(e.message, 6000); }
+});
+$("#md_logo").addEventListener("change", async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const fd = new FormData(); fd.append("file", f);
+  try { await api("/api/report/logo", { method: "POST", body: fd }); $("#md_logo_state").textContent = "อัปโหลดตราแล้ว"; } catch (er) { toast(er.message, 6000); }
+  e.target.value = "";
+});
+$("#md_logo_del").addEventListener("click", async () => { try { await api("/api/report/logo", { method: "DELETE" }); $("#md_logo_state").textContent = "ลบตราแล้ว"; } catch (er) { toast(er.message); } });
 
 /* ---------- advanced: rerun, rules, assistant, compare ---------- */
 $("#go").addEventListener("click", async () => {

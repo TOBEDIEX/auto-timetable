@@ -90,6 +90,8 @@ class Teacher:
     every_day: bool = False  # must teach on every day (a condition)
     avoid: set = field(default_factory=set)  # {(day, period)} the teacher would rather not teach (soft: "ถ้าเป็นไปได้")
     even: bool = False  # in the group whose weekly hours should be close to each other (soft)
+    qualification: str = ""  # shown on the personal timetable form (from an optional teacher.csv column)
+    duty: str = ""  # special duties, same
 
 
 @dataclass
@@ -138,6 +140,9 @@ class Course:
     advisor_only: bool = False  # only an advisor of the group may teach it (a condition)
     joint: str = ""  # same tag = a joint class: these courses (one per group) meet at the same time, in one shared room
     same_teacher: bool = False  # the same subject of every group should have one teacher (soft)
+    theory: Optional[int] = None  # theory / practice hours and credit as the subject table says (for the printed form); None = not given
+    practice: Optional[int] = None
+    credit: Optional[int] = None
 
 
 @dataclass
@@ -182,6 +187,7 @@ class Problem:
     notes: list = field(default_factory=list)  # things the importer noticed but could not model
     source_format: str = ""  # "official" = the 7-CSV competition format (enables output.csv export)
     skipped: list = field(default_factory=list)  # input rows the importer could not use (reported as incomplete, never hidden)
+    meta: dict = field(default_factory=dict)  # the printed form's header: college, term, year, dates, signatories (settings table or the admin's form)
 
     def units(self) -> list[Unit]:
         out: list[Unit] = []
@@ -231,7 +237,8 @@ class Problem:
             "source_format": self.source_format,
             "teachers": [{"id": t.id, "name": t.name, "max_per_day": t.max_per_day, "unavailable": slots(t.unavailable),
                           "max_per_week": t.max_per_week, "dept": t.dept, "role": t.role, "min_per_week": t.min_per_week,
-                          "every_day": t.every_day, "avoid": slots(t.avoid), "even": t.even} for t in self.teachers.values()],
+                          "every_day": t.every_day, "avoid": slots(t.avoid), "even": t.even,
+                          "qualification": t.qualification, "duty": t.duty} for t in self.teachers.values()],
             "rooms": [{"id": r.id, "name": r.name, "capacity": r.capacity, "type": r.type,
                        "unavailable": slots(r.unavailable), "dept": r.dept} for r in self.rooms.values()],
             "groups": [{"id": g.id, "name": g.name, "size": g.size, "relax_to": g.relax_to,
@@ -239,9 +246,10 @@ class Problem:
             "courses": [{"id": c.id, "subject": c.subject, "group_id": c.group_id, "teacher_id": c.teacher_id,
                          "periods": c.periods, "room_type": c.room_type, "block": c.block, "code": c.code,
                          "candidates": list(c.candidates), "auto_teacher": c.auto_teacher,
-                         "pin": list(c.pin) if c.pin else None, "forbid": slots(c.forbid), "advisor_only": c.advisor_only, "joint": c.joint, "same_teacher": c.same_teacher} for c in self.courses.values()],
+                         "pin": list(c.pin) if c.pin else None, "forbid": slots(c.forbid), "advisor_only": c.advisor_only, "joint": c.joint, "same_teacher": c.same_teacher,
+                         "theory": c.theory, "practice": c.practice, "credit": c.credit} for c in self.courses.values()],
             "students": [{"id": s.id, "name": s.name, "group_id": s.group_id} for s in self.students.values()],
-            "weights_hint": self.weights_hint, "notes": self.notes, "skipped": self.skipped,
+            "weights_hint": self.weights_hint, "notes": self.notes, "skipped": self.skipped, "meta": self.meta,
         }
 
     @classmethod
@@ -259,7 +267,8 @@ class Problem:
         p.source_format = d.get("source_format", "")
         for t in d.get("teachers", []):
             p.teachers[t["id"]] = Teacher(t["id"], t["name"], t.get("max_per_day", 6), sl(t.get("unavailable")), 0,
-                                          t.get("max_per_week"), t.get("dept", ""), t.get("role", ""), t.get("min_per_week"), bool(t.get("every_day")), sl(t.get("avoid")), bool(t.get("even")))
+                                          t.get("max_per_week"), t.get("dept", ""), t.get("role", ""), t.get("min_per_week"), bool(t.get("every_day")), sl(t.get("avoid")), bool(t.get("even")),
+                                          t.get("qualification", ""), t.get("duty", ""))
         for r in d.get("rooms", []):
             p.rooms[r["id"]] = Room(r["id"], r["name"], r["capacity"], r.get("type", "ทั่วไป"), 0, sl(r.get("unavailable")), r.get("dept", ""))
         for g in d.get("groups", []):
@@ -269,10 +278,12 @@ class Problem:
             p.courses[x["id"]] = Course(x["id"], x["subject"], x["group_id"], x["teacher_id"], x["periods"],
                                         x.get("room_type", "ทั่วไป"), x.get("block", 1), 0, x.get("code", ""),
                                         list(x.get("candidates", [])), x.get("auto_teacher", False),
-                                        tuple(x["pin"]) if x.get("pin") else None, sl(x.get("forbid")), bool(x.get("advisor_only")), x.get("joint", ""), bool(x.get("same_teacher")))
+                                        tuple(x["pin"]) if x.get("pin") else None, sl(x.get("forbid")), bool(x.get("advisor_only")), x.get("joint", ""), bool(x.get("same_teacher")),
+                                        x.get("theory"), x.get("practice"), x.get("credit"))
         for s in d.get("students", []):
             p.students[s["id"]] = Student(s["id"], s["name"], s["group_id"])
         p.weights_hint = dict(d.get("weights_hint", {}))
+        p.meta = dict(d.get("meta", {}))
         p.notes = list(d.get("notes", []))
         p.skipped = list(d.get("skipped", []))
         return p

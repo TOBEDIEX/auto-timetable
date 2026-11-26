@@ -91,6 +91,15 @@
       </div>
     </div>
   </dialog>
+  <dialog id="metadlg" aria-labelledby="md_title">
+    <form method="dialog" class="mdbox" id="md_form">
+      <h3 id="md_title">หัวกระดาษของตารางที่พิมพ์ (ฟอร์มวิทยาลัย)</h3>
+      <p class="muted" style="margin:0 0 10px">กรอกครั้งเดียว ใช้กับ PDF ทุกใบ ช่องที่เว้นว่างจะพิมพ์ว่างให้เขียนมือ ระบบไม่เดาให้</p>
+      <div class="mdgrid" id="md_fields"></div>
+      <div class="mdlogo"><label>ตราสถานศึกษา (PNG/JPG ไม่เกิน 1 MB) <input type="file" id="md_logo" accept="image/png,image/jpeg"></label> <button type="button" class="btn sm out" id="md_logo_del">ลบตรา</button> <span class="muted" id="md_logo_state"></span></div>
+      <div class="row" style="margin-top:14px"><button class="btn primary" type="button" id="md_save">บันทึก</button><button class="btn" type="button" id="md_close">ปิด</button></div>
+    </form>
+  </dialog>
   <dialog id="loadmodal" aria-labelledby="lm_title">
     <div class="lmbox">
       <div class="lmspin" aria-hidden="true"></div>
@@ -241,7 +250,10 @@
               <div class="menu-pop">
                 <a id="xpdf" href="#">PDF ของตารางที่เปิดอยู่</a>
                 <a id="xpdfall" href="#">PDF ทั้งหมด</a>
-                <a href="/api/export/xlsx">Excel</a>
+                <button id="metabtn" type="button" class="admin-only">ตั้งค่าหัวกระดาษของ PDF (ชื่อวิทยาลัย ภาคเรียน ผู้ลงนาม)</button>
+                <a id="xxlsx" href="#">Excel ฟอร์มวิทยาลัย ของที่เปิดอยู่</a>
+                <a id="xxlsxall" href="#">Excel ฟอร์มวิทยาลัย ทั้งหมด (1 ชีตต่อ 1 รายการ)</a>
+                <a href="/api/export/xlsx">Excel (ตารางรวมทุกรายการ)</a>
                 <a href="/api/export/csv">CSV</a>
                 <a id="xofficial" href="/api/export/official" hidden title="ไฟล์ output.csv ตามรูปแบบของกรรมการ">output.csv (รูปแบบกรรมการ)</a>
                 <button id="printbtn" type="button"><svg width="17" height="17"><use href="#i-print"/></svg>พิมพ์หน้านี้</button>

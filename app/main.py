@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import archives, assistant, editing, filecheck, loader, official, sample, security, views
-from . import explain, rubric, severity, sources
+from . import explain, report_pdf, report_xlsx, rubric, severity, sources
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -66,6 +66,7 @@ class State:
         self.stats = {"runs": 0, "errors": 0, "seconds": []}  # session counters shown in the test summary
         self.file_report: list = []  # step 2: what each uploaded file is
         self.findings: list = []     # steps 2-3: cross-file problems and feasibility
+        self.report_meta: dict = {}   # the printed form's header as the admin typed it (wins over what the settings table of the files said)
         self.conditions: list[dict] = []  # conditions the admin added by chat; each can be undone
         self.staged: list = []       # an incomplete competition set, kept so the missing files can be added one by one
         self.sources: list = []      # [(file name, bytes)] as uploaded (zips expanded): what step 2 can show and edit
@@ -85,7 +86,7 @@ def _problem_from_dict(doc: dict) -> Problem:
 def save_state():
     with S.lock:
         doc = {"problem": S.problem.to_dict() if S.problem else None, "weights": S.weights, "conditions": S.conditions,
-               "file_report": S.file_report, "findings": S.findings, "run": None}
+               "file_report": S.file_report, "findings": S.findings, "report_meta": S.report_meta, "run": None}
         r = S.current_run()
         if r:
             doc["run"] = {"id": r.id, "method": r.method, "seed": r.seed, "params": r.params, "trace": r.trace,
@@ -107,6 +108,7 @@ def load_state():
         S.conditions = list(doc.get("conditions") or [])
         S.file_report = list(doc.get("file_report") or [])
         S.findings = list(doc.get("findings") or [])
+        S.report_meta = dict(doc.get("report_meta") or {})
         r = doc.get("run")
         if r and S.problem:
             pls = [Placement(**p) for p in r["placements"]]
@@ -948,13 +950,69 @@ async def student(student_id: str, _: dict = Depends(user)):
     return {"student": {"id": s.id, "name": s.name}, "group": S.problem.groups[s.group_id].name, "grid": g}
 
 
+LOGO_FILE = DATA_DIR / "logo.png"
+META_FIELDS = ("college", "term", "year", "table_no", "date_from", "date_to",
+               "sign1_name", "sign1_title", "sign2_name", "sign2_title", "sign3_name", "sign3_title", "sign4_name", "sign4_title")
+
+
+def _report_meta() -> dict:
+    """Header of the printed form: what the files' settings table said, then what the admin typed."""
+    return {**(S.problem.meta if S.problem else {}), **S.report_meta}
+
+
+@app.get("/api/report/meta")
+async def report_meta_get(_: dict = Depends(user)):
+    return {"meta": _report_meta(), "fields": list(META_FIELDS), "logo": LOGO_FILE.exists(), "env_college": os.environ.get("TT_COLLEGE_NAME", "")}
+
+
+@app.put("/api/report/meta")
+async def report_meta_put(request: Request, _: dict = Depends(admin)):
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "ข้อมูลไม่ถูกต้อง")
+    with S.lock:
+        for k in META_FIELDS:
+            if k in body:
+                v = str(body[k] or "").strip()[:120]
+                if v:
+                    S.report_meta[k] = v
+                else:
+                    S.report_meta.pop(k, None)
+    save_state()
+    return {"meta": _report_meta()}
+
+
+@app.post("/api/report/logo")
+async def report_logo(file: UploadFile = File(...), _: dict = Depends(admin)):
+    data = await file.read()
+    if len(data) > 1_000_000:
+        raise HTTPException(413, "รูปใหญ่เกิน 1 MB")
+    if not (data.startswith(b"\x89PNG\r\n\x1a\n") or data[:3] == b"\xff\xd8\xff"):
+        raise HTTPException(422, "ใช้ได้เฉพาะไฟล์ภาพ PNG หรือ JPG")
+    LOGO_FILE.parent.mkdir(parents=True, exist_ok=True)
+    LOGO_FILE.write_bytes(data)
+    return {"logo": True}
+
+
+@app.delete("/api/report/logo")
+async def report_logo_delete(_: dict = Depends(admin)):
+    LOGO_FILE.unlink(missing_ok=True)
+    return {"logo": False}
+
+
 @app.get("/api/export/{fmt}")
-async def export(fmt: str, view: str = "group", id: str = "", _: dict = Depends(user)):
+async def export(fmt: str, view: str = "group", id: str = "", style: str = "form", _: dict = Depends(user)):
     r = _need_run()
     p = S.problem
     if fmt == "csv":
         return Response(views.to_csv(p, r.placements), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="timetable.csv"'})
+    if fmt == "xlsx" and style == "form":   # the college's own spreadsheet form: one sheet per teacher / class / room
+        if view not in views.VIEWS:
+            raise HTTPException(400)
+        return Response(report_xlsx.build(p, r.placements, view, id or None, _report_meta()),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="timetable_{view}_form.xlsx"'})
     if fmt == "xlsx":
         return Response(views.to_xlsx(p, r.placements),
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -965,8 +1023,11 @@ async def export(fmt: str, view: str = "group", id: str = "", _: dict = Depends(
     if fmt == "pdf":
         if view not in views.VIEWS:
             raise HTTPException(400)
-        return Response(views.to_pdf(p, r.placements, view, id or None), media_type="application/pdf",
-                        headers={"Content-Disposition": f'attachment; filename="timetable_{view}.pdf"'})
+        if style == "simple":   # the plain grid; the default is the college's printed form
+            data = views.to_pdf(p, r.placements, view, id or None)
+        else:
+            data = report_pdf.build(p, r.placements, view, id or None, _report_meta(), str(LOGO_FILE))
+        return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="timetable_{view}.pdf"'})
     raise HTTPException(404)
 
 
