@@ -608,18 +608,20 @@ const FILE_ICON = { ok: "✓", warn: "!", error: "✕" };
 async function loadPrep() {
   let d; try { d = await api("/api/prep"); } catch { return; }
   const bad = d.files.filter((f) => f.status === "error").length, warn = d.files.filter((f) => f.status === "warn" || f.notes.length).length;
-  $("#chk_lead").textContent = `ตรวจ ${d.files.length} ไฟล์/ชีต: ` + (bad ? `อ่านไม่ได้ ${bad} (ระบบข้ามไฟล์เหล่านั้น) · ` : "") + (warn ? `มีข้อสังเกต ${warn}` : "อ่านได้ครบ ไม่พบปัญหา");
+  const noted = d.files.filter((f) => f.status === "warn" || f.notes.length).map((f) => f.file.split(" › ")[0]);
+  $("#chk_lead").textContent = `ตรวจ ${d.files.length} ไฟล์/ชีต: ` + (bad ? `อ่านไม่ได้ ${bad} (ระบบข้ามไฟล์เหล่านั้น) · ` : "") + (warn ? `มีข้อสังเกตใน ${[...new Set(noted)].join(", ")} อ่านรายละเอียดใต้ชื่อไฟล์ ระบบจัดการให้แล้ว แต่ควรตรวจว่าถูกต้อง` : "อ่านได้ครบ ไม่พบปัญหา");
   const FILE_BTN = (f, k) => `<button class="btn sm out" type="button" data-act="${k}" data-idx="${f.idx}" data-sheet="${esc(f.sheet || "")}">${{ pv: "👁 ดูตัวอย่าง", all: "📄 ดูทั้งหมด", edit: "✎ แก้ไข" }[k]}</button>`;
   const rowHtml = (f) => {
     const has = f.idx !== null && f.idx !== undefined;
     const pv = f.preview && f.preview.rows.length
       ? `<div class="pvbox" hidden><div class="tablewrap"><table><tr>${f.preview.headers.map((x) => `<th>${esc(x)}</th>`).join("")}</tr>${f.preview.rows.map((r) => `<tr>${r.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</table></div><small class="muted">แสดง ${f.preview.rows.length} แถวแรก กด “ดูทั้งหมด” เพื่อดูทุกแถว</small></div>` : "";
     const btns = has ? `<div class="fileacts">${pv ? FILE_BTN(f, "pv") : ""}${f.editable ? FILE_BTN(f, "all") : ""}${f.editable ? FILE_BTN(f, "edit") : ""}${f.edited ? '<span class="pill ok">แก้ไขแล้ว</span>' : ""}</div>` : "";
-    return `<div class="filerow"><span class="st ${f.status}" aria-label="${f.status}">${FILE_ICON[f.status]}</span><div><b>${esc(f.file)}</b><small>${esc(f.kind)}</small></div><div>${f.notes.map((n) => `<small>${esc(n)}</small>`).join("") || '<small>ปกติ</small>'}</div><span class="n">${f.rows.toLocaleString()} แถว</span>${btns || pv ? `<div class="pvwrap">${btns}${pv}</div>` : ""}</div>`;
+    return `<div class="filerow"><span class="st ${f.status}" aria-label="${f.status}">${FILE_ICON[f.status]}</span><div><b>${esc(f.file)}</b><small>${esc(f.kind)}</small></div><div>${f.notes.map((n, i) => `<small class="note">${esc(n)}${has && f.note_rows && f.note_rows[i] ? ` <button class="linkbtn" type="button" data-act="goto" data-idx="${f.idx}" data-sheet="${esc(f.sheet || "")}" data-row="${f.note_rows[i]}" data-ed="${f.editable ? 1 : 0}">ไปที่แถว ${f.note_rows[i]} ›</button>` : ""}</small>`).join("") || '<small>ปกติ</small>'}</div><span class="n">${f.rows.toLocaleString()} แถว</span>${btns || pv ? `<div class="pvwrap">${btns}${pv}</div>` : ""}</div>`;
   };
   $("#chk_files").innerHTML = d.files.map(rowHtml).join("");
   $$("#chk_files [data-act]").forEach((b) => b.addEventListener("click", () => {
     if (b.dataset.act === "pv") { const box = b.closest(".pvwrap").querySelector(".pvbox"); box.hidden = !box.hidden; b.setAttribute("aria-expanded", String(!box.hidden)); return; }
+    if (b.dataset.act === "goto") { openFile(+b.dataset.idx, b.dataset.sheet, b.dataset.ed === "1", +b.dataset.row); return; }
     openFile(+b.dataset.idx, b.dataset.sheet, b.dataset.act === "edit");
   }));
   const LV = { error: ["error", "✕", "จัดไม่ได้"], warn: ["warn", "!", "ระบบจัดการให้"], info: ["ok", "i", "ข้อมูล"], ok: ["ok", "✓", ""] };

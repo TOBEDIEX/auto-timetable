@@ -15,13 +15,14 @@ const fdEl = (tag, props = {}, kids = []) => {
 const fdKey = (r, c) => r + "," + c;
 const fdChanges = () => FD.set.size + FD.del.size + FD.add.length;
 
-async function openFile(idx, sheet, edit) {
-  Object.assign(FD, { idx, sheet: sheet || "", editing: false, set: new Map(), del: new Set(), add: [], offset: 0 });
+async function openFile(idx, sheet, edit, row) {
+  Object.assign(FD, { idx, sheet: sheet || "", editing: false, set: new Map(), del: new Set(), add: [], offset: row ? Math.floor((row - 1) / FD.pageSize) * FD.pageSize : 0, focus: row ? row - 1 : -1 });
   const ok = await fdLoad();
   if (!ok) return;
   if (edit && FD.editable) FD.editing = true;
   $("#filedlg").showModal();
   fdRender();
+  const hit = $("#fd_table tr.focus"); if (hit) hit.scrollIntoView({ block: "center" });
 }
 
 async function fdLoad() {
@@ -52,7 +53,7 @@ function fdRender() {
   const body = [];
   FD.rows.forEach((row, i) => {
     const r = FD.offset + i, isHead = r === FD.headerRow, gone = FD.del.has(r);
-    const tr = fdEl("tr", { className: (isHead ? "hd " : "") + (gone ? "gone" : "") }, [fdEl("td", { text: r + 1, className: "rn" })]);
+    const tr = fdEl("tr", { className: (isHead ? "hd " : "") + (gone ? "gone " : "") + (r === FD.focus ? "focus" : "") }, [fdEl("td", { text: r + 1, className: "rn" })]);
     row.forEach((v, c) => tr.append(fdCell(r, c, FD.set.has(fdKey(r, c)) ? FD.set.get(fdKey(r, c)) : v, v, editing && !gone)));
     if (editing) tr.append(fdEl("td", { className: "ac" }, isHead ? [] : [fdEl("button", { type: "button", className: "rowbtn", text: gone ? "คืน" : "ลบ",
       title: gone ? "ยกเลิกการลบแถวนี้" : "ลบแถวนี้", onclick: () => { gone ? FD.del.delete(r) : FD.del.add(r); fdRender(); } })]));

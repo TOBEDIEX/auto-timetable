@@ -549,3 +549,9 @@ body.reviewing #sum,body.reviewing #subnav,body.reviewing #notice,body.reviewing
 
 .acts label.flagged{background:var(--gold-soft);border-radius:var(--r-sm);padding:6px 8px}
 .warnline{display:block;color:var(--gold-ink);font-size:14px;margin-top:2px}
+
+.filerow small.note{line-height:1.5;margin-top:6px;color:var(--ink);background:var(--gold-soft);border-radius:var(--r-sm);padding:6px 10px}
+.linkbtn{all:unset;box-sizing:border-box;cursor:pointer;color:var(--brand-ink);font-weight:600;text-decoration:underline;font-size:14px;padding:2px 4px}
+.linkbtn:focus-visible{outline:2px solid var(--brand);border-radius:4px}
+#fd_table tr.focus td.v,#fd_table tr.focus td.rn{background:var(--gold-soft);box-shadow:inset 0 0 0 2px var(--gold)}
+@media (min-width:641px){.filerow>:nth-child(3){grid-column:2/4}.filerow>:nth-child(4){grid-column:4;grid-row:1}}

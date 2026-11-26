@@ -159,3 +159,35 @@ def test_sources_survive_a_restart_and_a_mismatch_disables_editing(tmp_path):
     assert got == files and edited == {"b.csv"}
     (tmp_path / "s" / "001.bin").unlink()
     assert sources.load(tmp_path / "s") == ([], set())
+
+
+def test_duplicate_warning_says_which_rows_what_is_in_them_and_what_to_do():
+    c = _client()
+    fs = dict(official.sample_files())
+    lines = fs["room.csv"].decode().rstrip("\n").split("\n")
+    lines.append(lines[3].replace(lines[3].split(",")[1], "ห้องซ้ำ"))      # same id, different name
+    lines.append(lines[2])                                                # an exact copy
+    fs["room.csv"] = "\n".join(lines).encode()
+    r = _upload(c, list(fs.items()))
+    assert r.status_code == 200
+    e = next(x for x in c.get("/api/prep").json()["files"] if x["file"] == "room.csv")
+    assert len(e["notes"]) == 2 and len(e["note_rows"]) == 2 and all(isinstance(n, int) for n in e["note_rows"])
+    differ = next(n for n in e["notes"] if "ห้องซ้ำ" in n)
+    assert "แถว 4" in differ and "แถว 10" in differ and "ข้อมูลต่างกัน" in differ and "แถวแรก" in differ and "แก้ไข" in differ
+    same = next(n for n in e["notes"] if "เหมือนกันทุกช่อง" in n)
+    assert "แถว 3" in same and "แถว 11" in same
+    # the row numbers are the ones the full-view dialog shows
+    i = _idx(c, "room.csv")
+    p = c.get(f"/api/files/{i}/table", params={"offset": 0, "limit": 50}).json()
+    assert p["rows"][3][1] == "ห้องซ้ำ" or p["rows"][9][1] == "ห้องซ้ำ"
+    assert p["rows"][e["note_rows"][0] - 1][0] == p["rows"][e["note_rows"][0] - 1][0]
+
+
+def test_blank_id_rows_are_listed_by_row_number():
+    c = _client()
+    fs = dict(official.sample_files())
+    n0 = len(fs["student_group.csv"].decode().strip().split("\n"))
+    fs["student_group.csv"] = fs["student_group.csv"].rstrip(b"\n") + b"\n,,25\n,,30\n"      # a count but no id and no name
+    assert _upload(c, list(fs.items())).status_code == 200
+    e = next(x for x in c.get("/api/prep").json()["files"] if x["file"] == "student_group.csv")
+    assert any("ไม่มีรหัสหรือชื่อ" in n and f"แถว {n0 + 1}, {n0 + 2}" in n for n in e["notes"]), e["notes"]

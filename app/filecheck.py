@@ -34,23 +34,49 @@ def _pv(grid):
     return {"headers": [cell(c) for c in (grid[0] if grid else [])][:8], "rows": [[cell(c) for c in r][:8] for r in grid[1:6]]}
 
 
-def _entry(name, kind, rows, status="ok", notes=None, size=0, preview=None):
-    return {"file": name, "kind": kind, "rows": rows, "status": status, "notes": notes or [], "size": size, "preview": preview}
+def _entry(name, kind, rows, status="ok", notes=None, size=0, preview=None, note_rows=None):
+    """note_rows[i] = the table row (as numbered in the full-view dialog) that notes[i] is about, or None."""
+    notes = notes or []
+    return {"file": name, "kind": kind, "rows": rows, "status": status, "notes": notes, "size": size, "preview": preview,
+            "note_rows": (note_rows or [])[:len(notes)] + [None] * max(0, len(notes) - len(note_rows or []))}
 
 
-def _grid_notes(grid, dup_check: bool = True) -> tuple[int, list[str]]:
-    """Rows of data and cheap quality notes for a table read as a grid."""
-    rows = [r for r in grid[1:] if any(str(c or "").strip() for c in r)] if grid else []
-    notes = []
-    if rows and dup_check:
-        first = [str(r[0]).strip() for r in rows if r and str(r[0] or "").strip()]
-        dup = sum(n - 1 for n in Counter(first).values() if n > 1)
-        if dup:
-            notes.append(f"มีรหัสซ้ำ {dup} แถว (ระบบจะใช้แถวแรกและแจ้งไว้)")
-        blank = sum(1 for r in rows if not any(str(c or "").strip() for c in r[:2]))
+def _vals(r, skip=1, k=4) -> str:
+    cell = lambda v: str(v or "").strip()[:24]
+    return " | ".join(cell(c) for c in r[skip:skip + k] if cell(c)) or "ไม่มีข้อมูลอื่น"
+
+
+def _grid_notes(grid, dup_check: bool = True, header: int = 0) -> tuple[int, list[str], list]:
+    """Rows of data and quality notes for a table read as a raw grid (row numbers are the ones the full-view dialog shows).
+    Every note says which rows, what is in them, what the system does about it and how to fix it."""
+    data = [(i, r) for i, r in enumerate(grid) if i > header and any(str(c or "").strip() for c in r)]
+    notes: list[str] = []
+    where: list = []
+    if data and dup_check:
+        seen: dict = {}
+        for i, r in data:
+            code = str(r[0]).strip() if r and str(r[0] or "").strip() else ""
+            if code:
+                seen.setdefault(code, []).append((i, r))
+        dups = [(k, v) for k, v in seen.items() if len(v) > 1]
+        for code, rs in dups[:3]:
+            first = rs[0]
+            same = all(_vals(r) == _vals(first[1]) for _i, r in rs[1:])
+            lst = " และ ".join(f"แถว {i + 1} [{_vals(r)}]" for i, r in rs[:3])
+            more = f" (และอีก {len(rs) - 3} แถว)" if len(rs) > 3 else ""
+            notes.append(f"รหัส {code} ซ้ำกัน {len(rs)} แถว: {lst}{more} · "
+                         + ("ข้อมูลเหมือนกันทุกช่อง ไม่มีผลต่อข้อมูล · " if same else "ข้อมูลต่างกัน ระบบใช้แถวแรก (แถว %d) และไม่ใช้แถวที่เหลือ ตรวจว่าแถวแรกถูกต้อง · " % (first[0] + 1))
+                         + "วิธีแก้: กด “แก้ไข” แล้วลบแถวที่ไม่ต้องการ หรือเปลี่ยนรหัสให้ไม่ซ้ำ")
+            where.append(first[0] + 1)
+        if len(dups) > 3:
+            notes.append(f"และมีรหัสซ้ำอีก {len(dups) - 3} รหัส (รวมซ้ำทั้งหมด {len(dups)} รหัส) ดูทั้งหมดในหน้าต่าง “ดูทั้งหมด”")
+            where.append(dups[3][1][0][0] + 1)
+        blank = [i for i, r in data if not any(str(c or "").strip() for c in r[:2])]
         if blank:
-            notes.append(f"มีแถวที่ไม่มีรหัสหรือชื่อ {blank} แถว (จะข้าม)")
-    return len(rows), notes
+            shown = ", ".join(str(i + 1) for i in blank[:8]) + (f" และอีก {len(blank) - 8} แถว" if len(blank) > 8 else "")
+            notes.append(f"แถว {shown} ไม่มีรหัสหรือชื่อ ระบบจะข้ามแถวเหล่านี้ · วิธีแก้: กด “แก้ไข” เติมรหัสและชื่อ หรือลบแถว")
+            where.append(blank[0] + 1)
+    return len(data), notes, where
 
 
 def _check_one(fname: str, data: bytes) -> list[dict]:
@@ -69,16 +95,16 @@ def _check_one(fname: str, data: bytes) -> list[dict]:
                 best = "register"
             if best:
                 grid = [headers] + rows
-                n, notes = _grid_notes(grid, dup_check=best not in ("teach", "register", "timeslot"))
-                out.append(_entry(fname, OFFICIAL_TH[best], n, "ok" if n else "error", notes or ([] if n else ["ไฟล์ไม่มีข้อมูล"]), size, _pv(grid)))
+                n, notes, where = _grid_notes(loader.read_csv_grid(data), dup_check=best not in ("teach", "register", "timeslot"))
+                out.append(_entry(fname, OFFICIAL_TH[best], n, "ok" if n else "error", notes or ([] if n else ["ไฟล์ไม่มีข้อมูล"]), size, _pv(grid), where))
                 return out
             grid = loader.read_csv_grid(data)
             t = _hinted(loader.detect_table(grid), grid, fname)
-            n, notes = _grid_notes(grid[loader.find_header_row(t, grid):] if t else grid)
+            n, notes, where = _grid_notes(grid, header=loader.find_header_row(t, grid) if t else 0)
             if not grid or n == 0:
                 out.append(_entry(fname, "ไฟล์ว่าง", 0, "error", ["ไม่พบข้อมูลในไฟล์"], size))
             elif t:
-                out.append(_entry(fname, ROLE_TH[t], n, "ok", notes, size, _pv(grid)))
+                out.append(_entry(fname, ROLE_TH[t], n, "ok", notes, size, _pv(grid), where))
             else:
                 out.append(_entry(fname, "ไม่ทราบชนิด", n, "warn", ["ระบบเดาชนิดตารางจากหัวคอลัมน์ไม่ได้ จะลองใช้เป็นรายวิชา"], size, _pv(grid)))
         elif low.endswith(".xlsx") or low.endswith(".xlsm"):
@@ -92,11 +118,11 @@ def _check_one(fname: str, data: bytes) -> list[dict]:
                     return out
                 grid = [[("" if c is None else str(c)) for c in r] for r in grid]
                 t = loader.detect_table(grid)
-                n, notes = _grid_notes(grid[loader.find_header_row(t, grid):] if t else grid)
+                n, notes, where = _grid_notes(grid, header=loader.find_header_row(t, grid) if t else 0)
                 if n == 0:
                     out.append(_entry(name, "ชีตว่าง", 0, "warn", ["ไม่มีข้อมูลในชีตนี้ (ข้าม)"], size))
                 elif t:
-                    out.append(_entry(name, ROLE_TH[t], n, "ok", notes, size, _pv(grid[loader.find_header_row(t, grid):])))
+                    out.append(_entry(name, ROLE_TH[t], n, "ok", notes, size, _pv(grid[loader.find_header_row(t, grid):]), where))
                 else:
                     out.append(_entry(name, "ไม่ทราบชนิด", n, "warn", ["ระบบเดาชนิดตารางจากหัวคอลัมน์ไม่ได้"], size, _pv(grid)))
         elif low.endswith(".json"):
