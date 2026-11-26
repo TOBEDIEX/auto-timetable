@@ -385,3 +385,56 @@ def test_friday_cases_from_the_rehearsal_are_now_proven():
     errs = [f for f in filecheck.feasibility(prob) if f["level"] == "error"]
     assert errs and "ครูวิชัย" in errs[0]["message"] and "13" in errs[0]["message"] and "15" in errs[0]["message"], errs
     assert not [f for f in filecheck.feasibility(prob0) if f["level"] == "error"]    # the untouched data is fine
+
+
+# ================================================================ third review round: feasibility follows the conditions
+def _busiest_teacher_name():
+    from collections import Counter
+    n = Counter(c.teacher_id for c in S.problem.courses.values() if c.teacher_id)
+    return S.problem.teachers[n.most_common(1)[0][0]].name
+
+
+def _add_condition(c, text):
+    from app import rules_th
+    acts, _ = rules_th.parse(S.problem, text)
+    assert acts, text
+    r = c.post("/api/assistant/apply", json={"actions": acts})
+    assert r.status_code == 200 and r.json()["applied"], r.text
+    return r.json()["conditions"][-1]["id"]
+
+
+def _prep_errors(c):
+    return [f["message"] for f in c.get("/api/prep").json()["findings"] if f["level"] == "error"]
+
+
+def test_feasibility_is_recomputed_when_a_condition_is_added_or_removed_before_the_first_run():
+    c = _client()
+    c.get("/api/auto/sample/small?start=false")
+    body = {"method": "cpsat", "seed": 1, "time_limit": 3, "quality": "fast"}
+    assert not _prep_errors(c)
+    cid = _add_condition(c, f"ครู{_busiest_teacher_name()}ไม่ว่างวันจันทร์ถึงศุกร์")
+    assert _prep_errors(c), "preview must show the problem the new condition created"
+    g = c.post("/api/generate", json=body)
+    assert g.status_code == 409 and g.json()["detail"].startswith("พบปัญหา")
+    assert c.delete(f"/api/conditions/{cid}").status_code == 200
+    assert not _prep_errors(c), "the warning must go away once the condition is removed"
+    assert c.post("/api/generate", json=body).status_code == 200
+    _wait_idle(c)
+
+
+def test_reducing_periods_clears_an_old_warning_and_the_gate():
+    c = _client()
+    files = dict(sample.sample_files("small"))
+    c.get("/api/auto/sample/small?start=false")
+    from app import conditions
+    # make one group overloaded by raising a subject far above what the week can hold, then cancel it with a condition
+    with S.lock:
+        g0 = next(iter(S.problem.groups))
+        cs = [x for x in S.problem.courses.values() if x.group_id == g0]
+        cs[0].periods += 60
+    from app import filecheck
+    S.findings = [f for f in S.findings if f["stage"] != 3] + filecheck.feasibility(S.problem)
+    assert _prep_errors(c)
+    acts = [{"action": "subject_periods", "course_ids": [cs[0].id], "value": 1}]
+    assert c.post("/api/assistant/apply", json={"actions": acts}).status_code == 200
+    assert not _prep_errors(c)

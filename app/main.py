@@ -359,6 +359,14 @@ def _blocking() -> list:
     return out
 
 
+def _refresh_findings() -> None:
+    """The step-3 feasibility findings describe the data as it is now, so they are recomputed whenever a condition is
+    added or removed. Cross-file findings (step 2) come from the uploaded files and stay as they were."""
+    fresh = filecheck.feasibility(S.problem)
+    with S.lock:
+        S.findings = [f for f in S.findings if f.get("stage") != 3] + fresh
+
+
 def _supersede_running_jobs() -> None:
     """Whatever is still solving belongs to data that is about to be replaced: stop it and ignore its result."""
     with S.lock:
@@ -668,6 +676,8 @@ async def assistant_apply(request: Request, _: dict = Depends(admin)):
         r = S.current_run()
         if r and recs:
             _refresh_run(r)
+    if recs:
+        _refresh_findings()
     save_state()
     return {"applied": [c["text"] for c in recs], "skipped": skipped, "conditions": S.conditions,
             "note": "ระบบจะจัดตารางใหม่ให้ตามเงื่อนไขนี้" if recs else "ไม่มีรายการที่ใช้ได้"}
@@ -693,6 +703,7 @@ async def condition_remove(cid: str, _: dict = Depends(admin)):
         r = S.current_run()
         if r:
             _refresh_run(r)
+    _refresh_findings()
     save_state()
     return {"removed": rec["text"], "conditions": S.conditions}
 

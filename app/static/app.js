@@ -128,7 +128,8 @@ async function loadOverview() {
     $("#progtext").textContent = "ยังไม่มีข้อมูล"; setRing(0); $("#fixcard").hidden = true; $("#runline").innerHTML = "";
     $("#herotitle").innerHTML = "ตารางสอนทั้งวิทยาลัย<br>จากไฟล์เดียว";
     $("#herotext").textContent = "ลากไฟล์ข้อมูลมาวางบนตารางทางขวา ระบบอ่านไฟล์ เลือกครู จัดห้อง และตรวจให้ครบทุกคาบ ไม่ต้องแก้ข้อผิดพลาดเอง";
-    setStepper(1); loadHeat(); return;
+    if (!$("#overview").hidden) setStepper(1);   // only when this page is the one on screen: a refresh in the background must not move the bar
+    loadHeat(); return;
   }
   const s = o.summary, cfg = o.config;
   $("#s_courses").textContent = s.courses; $("#s_teachers").textContent = s.teachers; $("#s_groups").textContent = s.groups; $("#s_rooms").textContent = s.rooms;
@@ -136,7 +137,7 @@ async function loadOverview() {
     ? `${o.placed.toLocaleString()} จาก ${o.demand.toLocaleString()} คาบ`
     : `ข้อมูล ${o.demand.toLocaleString()} คาบ ยังไม่ได้จัดตาราง`;
   setRing(o.pct);
-  setStepper(1);   // the home page is where a run starts, whatever an earlier session left behind
+  if (!$("#overview").hidden) setStepper(1);   // the home page is where a run starts, whatever an earlier session left behind
   const r = o.run;
   if (o.has_schedule && r) {
     const clean = r.ok && !r.unplaced;
@@ -573,7 +574,7 @@ function renderConditions(list) {
     try {
       const r = await api("/api/conditions/" + b.dataset.cid, { method: "DELETE" });
       renderConditions(r.conditions);
-      if (window.hasSchedule === false) { toast("ยกเลิกเงื่อนไขแล้ว"); return; }
+      if (window.hasSchedule === false) { toast("ยกเลิกเงื่อนไขแล้ว"); loadPrep(); return; }
       await regenerate(["ยกเลิกเงื่อนไข: " + r.removed]);
     } catch (e) { toast(e.message); }
   }));
@@ -654,7 +655,7 @@ async function aiSend() {
         renderConditions(a.conditions);
         aiHist.push({ role: "assistant", content: "ตั้งเงื่อนไขแล้ว: " + (a.applied.join(" · ") || "ไม่มีรายการใหม่") });
         if (!a.applied.length) { aiBubble("bot", esc((a.skipped || []).join(" · ") || "ไม่มีรายการที่ใช้ได้")); return; }
-        if (window.hasSchedule === false) { aiBubble("bot", "บันทึกเงื่อนไขแล้ว ตั้งเพิ่มได้อีก หรือกด เริ่มจัดตาราง ด้านล่างเมื่อพร้อม"); toast("บันทึกเงื่อนไขแล้ว"); return; }
+        if (window.hasSchedule === false) { loadPrep(); aiBubble("bot", "บันทึกเงื่อนไขแล้ว ตั้งเพิ่มได้อีก หรือกด เริ่มจัดตาราง ด้านล่างเมื่อพร้อม"); toast("บันทึกเงื่อนไขแล้ว"); return; }
         aiBubble("bot", "รับเงื่อนไขแล้ว กำลังจัดตารางใหม่ให้ ดูความคืบหน้าในกล่องด้านบน");
         goTab("grid");
         await regenerate(a.applied);
