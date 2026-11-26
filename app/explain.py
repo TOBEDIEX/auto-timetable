@@ -27,7 +27,11 @@ VERBS = [
     (r"ล็อก|ล็อค|กำหนดให้เรียน|ให้เริ่มเรียน", "ล็อกให้เรียนเวลานี้"),
     (r"ห้ามจัด|ไม่จัด|ไม่ให้จัด|ห้ามเรียน|ไม่ให้เรียน", "ห้ามจัดเวลานี้"),
     (rules_th.KW_BLOCK + "|" + rules_th.KW_CLOSE, "ปิด = ห้ามใช้/ห้ามเรียนในเวลานั้น"),
-    (r"(?<!ไม่)ว่าง", "ว่าง = เวลาที่ไม่ต้องปิด"),
+    (r"เป็น\s*(?:หัวหน้า|รองหัวหน้า|ผู้ช่วยหัวหน้า)(?:แผนก\S*)?", "บอกตำแหน่ง/แผนกของครู (ระบบจดจำไว้ใช้กับเงื่อนไขถัดไป)"),
+    (r"(?:ครู)?ที่ปรึกษา", "ครูที่ปรึกษาของกลุ่มเรียน"),
+    (r"อย่างน้อย|ขั้นต่ำ|ไม่น้อยกว่า", "อย่างน้อย = ขั้นต่ำ (ไม่ใช่ เพดานสูงสุด)"),
+    (r"สอนทุกวัน|ทุกวัน(?=\s*$)|มีชั่วโมงสอนทุกวัน", "ต้องมีคาบสอนทุกวัน"),
+    (r"(?<!ไม่)(?<!เวลา)(?<!ต้องการ)(?<!อยาก)(?<!ขอ)ว่าง", "ว่าง = เวลาที่ไม่ต้องปิด"),
 ]
 KIND_ORDER = {"teacher": 0, "group": 0, "room": 0, "subject": 0, "name_unknown": 0, "number": 1, "period": 1, "time": 1, "day": 2,
               "daypart": 2, "unit": 2, "verb": 3}
@@ -182,6 +186,26 @@ def _known(prob: Problem, a: dict) -> list[str]:
     r = prob.rooms.get(a.get("room") or "")
     if r is not None:
         out.append(f"ห้อง {r.name} ({r.id}) จุ {r.capacity if r.capacity < 10 ** 5 else 'ไม่ระบุ'} ชนิด {r.type}")
+    kind = a.get("action")
+    if kind == "teacher_hours":
+        ts = [prob.teachers[i] for i in a.get("teachers") or [] if i in prob.teachers]
+        total = sum(c.periods for c in prob.courses.values())
+        out.append(f"{a.get('who_label', 'ครู')}: {len(ts)} คน · ข้อมูลทั้งหมดมี {total} คาบ/สัปดาห์ ใน {len(prob.courses)} วิชา")
+        if a.get("min") is not None and ts:
+            out.append(f"ขั้นต่ำ {a['min']} × {len(ts)} คน = {a['min'] * len(ts)} คาบ " + ("มากกว่าคาบทั้งหมดในข้อมูล ทำไม่ได้แน่นอน" if a["min"] * len(ts) > total else "ไม่เกินคาบทั้งหมดในข้อมูล (ยังต้องดูว่าแต่ละคนสอนวิชาอะไรได้)"))
+    elif kind == "teacher_every_day":
+        for i in (a.get("teachers") or [])[:3]:
+            tt = prob.teachers.get(i)
+            if tt is not None:
+                blocks = sum(c.periods // max(1, c.block) + (1 if c.periods % max(1, c.block) else 0) for c in prob.courses.values() if c.teacher_id == tt.id or tt.id in (c.candidates or []))
+                out.append(f"ครู{rules_th._title_free(tt.name)} สอนได้สูงสุด {blocks} ช่วงเรียน/สัปดาห์ (หนึ่งช่วงต่อหนึ่งวัน) ต้องมี ≥ {cfg.days} ช่วงถึงจะสอนทุกวันได้")
+    elif kind == "subject_advisor_only":
+        for cid, ids in list((a.get("plan") or {}).items())[:3]:
+            c = prob.courses.get(cid)
+            if c is not None:
+                out.append(f"วิชา {c.subject}: ครูที่ปรึกษาที่สอนได้ตามข้อมูล = {', '.join(prob.teachers[i].name for i in ids)}")
+    elif kind == "group_advisor":
+        out.append("ครูที่ปรึกษาใช้กับเงื่อนไข “วิชา…ต้องสอนโดยครูที่ปรึกษา”")
     cs = [prob.courses[c] for c in a.get("course_ids") or [] if c in prob.courses]
     if cs and a.get("action") != "teacher_replace":
         out.append(f"วิชา {cs[0].subject} ตอนนี้ {cs[0].periods} คาบ/สัปดาห์ ใน {len(cs)} กลุ่ม")

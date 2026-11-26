@@ -102,7 +102,7 @@ def assign_teachers(prob: Problem, seed: int = 0, time_limit: float = 20.0) -> d
             per_teacher[tid].append((c, v, lens))
         m.add_exactly_one(vs)
 
-    over_terms, util_vars = [], []
+    over_terms, util_vars, under_terms = [], [], []
     for tid, items in per_teacher.items():
         cap, blocks = caps[tid]
         cap_eff = max(1, cap)
@@ -116,13 +116,18 @@ def assign_teachers(prob: Problem, seed: int = 0, time_limit: float = 20.0) -> d
             over_b = m.new_int_var(0, 10000, f"overb_{tid}_{L}")
             m.add(cnt + fixed_blocks[tid].get(L, 0) <= blocks.get(L, 0) + over_b)
             over_terms.append(over_b * 4)
+        lo = prob.teachers[tid].min_per_week
+        if lo:   # a condition: at least this many periods. Softer than a cap (a cap is physics), far stronger than evenness.
+            under = m.new_int_var(0, 10000, f"under_{tid}")
+            m.add(load + base + under >= lo)
+            under_terms.append(under)
         util = m.new_int_var(0, 5000, f"util_{tid}")
         m.add(util * cap_eff >= (load + base) * 1000)
         util_vars.append(util)
     peak = m.new_int_var(0, 5000, "peak")
     for u in util_vars:
         m.add(peak >= u)
-    m.minimize(100000 * sum(over_terms) + 1000 * peak + sum(util_vars))
+    m.minimize(100000 * sum(over_terms) + 20000 * sum(under_terms) + 1000 * peak + sum(util_vars))
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = max(3.0, float(time_limit))

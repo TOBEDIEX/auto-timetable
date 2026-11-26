@@ -250,12 +250,23 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
             note("rooms_no_capacity", "ห้องในไฟล์ไม่มีความจุและประเภท: ใช้ได้ทุกห้องกับทุกวิชา (ตรวจความจุไม่ได้)", fn)
     h, rows, fn = found["student_group"]
     i_id, i_nm, i_n = _col(h, "group_id"), _col(h, "group_name"), _col(h, "student_count")
+    i_adv = next((c for c in (_col(h, k) for k in ("advisor", "advisors", "ครูที่ปรึกษา", "ที่ปรึกษา")) if c is not None), None)
+    adv_ok, adv_bad = 0, []
     for n, r in enumerate(rows, start=2):
         gid = _cellstr(r[i_id]) if i_id is not None and i_id < len(r) else ""
         if gid and gid not in prob.groups:
             size = _to_int(r[i_n]) if i_n is not None and i_n < len(r) else None
             nm = _cellstr(r[i_nm]) if i_nm is not None and i_nm < len(r) else gid
             prob.groups[gid] = Group(gid, nm or gid, size or 30, n)
+            if i_adv is not None and i_adv < len(r) and _cellstr(r[i_adv]):
+                from .conditions import match_teachers
+                g = prob.groups[gid]
+                g.advisor_text = _cellstr(r[i_adv])
+                g.advisors, bad = match_teachers(prob, g.advisor_text)
+                adv_ok += len(g.advisors)
+                adv_bad += [f"{g.name}: {b}" for b in bad]
+    if i_adv is not None:
+        note("advisors_read", f"อ่านครูที่ปรึกษาจากคอลัมน์ advisor: จับคู่กับครูในไฟล์ได้ {adv_ok} คน" + (f" · จับคู่ไม่ได้ {len(adv_bad)}: {'; '.join(adv_bad[:3])}" if adv_bad else ""), fn)
 
     # ---- subjects, teaching rights, registrations ----------------------------------------------
     h, rows, fn = found["subject"]

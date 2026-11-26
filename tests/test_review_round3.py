@@ -254,19 +254,29 @@ def test_explanation_shows_what_was_read_known_unused_and_what_to_change(prob):
     t = next(iter(prob.teachers.values())).name
     msg = f"{t} เป็นหัวหน้าแผนก ให้แกสอนได้ไม่เกิน 6 ช.ม ต่อสัปดาห์"
     out = assistant._rule_chat(prob, [{"role": "user", "content": msg}])
-    assert out["type"] == "propose" and out["actions"][0]["action"] == "teacher_max_per_week" and out["actions"][0]["value"] == 6   # hours read as periods
+    kinds_ = [a["action"] for a in out["actions"]]
+    assert out["type"] == "propose" and kinds_[0] == "teacher_role" and "teacher_max_per_week" in kinds_      # the fact AND the rule
+    assert [a["value"] for a in out["actions"] if a["action"] == "teacher_max_per_week"] == [6]               # hours read as periods
     ex = explain.build(prob, [msg], out)
     kinds = {s["kind"] for s in ex["spans"]}
     assert {"teacher", "verb", "number", "unit"} <= kinds
     assert next(s for s in ex["spans"] if s["kind"] == "number")["means"].startswith("6 ชั่วโมง นับเป็น 6 คาบ")
-    assert ex["unused"] == ["เป็นหัวหน้าแผนก"]
+    assert any(s["kind"] == "verb" and "ตำแหน่ง" in s["means"] for s in ex["spans"])          # “เป็นหัวหน้า” is now understood, not unused
+    assert ex["unused"] == []
     assert any("ต้องสอน" in k and "คาบ/สัปดาห์" in k for k in ex["known"])
     assert any("เพดาน 6 คาบ/สัปดาห์" in k for k in ex["known"])
-    assert any("เป็นหัวหน้าแผนก" in x and "ไม่มีผล" in x for x in ex["tips"])
     assert any("6 คาบ" in x for x in ex["tips"])                                    # hours vs periods advice
     assert ex["steps"][-1] == "ยังไม่เปลี่ยนอะไรจนกว่าจะกด ยืนยัน"
-    # every span points at real text in the message
-    assert all(ex["message"][s["s"]:s["e"]] == s["text"] for s in ex["spans"])
+    assert all(ex["message"][s["s"]:s["e"]] == s["text"] for s in ex["spans"])      # every span points at real text
+
+
+def test_words_the_system_does_not_use_are_still_listed_as_unused(prob):
+    from app import explain
+    t = next(iter(prob.teachers.values())).name
+    msg = f"{t} ชอบกินข้าวผัดมากเลย ไม่ว่างวันศุกร์"
+    out = assistant._rule_chat(prob, [{"role": "user", "content": msg}])
+    ex = explain.build(prob, [msg], out)
+    assert any("ข้าวผัด" in u for u in ex["unused"]) and any("ไม่มีผล" in x for x in ex["tips"])
 
 
 def test_explanation_for_a_misspelt_name_suggests_the_real_one(prob):

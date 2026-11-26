@@ -109,6 +109,21 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
     elif unknown_use:
         room_fit["partial"] = True
         room_fit["label"] = f"ห้องจุพอ: ตรวจได้ {len(used) - unknown_use} จาก {len(used)} บล็อก (อีก {unknown_use} บล็อกอยู่ห้องที่ไม่ทราบความจุ)"
+    bad_min, bad_every, bad_adv = [], [], []
+    days_of = defaultdict(set)
+    for pl in placements:
+        c = prob.courses.get(pl.course_id)
+        if c is not None:
+            days_of[c.teacher_id].add(pl.day)
+            if c.advisor_only:
+                g = prob.groups.get(c.group_id)
+                if g is not None and c.teacher_id not in g.advisors:
+                    bad_adv.append(f"วิชา {c.subject} ({g.name}) สอนโดย {prob.teachers[c.teacher_id].name} ซึ่งไม่ใช่ครูที่ปรึกษา")
+    for t in prob.teachers.values():
+        if t.min_per_week and t_week.get(t.id, 0) < t.min_per_week:
+            bad_min.append(f"ครู {t.name} สอน {t_week.get(t.id, 0)} คาบ/สัปดาห์ น้อยกว่าขั้นต่ำ {t.min_per_week}")
+        if t.every_day and len(days_of.get(t.id, ())) < cfg.days:
+            bad_every.append(f"ครู {t.name} สอน {len(days_of.get(t.id, ()))}/{cfg.days} วัน ต้องสอนทุกวัน")
     checks = [
         chk("teacher", "ครูไม่สอนซ้อนคาบ", teacher_clash),
         chk("group", "กลุ่มเรียนไม่เรียนซ้อนคาบ", group_clash),
@@ -118,6 +133,9 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         chk("max_day", "ครูสอนไม่เกินเพดานต่อวัน/สัปดาห์", over_day),
         chk("group_day", f"กลุ่มเรียนไม่เกิน {cfg.group_max_per_day} คาบต่อวัน", over_group) if cfg.group_max_per_day else None,
         chk("eligible", "ครูสอนเฉพาะวิชาที่มีสิทธิ์สอน", bad_teach) if any(c.candidates for c in prob.courses.values()) else None,
+        chk("min_hours", "ครูสอนไม่น้อยกว่าขั้นต่ำชั่วโมงที่กำหนด", bad_min) if any(t.min_per_week for t in prob.teachers.values()) else None,
+        chk("every_day", "ครูที่ต้องสอนทุกวันมีคาบสอนครบทุกวัน", bad_every) if any(t.every_day for t in prob.teachers.values()) else None,
+        chk("advisor", "วิชาที่ต้องสอนโดยครูที่ปรึกษาเป็นไปตามนั้น", bad_adv) if any(c.advisor_only for c in prob.courses.values()) else None,
         chk("block", "คาบติดกันไม่ข้ามพัก/ไม่เกินวัน", bad_block),
         chk("coverage", "วางครบทุกคาบของทุกวิชา" + (" (รวมรายการที่ข้ามตอนอ่านไฟล์)" if prob.skipped else ""),
             missing + bad_ref + [f"ข้ามตอนอ่านไฟล์: {x}" for x in prob.skipped]),

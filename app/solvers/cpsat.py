@@ -46,6 +46,7 @@ class Fixed:
 
 
 LONG_RUN_MAX_UNITS = 400  # above this the long-run term only competes with gaps/late for polish time (measured), so it is off
+EVERY_DAY_W = 300  # cost of a day without a class for a teacher who must teach every day (placing a period is worth 10000)
 KEEP_WEIGHT = 15  # cost of moving one block away from the earlier timetable: a block moves only if that saves more than this
 MAX_VARS = 60_000  # above this many start-time variables the problem is solved group-batch by group-batch
 B_MIN_SECONDS = 8.0  # soft-polish budget once everything is placed: at least this ...
@@ -221,6 +222,12 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
         for (gid, d), terms in gday.items():
             if sum(l for l, _ in terms) > cfg.group_max_per_day:
                 m.add(sum(l * v for l, v in terms) <= cfg.group_max_per_day)
+    penalties_every_day = []
+    for (tid, d), terms in tday.items():   # a teacher who must teach every day: a day without a class costs EVERY_DAY_W
+        if prob.teachers[tid].every_day and not fixed.t_day.get((tid, d), 0):
+            miss = m.new_bool_var(f"ed_{tid}_{d}")
+            m.add(sum(v for _l, v in terms) + miss >= 1)
+            penalties_every_day.append(EVERY_DAY_W * miss)
     tweek = defaultdict(list)
     for (tid, d), terms in tday.items():
         cap = prob.teachers[tid].max_per_day - fixed.t_day.get((tid, d), 0)
@@ -231,7 +238,7 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
         wk = prob.teachers[tid].max_per_week
         if wk is not None and sum(l for l, _ in terms) > wk - fixed.t_week.get(tid, 0):
             m.add(sum(l * v for l, v in terms) <= wk - fixed.t_week.get(tid, 0))
-    penalties = []
+    penalties = list(penalties_every_day)
     for kv in keep_vars:  # stability: moving a block that could stay costs KEEP_WEIGHT (placement still wins: BIG)
         penalties.append(KEEP_WEIGHT * (1 - kv))
     if soft:

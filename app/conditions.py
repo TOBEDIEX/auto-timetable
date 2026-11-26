@@ -21,11 +21,15 @@ from typing import Optional
 from .loader import _fz, parse_slots
 from .model import DAY_NAMES, DAY_SHORT, Placement, Problem
 
+# Facts the administrator tells the system (who is head, who advises a class, which room is a computer room) and rules built on them.
+FACT_KINDS = ("teacher_role", "group_advisor", "room_type", "subject_type")
+RULE_KINDS = ("teacher_hours", "teacher_every_day", "subject_advisor_only")
+NEW_KINDS = FACT_KINDS + RULE_KINDS
 KINDS = ("teacher_unavailable", "teacher_max_per_day", "teacher_max_per_week", "teacher_replace",
          "group_unavailable", "room_unavailable", "block_time",
-         "subject_periods", "subject_pin", "subject_forbid")
+         "subject_periods", "subject_pin", "subject_forbid") + NEW_KINDS
 # A newer condition of these kinds on the same target replaces the older one (the older is undone first).
-REPLACE_KINDS = ("teacher_max_per_day", "teacher_max_per_week", "teacher_replace", "subject_periods", "subject_pin")
+REPLACE_KINDS = ("teacher_max_per_day", "teacher_max_per_week", "teacher_replace", "subject_periods", "subject_pin") + NEW_KINDS
 
 _DAY_ALIASES = {"พฤหัส": 3, "mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 _ALL_DAYS = ("ทุกวัน", "everyday", "all", "ทั้งสัปดาห์")
@@ -46,6 +50,31 @@ def find_teacher(prob: Problem, ref):
         return hits[0]
     hits = [t for t in prob.teachers.values() if key and key in _fz(t.name)]
     return hits[0] if len(hits) == 1 else None
+
+
+_TITLES = r"^(?:นางสาว|น\.ส\.|นาง|นาย|ครู|อาจารย์|อ\.|ดร\.|ผศ\.|รศ\.|ศ\.|คุณครู|คุณ)\s*"
+
+
+def match_teachers(prob: Problem, text: str) -> tuple[list[str], list[str]]:
+    """'นางบังอร เลขตะระโก / นายประจิตร์ เลขตะระโก' -> (['T07', 'T01'], []): titles and surnames are dropped and the first name is
+    matched with the teachers' names. Returns (teacher ids, parts that matched nobody or were ambiguous)."""
+    ids, bad = [], []
+    for part in re.split(r"\s*(?:/|,|;|และ|\n)\s*", str(text or "")):
+        part = part.strip()
+        if not part:
+            continue
+        first = re.sub(_TITLES, "", part).split()
+        key = _fz(first[0]) if first else ""
+        if not key:
+            continue
+        exact = [t for t in prob.teachers.values() if _fz(_strip_title(t.name)) == key]
+        hits = exact or [t for t in prob.teachers.values() if len(key) >= 3 and (_fz(_strip_title(t.name)).startswith(key) or key.startswith(_fz(_strip_title(t.name))) and len(_fz(_strip_title(t.name))) >= 3)]
+        if len(hits) == 1:
+            if hits[0].id not in ids:
+                ids.append(hits[0].id)
+        else:
+            bad.append(part)
+    return ids, bad
 
 
 def _find_one(items: dict, ref, name_of=lambda x: x.name):
@@ -203,12 +232,247 @@ def _need_courses(prob: Problem, a: dict, single: bool = False):
     return cs, ""
 
 
+# ------------------------------------------------------------------ facts and rules built on them
+def _refs(a: dict, many: str, one: str) -> list:
+    refs = a.get(many) if a.get(many) is not None else ([a.get(one)] if a.get(one) else [])
+    return [refs] if isinstance(refs, str) else list(refs or [])
+
+
+def _teachers_of(prob: Problem, a: dict) -> tuple[list, str]:
+    out = []
+    for r in _refs(a, "teachers", "teacher"):
+        t = find_teacher(prob, r)
+        if t is None:
+            return [], f"ไม่พบครู '{r}' (หรือชื่อกำกวมหลายคน)"
+        if t not in out:
+            out.append(t)
+    return out, ""
+
+
+def _names(items) -> str:
+    n = [x.name for x in items]
+    return ", ".join(n[:4]) + (f" และอีก {len(n) - 4} คน" if len(n) > 4 else "")
+
+
+def select_teachers(prob: Problem, who) -> tuple[list, str, str]:
+    """Who a rule is about: one teacher, a list, everybody, a role ('หัวหน้า') or a department. -> (teachers, label, error)."""
+    if isinstance(who, str):
+        who = {"all": True} if _fz(who) in ("all", "ทุกคน", "ครูทุกคน") else {"teacher": who}
+    who = who or {}
+    if who.get("all"):
+        ts = list(prob.teachers.values())
+        return ts, "ครูทุกคน", "" if ts else "ไม่มีครูในข้อมูล"
+    for key, attr, label in (("role", "role", "ครูตำแหน่ง"), ("dept", "dept", "ครูแผนก")):
+        if who.get(key):
+            k = _fz(str(who[key]))
+            ts = [t for t in prob.teachers.values() if k and (k in _fz(getattr(t, attr)) or (key == "role" and k in _fz(t.dept)))]
+            if not ts:
+                have = sorted({getattr(t, attr) for t in prob.teachers.values() if getattr(t, attr)})
+                return [], "", (f"ยังไม่มีครูที่{label[3:]} '{who[key]}' ในข้อมูล บอกก่อนว่าใครเป็น (เช่น ครูสมศรีเป็น{who[key]})"
+                                + (f" · ที่มีอยู่แล้ว: {', '.join(have[:4])}" if have else ""))
+            return ts, f"{label} {who[key]}", ""
+    ts, err = _teachers_of(prob, who)
+    if err or not ts:
+        return [], "", err or "ต้องระบุว่าเป็นครูคนไหน (หรือครูทุกคน / ตำแหน่ง / แผนก)"
+    return ts, _names(ts), ""
+
+
+def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
+    kind, cfg = a.get("action"), prob.config
+    if kind == "teacher_role":
+        ts, err = _teachers_of(prob, a)
+        role = str(a.get("role") or "").strip()[:40]
+        dept = str(a.get("dept") or "").strip()[:40]
+        if err or not ts:
+            return None, err or "ต้องระบุว่าครูคนไหน"
+        if not role and not dept:
+            return None, "ต้องระบุตำแหน่ง (เช่น หัวหน้า) หรือแผนก"
+        ids = sorted(t.id for t in ts)
+        what = " ".join(x for x in (f"เป็น{role}" if role else "", f"แผนก{dept}" if dept else "") if x)
+        return {"action": kind, "teachers": ids, "role": role, "dept": dept, "key": f"{kind}:{','.join(ids)}", "text": f"ครู {_names(ts)} {what}"}, ""
+    if kind == "group_advisor":
+        g = find_group(prob, a.get("group"))
+        if g is None:
+            return None, f"ไม่พบกลุ่มเรียน '{a.get('group')}'"
+        ts, err = _teachers_of(prob, a)
+        if err or not ts:
+            return None, err or "ต้องระบุครูที่ปรึกษา"
+        return {"action": kind, "group": g.id, "teachers": [t.id for t in ts], "key": f"{kind}:{g.id}", "text": f"ครูที่ปรึกษากลุ่ม {g.name}: {_names(ts)}"}, ""
+    if kind == "room_type":
+        rooms = [find_room(prob, r) for r in _refs(a, "rooms", "room")]
+        t = str(a.get("type") or "").strip()[:40]
+        if not rooms or any(r is None for r in rooms):
+            return None, "ไม่พบห้องที่ระบุ"
+        if not t:
+            return None, "ต้องระบุชนิดห้อง (เช่น คอมพิวเตอร์ สนาม)"
+        ids = sorted({r.id for r in rooms})
+        return {"action": kind, "rooms": ids, "type": t, "key": f"{kind}:{','.join(ids)}", "text": f"{', '.join(_room_label(prob.rooms[i].name) for i in ids[:4])} เป็นห้องชนิด {t}"}, ""
+    if kind == "subject_type":
+        cs, err = _need_courses(prob, a, single=False)
+        t = str(a.get("room_type") or a.get("type") or "").strip()[:40]
+        if err:
+            return None, err
+        if not t:
+            return None, "ต้องระบุชนิดห้องที่วิชานี้ต้องใช้"
+        ids = sorted(c.id for c in cs)
+        have = any(r.type == t for r in prob.rooms.values())
+        return {"action": kind, "course_ids": ids, "room_type": t, "key": f"{kind}:{','.join(ids)}",
+                "text": f"วิชา {_course_label(prob, cs)} ต้องเรียนในห้องชนิด {t}" + ("" if have else " (ตอนนี้ยังไม่มีห้องชนิดนี้ ต้องบอกว่าห้องไหนเป็นชนิดนี้)")}, ""
+    if kind == "teacher_hours":
+        ts, label, err = select_teachers(prob, a.get("who") or {k: a[k] for k in ("teacher", "teachers", "role", "dept", "all") if k in a})
+        if err:
+            return None, err
+        lo, hi = a.get("min"), a.get("max")
+        if lo is None and hi is None:
+            return None, "ต้องระบุชั่วโมงขั้นต่ำหรือสูงสุด"
+        cap = cfg.days * cfg.usable_periods
+        if lo is not None:
+            lo, err = _int(lo, 0, cap, "ชั่วโมงขั้นต่ำ")
+            if err:
+                return None, err
+        if hi is not None:
+            hi, err = _int(hi, 0, cap, "ชั่วโมงสูงสุด")
+            if err:
+                return None, err
+        if lo is not None and hi is not None and lo > hi:
+            return None, f"ขั้นต่ำ ({lo}) มากกว่าสูงสุด ({hi})"
+        ids = sorted(t.id for t in ts)
+        rng = f"{lo}–{hi}" if lo is not None and hi is not None else (f"อย่างน้อย {lo}" if lo is not None else f"ไม่เกิน {hi}")
+        return {"action": kind, "teachers": ids, "who_label": label, "min": lo, "max": hi, "key": f"{kind}:{','.join(ids)}",
+                "text": f"{label} สอน {rng} ชั่วโมง/สัปดาห์ (1 ชั่วโมง = 1 คาบ)"}, ""
+    if kind == "teacher_every_day":
+        ts, label, err = select_teachers(prob, a.get("who") or {k: a[k] for k in ("teacher", "teachers", "role", "dept", "all") if k in a})
+        if err:
+            return None, err
+        ids = sorted(t.id for t in ts)
+        return {"action": kind, "teachers": ids, "who_label": label, "key": f"{kind}:{','.join(ids)}", "text": f"{label} ต้องมีคาบสอนทุกวัน ({cfg.days} วัน)"}, ""
+    # subject_advisor_only
+    cs, err = _need_courses(prob, a, single=False)
+    if err:
+        return None, err
+    plan, ids = {}, sorted(c.id for c in cs)
+    for c in cs:
+        g = prob.groups.get(c.group_id)
+        adv = [i for i in (g.advisors if g else []) if i in prob.teachers]
+        if not adv:
+            return None, f"ยังไม่รู้ว่าใครเป็นครูที่ปรึกษาของกลุ่ม {g.name if g else c.group_id} บอกก่อน (เช่น ครูบังอรเป็นครูที่ปรึกษากลุ่ม {g.name if g else c.group_id})"
+        allowed = [i for i in adv if not c.candidates or i in c.candidates]
+        if not allowed:
+            names = ", ".join(prob.teachers[i].name for i in adv)
+            who = ", ".join(prob.teachers[i].name for i in c.candidates if i in prob.teachers) or "ไม่มี"
+            return None, (f"ขัดกัน: ครูที่ปรึกษาของกลุ่ม {g.name} ({names}) ไม่มีสิทธิ์สอนวิชา {c.subject} ตามข้อมูล (ครูที่สอนได้: {who}) "
+                          "ระบบไม่เขียนทับข้อมูลเอง แก้ที่ teach.csv หรือเปลี่ยนครูที่ปรึกษา")
+        plan[c.id] = allowed
+    return {"action": kind, "course_ids": ids, "plan": plan, "key": f"{kind}:{','.join(ids)}",
+            "text": f"วิชา {_course_label(prob, cs)} ต้องสอนโดยครูที่ปรึกษาของกลุ่มเท่านั้น"}, ""
+
+
+def _apply_new(prob: Problem, c: dict, rec: dict) -> Optional[dict]:
+    kind = c["action"]
+    if kind == "teacher_role":
+        rec["changes"] = [[i, prob.teachers[i].role, prob.teachers[i].dept] for i in c["teachers"]]
+        if all(prob.teachers[i].role == (c["role"] or prob.teachers[i].role) and prob.teachers[i].dept == (c["dept"] or prob.teachers[i].dept) for i in c["teachers"]):
+            return None
+        for i in c["teachers"]:
+            t = prob.teachers[i]
+            t.role, t.dept = c["role"] or t.role, c["dept"] or t.dept
+    elif kind == "group_advisor":
+        g = prob.groups[c["group"]]
+        if g.advisors == c["teachers"]:
+            return None
+        rec["changes"] = [[g.id, list(g.advisors)]]
+        g.advisors = list(c["teachers"])
+    elif kind == "room_type":
+        rec["changes"] = [[i, prob.rooms[i].type] for i in c["rooms"]]
+        if all(t == c["type"] for _, t in rec["changes"]):
+            return None
+        for i in c["rooms"]:
+            prob.rooms[i].type = c["type"]
+    elif kind == "subject_type":
+        rec["changes"] = [[i, prob.courses[i].room_type] for i in c["course_ids"]]
+        if all(t == c["room_type"] for _, t in rec["changes"]):
+            return None
+        for i in c["course_ids"]:
+            prob.courses[i].room_type = c["room_type"]
+    elif kind == "teacher_hours":
+        rec["changes"] = [[i, prob.teachers[i].min_per_week, prob.teachers[i].max_per_week] for i in c["teachers"]]
+        moved = False
+        for i in c["teachers"]:
+            t = prob.teachers[i]
+            if c["min"] is not None and t.min_per_week != c["min"]:
+                t.min_per_week, moved = c["min"], True
+            if c["max"] is not None and t.max_per_week != c["max"]:
+                t.max_per_week, moved = c["max"], True
+        if not moved:
+            return None
+    elif kind == "teacher_every_day":
+        rec["changes"] = [[i, prob.teachers[i].every_day] for i in c["teachers"]]
+        if all(prob.teachers[i].every_day for i in c["teachers"]):
+            return None
+        for i in c["teachers"]:
+            prob.teachers[i].every_day = True
+    else:  # subject_advisor_only
+        rec["changes"] = [[i, list(prob.courses[i].candidates), prob.courses[i].teacher_id, prob.courses[i].auto_teacher, prob.courses[i].advisor_only] for i in c["course_ids"]]
+        for i in c["course_ids"]:
+            course = prob.courses[i]
+            course.candidates, course.advisor_only = list(c["plan"][i]), True
+            if course.teacher_id not in course.candidates:
+                course.teacher_id, course.auto_teacher = course.candidates[0], True   # the assignment step rebalances it at the next run
+            elif len(course.candidates) > 1:
+                course.auto_teacher = True
+    return rec
+
+
+def _revert_new(prob: Problem, rec: dict) -> None:
+    kind = rec["action"]
+    for ch in rec.get("changes", []):
+        if kind == "teacher_role" and ch[0] in prob.teachers:
+            prob.teachers[ch[0]].role, prob.teachers[ch[0]].dept = ch[1], ch[2]
+        elif kind == "group_advisor" and ch[0] in prob.groups:
+            prob.groups[ch[0]].advisors = list(ch[1])
+        elif kind == "room_type" and ch[0] in prob.rooms:
+            prob.rooms[ch[0]].type = ch[1]
+        elif kind == "subject_type" and ch[0] in prob.courses:
+            prob.courses[ch[0]].room_type = ch[1]
+        elif kind == "teacher_hours" and ch[0] in prob.teachers:
+            prob.teachers[ch[0]].min_per_week, prob.teachers[ch[0]].max_per_week = ch[1], ch[2]
+        elif kind == "teacher_every_day" and ch[0] in prob.teachers:
+            prob.teachers[ch[0]].every_day = ch[1]
+        elif kind == "subject_advisor_only" and ch[0] in prob.courses:
+            c = prob.courses[ch[0]]
+            c.candidates, c.teacher_id, c.auto_teacher, c.advisor_only = list(ch[1]), ch[2], ch[3], ch[4]
+
+
+def _impact_new(prob: Problem, placements: list[Placement], a: dict) -> list[Placement]:
+    """Blocks of the current timetable that a new-kind condition would force to move (facts alone move nothing)."""
+    kind = a["action"]
+    by_t = defaultdict(list)
+    for pl in placements:
+        by_t[prob.courses[pl.course_id].teacher_id].append(pl)
+    if kind == "teacher_hours":
+        out = []
+        for i in a["teachers"]:
+            n = sum(pl.length for pl in by_t.get(i, []))
+            if (a["max"] is not None and n > a["max"]) or (a["min"] is not None and n < a["min"]):
+                out += by_t.get(i, [])
+        return out
+    if kind == "teacher_every_day":
+        return [pl for i in a["teachers"] if len({p.day for p in by_t.get(i, [])}) < prob.config.days for pl in by_t.get(i, [])]
+    if kind == "subject_advisor_only":
+        return [pl for pl in placements if pl.course_id in a["course_ids"] and prob.courses[pl.course_id].teacher_id not in a["plan"][pl.course_id]]
+    if kind == "subject_type":
+        return [pl for pl in placements if pl.course_id in a["course_ids"] and prob.rooms[pl.room_id].type != a["room_type"]]
+    return []
+
+
 def validate(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
     """Return (clean_action, error). Clean actions can be sent back to validate again and give the same result."""
     kind = a.get("action")
     cfg = prob.config
     if kind not in KINDS:
         return None, f"ไม่รู้จักคำสั่ง '{kind}'"
+    if kind in NEW_KINDS:
+        return _validate_new(prob, a)
 
     if kind in ("teacher_unavailable", "teacher_max_per_day", "teacher_max_per_week"):
         t = find_teacher(prob, a.get("teacher"))
@@ -341,6 +605,8 @@ def _apply_one(prob: Problem, c: dict, existing: list[dict]) -> Optional[dict]:
             revert_condition(prob, old)  # back to the original data first, so 'prev' always means the original
             existing.remove(old)
     rec = {"id": uuid.uuid4().hex[:8], "action": kind, "text": c["text"], "key": c.get("key", "")}
+    if kind in NEW_KINDS:
+        return _apply_new(prob, c, rec)
     if kind in ("teacher_unavailable", "group_unavailable", "room_unavailable", "block_time"):
         slots, _ = parse_slots(c["slots"], cfg)
         target, rec_key = {"teacher_unavailable": (prob.teachers[c["teacher"]], "teacher") if kind == "teacher_unavailable" else None,
@@ -397,6 +663,8 @@ def _apply_one(prob: Problem, c: dict, existing: list[dict]) -> Optional[dict]:
 
 def revert_condition(prob: Problem, rec: dict) -> None:
     kind = rec["action"]
+    if kind in NEW_KINDS:
+        return _revert_new(prob, rec)
     added = {tuple(x) for x in rec.get("added", [])}
     if kind == "teacher_unavailable" and rec.get("teacher") in prob.teachers:
         prob.teachers[rec["teacher"]].unavailable -= added
@@ -443,7 +711,9 @@ def impact(prob: Problem, placements: list[Placement], actions: list[dict]) -> O
         if not a:
             continue
         kind, mine = a["action"], []
-        if kind in ("teacher_unavailable", "group_unavailable", "room_unavailable", "block_time", "subject_forbid"):
+        if kind in NEW_KINDS:
+            mine = _impact_new(prob, placements, a)
+        elif kind in ("teacher_unavailable", "group_unavailable", "room_unavailable", "block_time", "subject_forbid"):
             slots, _ = parse_slots(a["slots"], cfg)
             for pl in placements:
                 c = prob.courses.get(pl.course_id)

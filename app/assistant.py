@@ -278,11 +278,28 @@ period table). Omit "from"/"to" when the whole day is meant.
  subjects:  {"action":"subject_periods","subject":"<subject id or name>","group":"<group id, optional>","value":<periods per week, 0 = cancel>}
             {"action":"subject_pin","subject":"..","group":"<required when the subject exists in several groups>","day":"ศุกร์","period":3}
             {"action":"subject_forbid","subject":"..","group":"..","days":[..],"from":n,"to":n}
+ facts:     {"action":"teacher_role","teachers":["<teacher id>",..],"role":"หัวหน้า","dept":"<แผนก, optional>"}   (tell the system who is head / which department)
+            {"action":"group_advisor","group":"<group id>","teachers":["<teacher id>",..]}                       (class advisor)
+            {"action":"room_type","rooms":["<room id>",..],"type":"คอมพิวเตอร์"}                                (what kind of room it is)
+            {"action":"subject_type","subject":"..","group":"<optional>","room_type":"<kind>"}                  (what kind of room the subject needs)
+ rules:     {"action":"teacher_hours","who":{"teacher":"<id>"}|{"role":"หัวหน้า"}|{"dept":"คอมพิวเตอร์"}|{"all":true},"min":n,"max":n}   (weekly teaching hours; 1 ชั่วโมง = 1 คาบ; min and/or max)
+            {"action":"teacher_every_day","who":{ same choices as teacher_hours }}                                (must teach on every day)
+            {"action":"subject_advisor_only","subject":"..","group":"<optional>"}                              (only the class advisor may teach it)
  teachers:  {"action":"teacher_unavailable","teacher":"<teacher id>","days":[..],"from":n,"to":n}   (a teacher on leave: days ["ทุกวัน"])
             {"action":"teacher_max_per_day","teacher":"<teacher id>","value":<int>}
             {"action":"teacher_max_per_week","teacher":"<teacher id>","value":<int>}
             {"action":"teacher_replace","from_teacher":"<id>","to_teacher":"<id>","subject":"<optional>","group":"<optional>"}
-Wording hints: "ล็อก / กำหนดให้เรียน / ย้ายไปเรียนที่ <day> คาบ n" = subject_pin; "ยกเลิกวิชา" = subject_periods with value 0;
+Wording hints: "X เป็นหัวหน้า / หัวหน้าแผนก Y" = teacher_role; "ครูที่ปรึกษา" = group_advisor; "ห้อง X คือห้องคอมพิวเตอร์ / สนาม" = room_type;
+"วิชา X ต้องเรียนห้องคอมพิวเตอร์ / ที่สนาม" = subject_type (and room_type too when the user just named which room it is);
+"ต้องสอน อย่างน้อย N / ไม่เกิน N / N–M ชั่วโมง" = teacher_hours (min / max); "ต้องสอนทุกวัน" = teacher_every_day;
+"ครูผู้สอนต้องเป็นครูที่ปรึกษา" = subject_advisor_only. A message may tell a fact AND set a rule ("ครูสมศรีเป็นหัวหน้าแผนก สอนได้ไม่เกิน 6 ชม."):
+emit both actions, the fact first. If a rule needs a fact the user has not told yet (e.g. the head teachers), ask who first.
+Example: "ครูสมศรี เป็นหัวหน้าแผนก ให้แกสอนได้ไม่เกิน 6 ช.ม ต่อสัปดาห์" -> actions [{"action":"teacher_role","teachers":["<id of สมศรี>"],"role":"หัวหน้า"},
+{"action":"teacher_hours","who":{"teacher":"<id of สมศรี>"},"max":6}]  (the person is named, so the rule is about her, not about every head).
+Scope: a rule about ONE named teacher uses who {"teacher":"<id>"} even when the same message makes that teacher the head; use who {"role":..}
+only when the user speaks about all people with that role. When a message says a subject is taught "ที่สนาม / ที่ห้องคอมพิวเตอร์" you MUST
+emit subject_type for that subject (and room_type when the room was just named) in addition to any subject_pin for its day and time.
+"ล็อก / กำหนดให้เรียน / ย้ายไปเรียนที่ <day> คาบ n" = subject_pin; "ยกเลิกวิชา" = subject_periods with value 0;
 "ลา / ไม่มา / ออก" (teacher) = teacher_unavailable with days ["ทุกวัน"], and if someone is named to cover, also teacher_replace.
 For subject actions never ask about teachers or clashes: the checker validates availability itself, just emit the action.
 Rules: never invent or guess a teacher - if the name matches none or several, ask. If a time is given without a day, ask which
@@ -298,15 +315,14 @@ he/she is allowed to teach; days start at the first period of the timetable.
 ALREADY OPTIMISED (type "answer": the system already tries, nothing to set): finishing late, gaps in the day of students and teachers,
 keeping the periods of one subject together in a block.
 NOT SUPPORTED (reply type "answer": say plainly that this cannot be set in chat yet and name the closest supported action; NEVER turn it
-into a different action): a MINIMUM of teaching hours; an hours range for a role such as หัวหน้า; teachers chosen by department, role or
-advisor; teaching on every day; equalising hours between teachers; the same teacher for every group of a subject.
+into a different action): equalising hours between teachers; the same teacher for every group of a subject.
 A wish that is only "if possible" / "ควร": if the system already optimises it (see ALREADY OPTIMISED, e.g. students should not study after
 17:00) answer that it already tries and that "ปิดคาบหลัง 17:00 ทุกกลุ่ม" would make it strict; otherwise propose the closest action and say in
 the text that every action here is a strict rule, not a preference.
 The lunch break (the period marked พักกลางวัน in the period table) is already free for everybody: never emit an action for it.
 "I want free time on <day> <hours>" (ต้องการเวลาว่าง) means the teacher does NOT teach then: teacher_unavailable; one action per day when the hours differ.
-Direction matters: "อย่างน้อย / ขั้นต่ำ / ไม่น้อยกว่า" means a MINIMUM, which is not supported: never answer it with teacher_max_per_day or
-teacher_max_per_week."""
+Direction matters: "อย่างน้อย / ขั้นต่ำ / ไม่น้อยกว่า" means a MINIMUM: use teacher_hours with "min", never teacher_max_per_day / teacher_max_per_week.
+"ไม่เกิน / สูงสุด" is a MAXIMUM: "max"."""
 
 MAX_HISTORY = 12
 MAX_ASKS = 3  # after this many questions in a row the model must stop asking
@@ -392,6 +408,10 @@ def _entities_of(prob: Problem, a: dict) -> list[tuple[str, str, str]]:
         x = table.get(a.get(key)) if a.get(key) else None
         if x is not None:
             out.append((kind, x.id, x.name))
+    by_selector = str(a.get("who_label", "")).startswith(("ครูตำแหน่ง", "ครูแผนก", "ครูทุกคน"))   # "all heads" are not named in the text
+    for key, table, kind in (("teachers", prob.teachers, "ครู"), ("rooms", prob.rooms, "ห้อง")):
+        if not by_selector:
+            out += [(kind, i, table[i].name) for i in a.get(key) or [] if i in table]
     return out
 
 
@@ -457,8 +477,8 @@ def _semantic_guard(prob: Problem, actions: list[dict], rejected: list[dict], bl
     - The user said 'if possible' but every action here is a strict rule: warn that it is stricter than asked."""
     kept, seen_pin = [], {}
     for a in actions:
-        if re.search(MIN_WORDS, blob) and a.get("action") in ("teacher_max_per_week", "teacher_max_per_day"):
-            rejected.append({"error": "ข้อความบอก “อย่างน้อย” (ขั้นต่ำ) แต่ผมแปลงเป็น “ไม่เกิน” (เพดาน) ซึ่งความหมายตรงข้ามกัน จึงไม่เสนอ · ระบบยังไม่มีเงื่อนไข “ขั้นต่ำชั่วโมงสอน”", "raw": a})
+        if re.search(MIN_WORDS, blob) and (a.get("action") in ("teacher_max_per_week", "teacher_max_per_day") or (a.get("action") == "teacher_hours" and a.get("min") is None)):
+            rejected.append({"error": "ข้อความบอก “อย่างน้อย” (ขั้นต่ำ) แต่ผมแปลงเป็น “ไม่เกิน” (เพดาน) ซึ่งความหมายตรงข้ามกัน จึงไม่เสนอ · ถ้าหมายถึงขั้นต่ำ ให้พิมพ์ใหม่เช่น “ครูสมศรีต้องสอนอย่างน้อย 18 ชั่วโมง”", "raw": a})
             continue
         if a.get("action") == "subject_pin":
             key = tuple(a.get("course_ids") or ())
@@ -473,6 +493,26 @@ def _semantic_guard(prob: Problem, actions: list[dict], rejected: list[dict], bl
                 note = "ข้อความบอก “ถ้าเป็นไปได้/ควร” (ไม่บังคับ) แต่ระบบตั้งเป็นข้อบังคับเด็ดขาด ถ้าเวลานี้ทำให้จัดไม่ครบ ผลจะไม่ครบ"
                 a["warn"] = (a.get("warn", "") + "; " if a.get("warn") else "ตรวจก่อนยืนยัน: ") + note
     return kept
+
+
+def _feasibility_warn(prob: Problem, actions: list[dict]) -> None:
+    """Apply the proposal to a scratch copy and run the proofs: a rule that no timetable could satisfy (e.g. everybody at least
+    18 hours when the data holds fewer periods than that) is flagged at once, before the user confirms. The real data is untouched."""
+    import copy
+
+    from . import filecheck
+    rules = [a for a in actions if a.get("action") in conditions.NEW_KINDS or a.get("action") in ("teacher_max_per_week", "teacher_max_per_day")]
+    if not rules:
+        return
+    sim = copy.deepcopy(prob)
+    before = {f["message"] for f in filecheck.feasibility(sim) if f["level"] == "error"}
+    conditions.apply_conditions(sim, actions, [])
+    new = [f["message"] for f in filecheck.feasibility(sim) if f["level"] == "error" and f["message"] not in before]
+    if new:
+        for a in rules:
+            if a.get("action") in ("teacher_hours", "teacher_every_day", "subject_type", "room_type", "subject_advisor_only"):
+                a["warn"] = (a.get("warn", "") + "; " if a.get("warn") else "ตรวจก่อนยืนยัน: ") + "ทำไม่ได้แน่นอนตามข้อมูล: " + new[0][:230]
+                break
 
 
 def _ground(prob: Problem, actions: list[dict], texts: list[str]) -> list[dict]:
@@ -532,13 +572,18 @@ def _skipped_note(lines: list[str]) -> str:
 
 
 def _validate_all(prob: Problem, raw) -> tuple[list[dict], list[dict]]:
+    """Validate the proposed actions one after the other. A FACT earlier in the same message (e.g. 'X is the head') is applied
+    to a scratch copy so that a later action can rely on it ('the head teaches 18-24 hours'); nothing real changes here."""
+    import copy
+    items = [a for a in raw if isinstance(a, dict)] if isinstance(raw, list) else []
+    sim = copy.deepcopy(prob) if any(a.get("action") in conditions.FACT_KINDS for a in items) else None
     actions, rejected = [], []
-    for a in raw if isinstance(raw, list) else []:
-        if not isinstance(a, dict):
-            continue
-        clean, err = validate_action(prob, a)
+    for a in items:
+        clean, err = validate_action(sim or prob, a)
         if clean and clean["action"] not in CHAT_ACTIONS:
             clean, err = None, "เงื่อนไขชนิดนี้ไม่เปิดให้ตั้งผ่านแชท"
+        if clean and sim is not None and clean["action"] in conditions.FACT_KINDS:
+            conditions.apply_conditions(sim, [clean], [])
         (actions if clean else rejected).append(clean or {"error": err, "raw": a})
     return actions, rejected
 
@@ -613,6 +658,10 @@ def chat(prob: Problem, messages, facts: Optional[list[str]] = None) -> dict:
                 typ = "answer"
                 text = "ผมยังตั้งเงื่อนไขนี้ให้ไม่ได้ (ดูเหตุผลด้านล่าง) " + text[:200]
             _ground(prob, actions, user_texts)
+            try:
+                _feasibility_warn(prob, actions)
+            except Exception:
+                pass
             text += _skipped_note(_uncovered_lines(prob, actions, hist[-1]["content"]))
         if not text:
             text = "ไม่แน่ใจว่าหมายถึงอะไร ช่วยบอกให้ชัดขึ้นอีกนิดได้ไหม" if typ != "answer" else "ไม่มีข้อมูลพอจะตอบ"

@@ -360,6 +360,63 @@ def _teacher_packing_max(prob, tid, courses, limit=1.0):
     return int(round(sv.ObjectiveValue()))
 
 
+def _max_possible_load(prob, t) -> int:
+    """Most periods a teacher could ever be given: the courses already theirs plus every course they are allowed to take over."""
+    n = 0
+    for c in prob.courses.values():
+        if c.teacher_id == t.id and not (c.candidates and c.auto_teacher):
+            n += c.periods
+        elif t.id in (c.candidates or []):
+            n += c.periods
+    return n
+
+
+def _max_sessions(prob, t) -> int:
+    """Most separate class blocks a teacher could have in a week (a block cannot be split, so teaching on N days needs N blocks)."""
+    n = 0
+    for c in prob.courses.values():
+        if (c.teacher_id == t.id and not (c.candidates and c.auto_teacher)) or t.id in (c.candidates or []):
+            block = max(1, c.block)
+            n += c.periods // block + (1 if c.periods % block else 0)
+    return n
+
+
+def _rule_feasibility(prob, tload) -> list[dict]:
+    """Proofs for the rules the admin added (minimum hours, every day, room types). Necessary conditions only."""
+    out = []
+    cfg = prob.config
+    demand = sum(c.periods for c in prob.courses.values())
+    mins = [t for t in prob.teachers.values() if t.min_per_week]
+    if mins:
+        need = sum(t.min_per_week for t in mins)
+        if need > demand:
+            out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"ชั่วโมงสอนขั้นต่ำรวมของครู {len(mins)} คน ({need} คาบ) มากกว่าคาบเรียนทั้งหมดในข้อมูล ({demand} คาบ) ทำให้ครบทุกคนไม่ได้ ตารางแบบไหนก็ทำไม่ได้",
+                                "ลดขั้นต่ำ หรือลดจำนวนครูที่ถูกกำหนด หรือเพิ่มวิชา/กลุ่มเรียน"))
+        short = []
+        for t in mins:
+            cap = _capacity(cfg, min(t.max_per_day, cfg.usable_periods), t.unavailable, t.max_per_week)
+            most = min(cap, _max_possible_load(prob, t))
+            if most < t.min_per_week:
+                short.append(f"{t.name} ต้อง ≥ {t.min_per_week} แต่ได้สูงสุด {most} (" + ("เวลาว่างของครู" if cap < _max_possible_load(prob, t) else "วิชาที่สอนได้ตามข้อมูล") + "จำกัด)")
+        if short:
+            out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"{len(short)} ครูได้ชั่วโมงสอนไม่ถึงขั้นต่ำแน่นอน: " + "; ".join(short[:3]),
+                                "ลดขั้นต่ำ เปิดสิทธิ์ให้ครูสอนวิชาเพิ่มใน teach.csv หรือขยายเวลาของครู"))
+    for t in prob.teachers.values():
+        if not t.every_day:
+            continue
+        free_days = sum(1 for d in range(cfg.days) if any(not cfg.is_break(p) and (d, p) not in t.unavailable and (d, p) not in cfg.blocked for p in range(cfg.periods)))
+        sessions = _max_sessions(prob, t)
+        if free_days < cfg.days or sessions < cfg.days:
+            out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"ครู {t.name} ต้องสอนทุกวัน ({cfg.days} วัน) แต่" + (f"มีเวลาว่างแค่ {free_days} วัน" if free_days < cfg.days
+                                else f"สอนได้สูงสุด {sessions} ช่วงเรียนต่อสัปดาห์ (หนึ่งช่วงแบ่งข้ามวันไม่ได้) น้อยกว่า {cfg.days} วัน"),
+                                "ขยายเวลาว่างของครู เพิ่มวิชาที่ครูสอนได้ หรือแบ่งวิชาเป็นช่วงสั้นลง"))
+    missing = sorted({c.room_type for c in prob.courses.values() if not prob.compatible_rooms(c)})
+    if missing:
+        out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"วิชาที่ต้องใช้ห้องชนิด {', '.join(missing[:3])} แต่ไม่มีห้องชนิดนี้ที่จุกลุ่มเรียนได้ในข้อมูล",
+                            "บอกว่าห้องไหนเป็นห้องชนิดนี้ (เช่น ห้อง 6204 เป็นห้องคอมพิวเตอร์) หรือเปลี่ยนชนิดห้องของวิชา"))
+    return out
+
+
 def feasibility(prob) -> list[dict]:
     """Necessary conditions only: if one of these fails the data truly cannot be placed completely.
     (Passing them does not prove it fits; the solver decides that.)"""
@@ -407,6 +464,7 @@ def feasibility(prob) -> list[dict]:
         name, (n, cap) = max(tcap.items(), key=lambda kv: kv[1][0] - kv[1][1])
         out.append(_finding("error", 3, "รวมไฟล์", f"{len(tcap)} ครูถูกกำหนดสอนมากกว่าเวลาที่สอนได้จริง: {name} สอน {n} คาบ แต่สอนได้สูงสุด {cap} คาบ (หลังหักเวลาไม่ว่างและเพดานต่อวัน)",
                             "จัดครบไม่ได้แน่นอน ต้องย้ายวิชาไปครูคนอื่น หรือขยายเวลาของครู"))
+    out += _rule_feasibility(prob, tload)
     if not out:
         out.append(_finding("ok", 3, "รวมไฟล์", "ตรวจเบื้องต้นแล้ว ไม่พบกลุ่มหรือครูที่คาบเกินเวลาที่สอนได้ (ผ่านเงื่อนไขขั้นต่ำ ตัวจัดตารางจะตัดสินว่าลงครบหรือไม่)"))
     return out

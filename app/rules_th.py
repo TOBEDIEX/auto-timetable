@@ -269,6 +269,39 @@ def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str
                 actions.append(act)
                 continue
 
+        # --- a fact about a person: "ครูสมศรีเป็นหัวหน้า(แผนกคอมพิวเตอร์)"
+        mrole = re.search(r"เป็น\s*(หัวหน้า|รองหัวหน้า)(?:แผนก([ก-๙A-Za-z]+))?", c)
+        if mrole and teachers and not re.search(r"ต้องสอน|สอนไม่เกิน|สอนได้|ชั่วโมง", c[:mrole.start()]):
+            actions.append({"action": "teacher_role", "teachers": [t[0] for t in teachers], "role": mrole.group(1), **({"dept": mrole.group(2)} if mrole.group(2) else {})})
+            rest = c[mrole.end():]
+            if not re.search(r"\d+\s*(?:ช\.?\s*ม|ชั่วโมง|ชม|คาบ)|ทุกวัน", rest):
+                continue
+            c = rest
+            tf = _time_fields(c, cfg)
+        # --- weekly hours with a minimum / range, and "every day"
+        who = None
+        if re.search(r"ครูทุกคน|ครูทั้งหมด", c):
+            who = {"all": True}
+        elif re.search(r"หัวหน้า", c) and not teachers:
+            who = {"role": "หัวหน้า"}
+        elif (md := re.search(r"ครูแผนก\s*([ก-๙A-Za-z]+?)(?:ทุกคน|ต้อง|ทุก|$|\s)", c)):
+            who = {"dept": md.group(1)}
+        elif teachers:
+            who = {"teacher": teachers[0][0]}
+        if who:
+            unit = r"(?:ช\.?\s*ม\.?|ชั่วโมง|ชม\.?|คาบ)"
+            mr = re.search(r"(\d+)\s*(?:-|–|ถึง)\s*(\d+)\s*" + unit, c)
+            mmin = re.search(r"(?:อย่างน้อย|ขั้นต่ำ|ไม่น้อยกว่า)\s*(\d+)\s*" + unit, c)
+            if mr and re.search(r"ชั่วโมงสอน|สอน|ชม", c):
+                actions.append({"action": "teacher_hours", "who": who, "min": int(mr.group(1)), "max": int(mr.group(2))})
+                continue
+            if mmin:
+                actions.append({"action": "teacher_hours", "who": who, "min": int(mmin.group(1))})
+                continue
+            if re.search(r"สอนทุกวัน|มีชั่วโมงสอนทุกวัน|มีคาบสอนทุกวัน", c):
+                actions.append({"action": "teacher_every_day", "who": who})
+                continue
+
         # --- limits per day / week
         m = re.search(r"สอน\s*(?:ได้\s*)?ไม่เกิน\s*(\d+)\s*(คาบ|ชั่วโมง|ช\.?\s*ม\.?|ชม\.?)(?:\s*(?:ต่อ|/)\s*(วัน|สัปดาห์|อาทิตย์))?", c)
         if m and teachers:

@@ -228,15 +228,16 @@ def evaluate(prob: Problem, placements: list[Placement], verification: dict, met
         items.append(_item(17, "ok" if ok else "violate", "ทุกวิชาอยู่ในห้องชนิดที่ตรงกัน" if ok else why))
 
     # ---- 18: scouts taught by the advisor of the group
-    if not scout:
-        items.append(_item(18, "na", "ไม่มีวิชาลูกเสือในข้อมูลชุดนี้"))
+    adv_courses = list({c.id: c for c in scout + [c for c in prob.courses.values() if c.advisor_only]}.values())
+    if not adv_courses:
+        items.append(_item(18, "na", "ไม่มีวิชาลูกเสือ (หรือวิชาที่ตั้งว่าต้องสอนโดยครูที่ปรึกษา) ในข้อมูลชุดนี้"))
     else:
         adv = {g.id: set(getattr(g, "advisors", []) or []) for g in prob.groups.values()}
         if not any(adv.values()):
-            items.append(_item(18, "na", "ตรวจไม่ได้: ระบบยังไม่ได้ข้อมูลครูที่ปรึกษาของกลุ่ม"))
+            items.append(_item(18, "na", "ตรวจไม่ได้: ระบบยังไม่ได้ข้อมูลครูที่ปรึกษาของกลุ่ม (บอกผ่านแชท หรือใส่คอลัมน์ advisor ใน student_group.csv)"))
         else:
-            bad = [f"{c.subject} ({c.group_id}) สอนโดย {prob.teachers[c.teacher_id].name}" for c in scout if c.teacher_id not in adv.get(c.group_id, set())]
-            items.append(_item(18, "violate" if bad else "ok", ("ไม่ใช่ครูที่ปรึกษา: " + "; ".join(bad)) if bad else "ครูผู้สอนวิชาลูกเสือเป็นครูที่ปรึกษาของกลุ่มทุกกลุ่ม"))
+            bad = [f"{c.subject} ({c.group_id}) สอนโดย {prob.teachers[c.teacher_id].name}" for c in adv_courses if c.teacher_id not in adv.get(c.group_id, set())]
+            items.append(_item(18, "violate" if bad else "ok", ("ไม่ใช่ครูที่ปรึกษา: " + "; ".join(bad)) if bad else f"ครูผู้สอน {len(adv_courses)} วิชาเป็นครูที่ปรึกษาของกลุ่มทุกวิชา"))
     items.sort(key=lambda x: x["n"])
     return items
 
