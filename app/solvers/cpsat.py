@@ -47,6 +47,7 @@ class Fixed:
 
 
 LONG_RUN_MAX_UNITS = 400  # above this the long-run term only competes with gaps/late for polish time (measured), so it is off
+AVOID_W = 40  # cost of one period in a time the teacher asked to avoid: above KEEP_WEIGHT, so a regenerate keeping the old timetable still moves the block
 EVERY_DAY_W = 300  # cost of a day without a class for a teacher who must teach every day (placing a period is worth 10000)
 KEEP_WEIGHT = 15  # cost of moving one block away from the earlier timetable: a block moves only if that saves more than this
 MAX_VARS = 60_000  # above this many start-time variables the problem is solved group-batch by group-batch
@@ -240,12 +241,14 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
     placeable = []
     late_terms = []
     keep_vars = []
+    avoid_terms = []
     for u in units:
         o = opts[u.uid]
         if not o.times:
             continue
         c = prob.courses[u.course_id]
         g = prob.groups[c.group_id]
+        avoid = prob.teachers[c.teacher_id].avoid if c.teacher_id in prob.teachers else ()
         vs = []
         want = keep.get((u.course_id, u.index)) if keep else None
         for k, (d, s) in enumerate(o.times):
@@ -263,6 +266,10 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
                     hall[(c.room_type, prob.joint_size(c), d, p)].append(v)
             tday[(c.teacher_id, d)].append((u.length, v))
             gday[(c.group_id, d)].append((u.length, v))
+            if avoid:
+                n_avoid = sum(1 for p in range(s, s + u.length) if (d, p) in avoid)
+                if n_avoid:
+                    avoid_terms.append(AVOID_W * n_avoid * v)
             if soft:
                 cday[(c.id, d)].append(v)
                 n_late = sum(max(0, s + i - LATE_FROM + 1) for i in range(u.length))
@@ -318,7 +325,7 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
         wk = prob.teachers[tid].max_per_week
         if wk is not None and sum(l for l, _ in terms) > wk - fixed.t_week.get(tid, 0):
             m.add(sum(l * v for l, v in terms) <= wk - fixed.t_week.get(tid, 0))
-    penalties = list(penalties_every_day)
+    penalties = list(penalties_every_day) + avoid_terms
     for kv in keep_vars:  # stability: moving a block that could stay costs KEEP_WEIGHT (placement still wins: BIG)
         penalties.append(KEEP_WEIGHT * (1 - kv))
     if soft:
@@ -577,6 +584,10 @@ def _freeze_uids(prob, units, opts, keep, fixed, level):
         if want is not None and want in set(opts[u.uid].times):
             valid[u.uid] = want
     broken = {u.uid for u in units if (u.course_id, u.index) in keep and u.uid not in valid}
+    for u in units:   # a block sitting in a time its teacher asked to avoid may move (a wish, not a must)
+        av = prob.teachers[prob.courses[u.course_id].teacher_id].avoid if prob.courses[u.course_id].teacher_id in prob.teachers else ()
+        if av and u.uid in valid and any((valid[u.uid][0], valid[u.uid][1] + i) in av for i in range(u.length)):
+            broken.add(u.uid)
     t_busy, g_busy, load = set(), set(), defaultdict(int)
     for u in units:
         if u.uid not in valid:
@@ -611,6 +622,7 @@ def _solve_keeping(prob, units, opts, w, seed, time_limit, workers, hint, cancel
     then a wider one, and only then the whole problem with a soft 'stay put' preference."""
     baseline_unplaced = sum(1 for u in units if (u.course_id, u.index) not in keep or not opts[u.uid].times)
     last_free = -1
+    fallback = None   # a repair that placed everything but left a wish (avoided time) unmet: kept while a wider repair is tried
     for level in (0, 1, 2):
         freeze, n_free = _freeze_uids(prob, units, opts, keep, fixed, level)
         if not freeze:
@@ -622,7 +634,14 @@ def _solve_keeping(prob, units, opts, w, seed, time_limit, workers, hint, cancel
                             fixed, quick, keep, freeze)
         timed, unp, nts, st, obj = res
         if len(unp) <= baseline_unplaced and st != "GREEDY_FALLBACK":
-            return timed, unp, [f"ซ่อมเฉพาะจุด (ระดับ {level}): ขยับได้ {n_free} บล็อก ที่เหลืออยู่ที่เดิม"] + nts, st, obj
+            out = (timed, unp, [f"ซ่อมเฉพาะจุด (ระดับ {level}): ขยับได้ {n_free} บล็อก ที่เหลืออยู่ที่เดิม"] + nts, st, obj)
+            wishes_left = sum(1 for u, d, s_ in timed for i in range(u.length)
+                              if (d, s_ + i) in prob.teachers[prob.courses[u.course_id].teacher_id].avoid)
+            if not wishes_left or level == 2:
+                return out
+            fallback = out
+    if fallback:
+        return fallback
     return _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel, t0, progress, fixed, quick, keep)
 
 

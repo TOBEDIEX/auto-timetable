@@ -86,6 +86,7 @@ class Teacher:
     role: str = ""  # e.g. "หัวหน้า": told by the admin (chat) or read from the file
     min_per_week: Optional[int] = None  # at least this many periods a week (a condition)
     every_day: bool = False  # must teach on every day (a condition)
+    avoid: set = field(default_factory=set)  # {(day, period)} the teacher would rather not teach (soft: "ถ้าเป็นไปได้")
 
 
 @dataclass
@@ -225,7 +226,7 @@ class Problem:
             "source_format": self.source_format,
             "teachers": [{"id": t.id, "name": t.name, "max_per_day": t.max_per_day, "unavailable": slots(t.unavailable),
                           "max_per_week": t.max_per_week, "dept": t.dept, "role": t.role, "min_per_week": t.min_per_week,
-                          "every_day": t.every_day} for t in self.teachers.values()],
+                          "every_day": t.every_day, "avoid": slots(t.avoid)} for t in self.teachers.values()],
             "rooms": [{"id": r.id, "name": r.name, "capacity": r.capacity, "type": r.type,
                        "unavailable": slots(r.unavailable), "dept": r.dept} for r in self.rooms.values()],
             "groups": [{"id": g.id, "name": g.name, "size": g.size, "relax_to": g.relax_to,
@@ -251,7 +252,7 @@ class Problem:
         p.source_format = d.get("source_format", "")
         for t in d.get("teachers", []):
             p.teachers[t["id"]] = Teacher(t["id"], t["name"], t.get("max_per_day", 6), sl(t.get("unavailable")), 0,
-                                          t.get("max_per_week"), t.get("dept", ""), t.get("role", ""), t.get("min_per_week"), bool(t.get("every_day")))
+                                          t.get("max_per_week"), t.get("dept", ""), t.get("role", ""), t.get("min_per_week"), bool(t.get("every_day")), sl(t.get("avoid")))
         for r in d.get("rooms", []):
             p.rooms[r["id"]] = Room(r["id"], r["name"], r["capacity"], r.get("type", "ทั่วไป"), 0, sl(r.get("unavailable")), r.get("dept", ""))
         for g in d.get("groups", []):

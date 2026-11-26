@@ -181,21 +181,37 @@ def evaluate(prob: Problem, placements: list[Placement], verification: dict, met
         bad = [f"{t.name} สอน {len(days_of[t.id])}/{cfg.days} วัน" for t in comp if len(days_of[t.id]) < cfg.days]
         items.append(_item(13, "violate" if bad else "ok", ("; ".join(bad)) if bad else f"ครูแผนกคอมพิวเตอร์ {len(comp)} คนสอนครบทุกวัน"))
 
-    # ---- 14: a named teacher's wish
-    metha = [t for t in teachers if "เมธา" in t.name]
-    if not metha:
-        items.append(_item(14, "na", "ไม่มีครูชื่อ “เมธา” ในข้อมูลชุดนี้"))
+    # ---- 14: a teacher's wish for free time ("ถ้าเป็นไปได้"): the wishes the admin entered (condition teacher_avoid), else the sheet's example
+    wished = [t for t in teachers if t.avoid]
+    if wished:
+        hit, asked = [], 0
+        for t in wished:
+            asked += len(t.avoid)
+            mine = defaultdict(int)
+            for p in placements:
+                if prob.courses[p.course_id].teacher_id == t.id:
+                    for i in range(p.length):
+                        if (p.day, p.start + i) in t.avoid:
+                            mine[p.day] += 1
+            if mine:
+                hit.append(f"{t.name} สอนในเวลาที่ขอเลี่ยง " + ", ".join(f"{DAY_NAMES[d]} {n} คาบ" for d, n in sorted(mine.items())))
+        items.append(_item(14, "violate" if hit else "ok", ("; ".join(hit) + " (ย้ายไม่ได้โดยไม่ทำให้ชนกับข้อบังคับ)") if hit else
+                           f"ครู {len(wished)} คนที่ขอเวลาว่าง ({asked} คาบ) ได้ว่างตามที่ขอครบ", "อ่านว่า เป็นความต้องการ (ถ้าเป็นไปได้) ไม่ใช่ข้อบังคับ"))
     else:
-        t = metha[0]
-        wins = {0: (8 * 60, 12 * 60), 4: (13 * 60, 16 * 60)}
-        hit = []
-        for p in placements:
-            if prob.courses[p.course_id].teacher_id != t.id or p.day not in wins:
-                continue
-            s, e = _minutes(_time_of(cfg, p.start)), _minutes(_time_of(cfg, p.start + p.length))
-            if s < wins[p.day][1] and e > wins[p.day][0]:
-                hit.append(f"{DAY_NAMES[p.day]} {_time_of(cfg, p.start)}–{_time_of(cfg, p.start + p.length)}")
-        items.append(_item(14, "violate" if hit else "ok", ("สอนในเวลาที่ขอว่าง: " + "; ".join(hit)) if hit else f"{t.name} ว่างตามที่ขอครบ"))
+        metha = [t for t in teachers if "เมธา" in t.name]
+        if not metha:
+            items.append(_item(14, "na", "ไม่มีครูชื่อ “เมธา” ในข้อมูลชุดนี้ (และยังไม่ได้ตั้งเวลาที่ครูอยากเลี่ยง)"))
+        else:
+            t = metha[0]
+            wins = {0: (8 * 60, 12 * 60), 4: (13 * 60, 16 * 60)}
+            hit = []
+            for p in placements:
+                if prob.courses[p.course_id].teacher_id != t.id or p.day not in wins:
+                    continue
+                s_, e = _minutes(_time_of(cfg, p.start)), _minutes(_time_of(cfg, p.start + p.length))
+                if s_ < wins[p.day][1] and e > wins[p.day][0]:
+                    hit.append(f"{DAY_NAMES[p.day]} {_time_of(cfg, p.start)}–{_time_of(cfg, p.start + p.length)}")
+            items.append(_item(14, "violate" if hit else "ok", ("สอนในเวลาที่ขอว่าง: " + "; ".join(hit)) if hit else f"{t.name} ว่างตามที่ขอครบ"))
 
     # ---- 15: similar hours among the teachers who teach
     ls = [load[t.id] for t in teachers if load[t.id] > 0]

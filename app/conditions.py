@@ -24,7 +24,9 @@ from .model import DAY_NAMES, DAY_SHORT, Placement, Problem
 # Facts the administrator tells the system (who is head, who advises a class, which room is a computer room) and rules built on them.
 FACT_KINDS = ("teacher_role", "group_advisor", "room_type", "subject_type")
 RULE_KINDS = ("teacher_hours", "teacher_every_day", "subject_advisor_only", "subject_joint")
-NEW_KINDS = FACT_KINDS + RULE_KINDS
+# Wishes ("ถ้าเป็นไปได้"): the solver tries to honour them but never at the price of an unplaced class or a broken hard rule.
+SOFT_KINDS = ("teacher_avoid",)
+NEW_KINDS = FACT_KINDS + RULE_KINDS + SOFT_KINDS
 KINDS = ("teacher_unavailable", "teacher_max_per_day", "teacher_max_per_week", "teacher_replace",
          "group_unavailable", "room_unavailable", "block_time",
          "subject_periods", "subject_pin", "subject_forbid") + NEW_KINDS
@@ -340,6 +342,16 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         rng = f"{lo}–{hi}" if lo is not None and hi is not None else (f"อย่างน้อย {lo}" if lo is not None else f"ไม่เกิน {hi}")
         return {"action": kind, "teachers": ids, "who_label": label, "min": lo, "max": hi, "key": f"{kind}:{','.join(ids)}",
                 "text": f"{label} สอน {rng} ชั่วโมง/สัปดาห์ (1 ชั่วโมง = 1 คาบ)"}, ""
+    if kind == "teacher_avoid":
+        ts, label, err = select_teachers(prob, a.get("who") or {k: a[k] for k in ("teacher", "teachers", "role", "dept", "all") if k in a})
+        if err:
+            return None, err
+        slots, s, err = resolve_slots(a, cfg)
+        if err:
+            return None, err
+        ids = sorted(t.id for t in ts)
+        return {"action": kind, "teachers": ids, "who_label": label, "slots": s, "soft": True,
+                "text": f"{label} อยากเลี่ยง {describe_slots(slots, cfg)} (ถ้าเป็นไปได้ ไม่ใช่ข้อบังคับ)"}, ""
     if kind == "teacher_every_day":
         ts, label, err = select_teachers(prob, a.get("who") or {k: a[k] for k in ("teacher", "teachers", "role", "dept", "all") if k in a})
         if err:
@@ -389,7 +401,7 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
 
 
 def _apply_new(prob: Problem, c: dict, rec: dict) -> Optional[dict]:
-    kind = c["action"]
+    kind, cfg = c["action"], prob.config
     if kind == "teacher_role":
         rec["changes"] = [[i, prob.teachers[i].role, prob.teachers[i].dept] for i in c["teachers"]]
         if all(prob.teachers[i].role == (c["role"] or prob.teachers[i].role) and prob.teachers[i].dept == (c["dept"] or prob.teachers[i].dept) for i in c["teachers"]):
@@ -432,6 +444,13 @@ def _apply_new(prob: Problem, c: dict, rec: dict) -> Optional[dict]:
             return None
         for i in c["course_ids"]:
             prob.courses[i].joint = c["tag"]
+    elif kind == "teacher_avoid":
+        slots, _ = parse_slots(c["slots"], cfg)
+        rec["changes"] = [[i, [list(x) for x in sorted(slots - prob.teachers[i].avoid)]] for i in c["teachers"]]
+        if not any(add for _, add in rec["changes"]):
+            return None
+        for i in c["teachers"]:
+            prob.teachers[i].avoid |= slots
     elif kind == "teacher_every_day":
         rec["changes"] = [[i, prob.teachers[i].every_day] for i in c["teachers"]]
         if all(prob.teachers[i].every_day for i in c["teachers"]):
@@ -467,6 +486,8 @@ def _revert_new(prob: Problem, rec: dict) -> None:
             prob.courses[ch[0]].joint = ch[1]
         elif kind == "teacher_every_day" and ch[0] in prob.teachers:
             prob.teachers[ch[0]].every_day = ch[1]
+        elif kind == "teacher_avoid" and ch[0] in prob.teachers:
+            prob.teachers[ch[0]].avoid -= {tuple(x) for x in ch[1]}
         elif kind == "subject_advisor_only" and ch[0] in prob.courses:
             c = prob.courses[ch[0]]
             c.candidates, c.teacher_id, c.auto_teacher, c.advisor_only = list(ch[1]), ch[2], ch[3], ch[4]
@@ -485,6 +506,9 @@ def _impact_new(prob: Problem, placements: list[Placement], a: dict) -> list[Pla
             if (a["max"] is not None and n > a["max"]) or (a["min"] is not None and n < a["min"]):
                 out += by_t.get(i, [])
         return out
+    if kind == "teacher_avoid":
+        slots, _ = parse_slots(a["slots"], prob.config)
+        return [pl for i in a["teachers"] for pl in by_t.get(i, []) if any(x in slots for x in pl.slots())]
     if kind == "teacher_every_day":
         return [pl for i in a["teachers"] if len({p.day for p in by_t.get(i, [])}) < prob.config.days for pl in by_t.get(i, [])]
     if kind == "subject_advisor_only":
