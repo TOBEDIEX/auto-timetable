@@ -252,6 +252,59 @@ def _capacity(cfg, per_day_cap, unavailable, weekly_cap=None) -> int:
     return total if weekly_cap is None else min(total, weekly_cap)
 
 
+def _teacher_packing_max(prob, tid, courses, limit=1.0):
+    """Most periods this teacher could teach if nobody else existed: whole blocks placed on free, non-break slots,
+    within the daily and weekly caps. A relaxation (rooms and groups ignored except the group's own closed times), so
+    when the proven maximum is below the teacher's load the data truly cannot be completed. Returns None unless the
+    solver proved optimality."""
+    from ortools.sat.python import cp_model
+    cfg = prob.config
+    t = prob.teachers[tid]
+    m = cp_model.CpModel()
+    day_len = {d: [] for d in range(cfg.days)}
+    cover = {}
+    objective = []
+    for c in courses:
+        g = prob.groups.get(c.group_id)
+        block = max(1, c.block)
+        n_full, rest = divmod(c.periods, block)
+        lengths = [block] * n_full + ([rest] if rest else [])
+        for i, ln in enumerate(lengths):
+            xs = []
+            for d in range(cfg.days):
+                for s in range(cfg.periods):
+                    if i == 0 and c.pin and (d, s) != tuple(c.pin):
+                        continue
+                    if not cfg.can_start_block(s, ln):
+                        continue
+                    slots = [(d, s + k) for k in range(ln)]
+                    bad = t.unavailable | cfg.blocked | c.forbid | (g.unavailable if g else set())
+                    if any(x in bad for x in slots):
+                        continue
+                    v = m.NewBoolVar("")
+                    xs.append(v)
+                    day_len[d].append((v, ln))
+                    for x in slots:
+                        cover.setdefault(x, []).append(v)
+            y = m.NewBoolVar("")
+            m.Add(sum(xs) == y) if xs else m.Add(y == 0)
+            objective.append(ln * y)
+    for vs in cover.values():
+        m.Add(sum(vs) <= 1)
+    for d, items in day_len.items():
+        if items:
+            m.Add(sum(v * ln for v, ln in items) <= t.max_per_day)
+    if t.max_per_week is not None:
+        m.Add(sum(v * ln for items in day_len.values() for v, ln in items) <= t.max_per_week)
+    m.Maximize(sum(objective))
+    sv = cp_model.CpSolver()
+    sv.parameters.max_time_in_seconds = limit
+    sv.parameters.num_workers = 1
+    if sv.Solve(m) != cp_model.OPTIMAL:
+        return None
+    return int(round(sv.ObjectiveValue()))
+
+
 def feasibility(prob) -> list[dict]:
     """Necessary conditions only: if one of these fails the data truly cannot be placed completely.
     (Passing them does not prove it fits; the solver decides that.)"""
@@ -280,6 +333,21 @@ def feasibility(prob) -> list[dict]:
         cap = _capacity(cfg, min(t.max_per_day, cfg.usable_periods), t.unavailable, t.max_per_week)
         if n > cap:
             tcap[t.name] = (n, cap)
+    # Stronger, still necessary: a teacher's whole blocks must fit the free slots (sums alone miss "three 4-period
+    # blocks, two free days"). Bounded total time; a teacher whose proof does not finish is simply not claimed.
+    import time
+    deadline = time.monotonic() + 8.0
+    by_teacher: dict = {}
+    for c in prob.courses.values():
+        if c.teacher_id in prob.teachers and c.periods:
+            by_teacher.setdefault(c.teacher_id, []).append(c)
+    for tid, cs in by_teacher.items():
+        t = prob.teachers[tid]
+        if t.name in tcap or time.monotonic() > deadline:
+            continue
+        best = _teacher_packing_max(prob, tid, cs, limit=min(1.0, max(0.1, deadline - time.monotonic())))
+        if best is not None and best < tload[tid]:
+            tcap[t.name] = (tload[tid], best)
     if tcap:
         name, (n, cap) = max(tcap.items(), key=lambda kv: kv[1][0] - kv[1][1])
         out.append(_finding("error", 3, "รวมไฟล์", f"{len(tcap)} ครูถูกกำหนดสอนมากกว่าเวลาที่สอนได้จริง: {name} สอน {n} คาบ แต่สอนได้สูงสุด {cap} คาบ (หลังหักเวลาไม่ว่างและเพดานต่อวัน)",

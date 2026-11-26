@@ -350,3 +350,38 @@ def test_commit_stops_a_running_job_and_clears_old_state():
     assert not any(j["status"] == "running" for j in S.jobs.values())
     _wait_idle(c)
     assert S.current_run() is None and S.conditions == [] and S.problem.summary()["groups"] == 6
+
+
+# ================================================================ block-packing proof (found by the second review)
+def test_packing_bound_proves_what_the_period_sum_cannot():
+    """Two free days, 6 periods a day: 12 periods 'fit' by sum, but three 4-period blocks cannot (one 4-block per day)."""
+    from app import filecheck
+    from app.loader import auto_load
+    prob = auto_load(sample.sample_files("small"))[0]
+    cfg = prob.config
+    t = next(iter(prob.teachers.values()))
+    for c in prob.courses.values():
+        if c.teacher_id == t.id:
+            c.periods = 0
+    mine = [c for c in prob.courses.values() if c.teacher_id == t.id][:3]
+    for c in mine:
+        c.periods, c.block = 4, 4
+    t.max_per_day = 6
+    t.unavailable = {(d, p) for d in (2, 3, 4) for p in range(cfg.periods)}
+    errs = [f for f in filecheck.feasibility(prob) if f["level"] == "error" and "ครู" in f["message"]]
+    assert errs and "สูงสุด 8" in errs[0]["message"] and "12" in errs[0]["message"], errs
+    mine[2].periods = 0
+    assert not [f for f in filecheck.feasibility(prob) if f["level"] == "error" and "ครู" in f["message"]]   # two 4-blocks do fit
+
+
+def test_friday_cases_from_the_rehearsal_are_now_proven():
+    from app import conditions, filecheck, rules_th
+    from app.loader import auto_load
+    from app.model import Problem
+    prob0 = auto_load(sample.sample_files("medium"))[0]
+    prob = Problem.from_dict(prob0.to_dict())
+    acts, _ = rules_th.parse(prob, "ครูวิชัยไม่ว่างวันศุกร์")
+    conditions.apply_conditions(prob, [conditions.validate(prob, a)[0] for a in acts], [])
+    errs = [f for f in filecheck.feasibility(prob) if f["level"] == "error"]
+    assert errs and "ครูวิชัย" in errs[0]["message"] and "13" in errs[0]["message"] and "15" in errs[0]["message"], errs
+    assert not [f for f in filecheck.feasibility(prob0) if f["level"] == "error"]    # the untouched data is fine
