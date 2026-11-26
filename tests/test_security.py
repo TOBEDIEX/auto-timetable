@@ -58,3 +58,9 @@ def test_me_reports_insecure_only_to_admin():
     t.post("/api/login", json={"username": "teacher", "password": os.environ.get("TT_TEACHER_PASSWORD", "teacher1234")})
     assert isinstance(a.get("/api/me").json()["insecure"], list)
     assert t.get("/api/me").json()["insecure"] == []
+
+
+def test_run_sh_keeps_a_port_given_by_the_caller():
+    import pathlib
+    s = pathlib.Path(__file__).resolve().parents[1].joinpath("run.sh").read_text()
+    assert s.index('CALLER_PORT="${PORT:-}"') < s.index(". ./.env") < s.index('PORT="$CALLER_PORT"')

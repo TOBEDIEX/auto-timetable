@@ -438,3 +438,22 @@ def test_reducing_periods_clears_an_old_warning_and_the_gate():
     acts = [{"action": "subject_periods", "course_ids": [cs[0].id], "value": 1}]
     assert c.post("/api/assistant/apply", json={"actions": acts}).status_code == 200
     assert not _prep_errors(c)
+
+
+# ================================================================ official upload with only one distinctive file
+@pytest.mark.parametrize("keep", [["subject.csv"], ["timeslot.csv"], ["subject.csv", "room.csv"], ["timeslot.csv", "teacher.csv"]])
+def test_official_upload_with_a_single_distinctive_file_names_what_is_missing(keep):
+    c = _client()
+    files = [(n, d) for n, d in official.sample_files() if n in keep]
+    r = _upload(c, files)
+    assert r.status_code == 422, r.text
+    d = r.json()["detail"]
+    assert "register.csv" in d and "teach.csv" in d, d
+    for k in keep:
+        assert k not in d.split("ขาด")[-1] or k == "room.csv", d     # never name a file that was uploaded as missing
+
+
+def test_missing_file_message_for_three_of_four_missing():
+    from app import official as o
+    miss = o.missing_files([(n, d) for n, d in o.sample_files() if n == "subject.csv"])
+    assert set(miss) >= {"teach.csv", "register.csv", "timeslot.csv", "teacher.csv", "student_group.csv"} and "subject.csv" not in miss

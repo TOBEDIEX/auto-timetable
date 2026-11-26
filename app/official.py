@@ -101,7 +101,10 @@ def missing_files(files: list[tuple[str, bytes]]) -> list[str]:
             found[best] = fname
     # teacher / room / group tables look the same in many general files; only these four mark the competition's format
     distinctive = {"subject", "teach", "register", "timeslot"} & set(found)
-    if len(distinctive) < 2 or set(REQUIRED_FILES) <= set(found):
+    # subject.csv (theory/practice/credit) and timeslot.csv (timeslot_id/day/period/start/end) have headers no general
+    # file uses, so one of them alone already marks the competition's set; teach/register are two plain columns and
+    # only count together with another file.
+    if not (len(distinctive) >= 2 or distinctive & {"subject", "timeslot"}) or set(REQUIRED_FILES) <= set(found):
         return []
     return [REQUIRED_FILES[k] for k in REQUIRED_FILES if k not in found]
 
