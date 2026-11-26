@@ -48,8 +48,8 @@ class Fixed:
 
 LONG_RUN_MAX_UNITS = 400  # above this the long-run term only competes with gaps/late for polish time (measured), so it is off
 AVOID_W = 40  # cost of one period in a time the teacher asked to avoid: above KEEP_WEIGHT, so a regenerate keeping the old timetable still moves the block
-SOFT_END_DAY_W = 20  # plus this once for every (group, day) that still has a class after the wished end: late classes are gathered into few days
-SOFT_END_W = 30  # cost of one period that starts at/after the wished end of the day (above spread 5 and group_gaps 7, above KEEP_WEIGHT)
+SOFT_END_DAY_W = 150  # plus this once for every (group, day) that still has a class after the wished end: late classes are gathered into few days
+SOFT_END_W = 40  # cost of one period that starts at/after the wished end of the day (above spread 5 and group_gaps 7, above KEEP_WEIGHT)
 EVERY_DAY_W = 300  # cost of a day without a class for a teacher who must teach every day (placing a period is worth 10000)
 KEEP_WEIGHT = 15  # cost of moving one block away from the earlier timetable: a block moves only if that saves more than this
 MAX_VARS = 60_000  # above this many start-time variables the problem is solved group-batch by group-batch
@@ -639,9 +639,17 @@ def _solve_keeping(prob, units, opts, w, seed, time_limit, workers, hint, cancel
     baseline_unplaced = sum(1 for u in units if (u.course_id, u.index) not in keep or not opts[u.uid].times)
     last_free = -1
     fallback = None   # a repair that placed everything but left a wish (avoided time) unmet: kept while a wider repair is tried
+    all_free = False  # even the widest repair left nothing frozen: it is the whole problem, solved below
+    def cost_of(res):   # the wishes' share of the objective, the same terms the model pays (periods in avoided times, late days)
+        timed = res[0]
+        total = sum(wish_cost(prob, prob.courses[u.course_id], d, s_, u.length) for u, d, s_ in timed)
+        if prob.config.soft_end is not None:
+            total += SOFT_END_DAY_W * len({(prob.courses[u.course_id].group_id, d) for u, d, s_ in timed if s_ + u.length > prob.config.soft_end})
+        return total
     for level in (0, 1, 2):
         freeze, n_free = _freeze_uids(prob, units, opts, keep, fixed, level)
         if not freeze:
+            all_free = True
             break
         if n_free == last_free:   # this level frees nothing new: it would repeat the failed attempt
             continue
@@ -651,13 +659,15 @@ def _solve_keeping(prob, units, opts, w, seed, time_limit, workers, hint, cancel
         timed, unp, nts, st, obj = res
         if len(unp) <= baseline_unplaced and st != "GREEDY_FALLBACK":
             out = (timed, unp, [f"ซ่อมเฉพาะจุด (ระดับ {level}): ขยับได้ {n_free} บล็อก ที่เหลืออยู่ที่เดิม"] + nts, st, obj)
-            wishes_left = sum(wish_cost(prob, prob.courses[u.course_id], d, s_, u.length) for u, d, s_ in timed)
-            if not wishes_left or level == 2:
+            if not cost_of(out) or level == 2:
                 return out
             fallback = out
-    if fallback:
+    if fallback and not all_free:
         return fallback
-    return _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel, t0, progress, fixed, quick, keep)
+    full = _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel, t0, progress, fixed, quick, keep)
+    if fallback and (len(full[1]) > len(fallback[1]) or cost_of(full) >= cost_of(fallback)):
+        return fallback   # the whole-problem answer is no better for the wishes: keep the one that moved less
+    return full
 
 
 def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights: Optional[dict] = None,

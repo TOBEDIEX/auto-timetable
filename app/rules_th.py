@@ -261,6 +261,11 @@ def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str
         teachers, groups, rooms, subjects = find_teachers(prob, c), find_groups(prob, c), find_rooms(prob, c), find_subjects(prob, c)
         tf = _time_fields(c, cfg)
 
+        # --- "the teacher must be the class advisor": a rule about a subject, not about a person
+        if subjects and re.search(r"ครูที่ปรึกษา", c) and re.search(r"ต้องเป็น|เท่านั้น|สอนโดย", c):
+            actions.append({"action": "subject_advisor_only", "subject": subjects[0][0], **({"group": groups[0][0]} if groups else {})})
+            continue
+
         # --- wishes ("ถ้าเป็นไปได้ ..."): no class after a time, similar hours, one teacher per subject
         if re.search(_SOFT_END_RE, c) and re.search(SOFT_RE, c) and _clock(c) and not (teachers or rooms or groups or subjects):
             mins = _clock(c)[-1][1]
