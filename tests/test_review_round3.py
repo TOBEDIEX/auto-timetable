@@ -246,3 +246,53 @@ def test_two_actions_for_two_days_equal_one_action_for_both(monkeypatch, prob):
 def test_rules_read_the_natural_phrase_for_no_classes_after_a_time(prob):
     acts, _ = rules_th.parse(prob, "ไม่อยากให้มีเรียนหลัง 17:00 ทุกกลุ่ม")
     assert acts and acts[0]["action"] == "block_time" and acts[0]["from"] == 10
+
+
+# ---------------------------------------------------------------- "how I read it" (built by code, not by the model)
+def test_explanation_shows_what_was_read_known_unused_and_what_to_change(prob):
+    from app import explain
+    t = next(iter(prob.teachers.values())).name
+    msg = f"{t} เป็นหัวหน้าแผนก ให้แกสอนได้ไม่เกิน 6 ช.ม ต่อสัปดาห์"
+    out = assistant._rule_chat(prob, [{"role": "user", "content": msg}])
+    assert out["type"] == "propose" and out["actions"][0]["action"] == "teacher_max_per_week" and out["actions"][0]["value"] == 6   # hours read as periods
+    ex = explain.build(prob, [msg], out)
+    kinds = {s["kind"] for s in ex["spans"]}
+    assert {"teacher", "verb", "number", "unit"} <= kinds
+    assert next(s for s in ex["spans"] if s["kind"] == "number")["means"].startswith("6 ชั่วโมง นับเป็น 6 คาบ")
+    assert ex["unused"] == ["เป็นหัวหน้าแผนก"]
+    assert any("ต้องสอน" in k and "คาบ/สัปดาห์" in k for k in ex["known"])
+    assert any("เพดาน 6 คาบ/สัปดาห์" in k for k in ex["known"])
+    assert any("เป็นหัวหน้าแผนก" in x and "ไม่มีผล" in x for x in ex["tips"])
+    assert any("6 คาบ" in x for x in ex["tips"])                                    # hours vs periods advice
+    assert ex["steps"][-1] == "ยังไม่เปลี่ยนอะไรจนกว่าจะกด ยืนยัน"
+    # every span points at real text in the message
+    assert all(ex["message"][s["s"]:s["e"]] == s["text"] for s in ex["spans"])
+
+
+def test_explanation_for_a_misspelt_name_suggests_the_real_one(prob):
+    from app import explain
+    real = [rules_th._title_free(t.name) for t in prob.teachers.values()]
+    typo = real[1][:-2] + "ย"                                   # drop the vowel mark: วิชัย -> วิชย
+    msg = f"ครู{typo}ไม่ว่างวันจันทร์"
+    out = assistant._rule_chat(prob, [{"role": "user", "content": msg}])
+    ex = explain.build(prob, [msg], out)
+    bad = [s for s in ex["spans"] if s["kind"] == "name_unknown"]
+    assert bad and real[1] in " ".join(bad[0].get("near", [])), (bad, real)
+    assert any(real[1] in x for x in ex["tips"])
+
+
+def test_explanation_for_a_message_without_a_name_says_what_is_missing(prob):
+    from app import explain
+    out = assistant._rule_chat(prob, [{"role": "user", "content": "ไม่ว่างวันศุกร์"}])
+    ex = explain.build(prob, ["ไม่ว่างวันศุกร์"], out)
+    assert any("ใคร" in x for x in ex["tips"]) and ex["unused"] == []
+
+
+def test_chat_endpoint_returns_the_explanation():
+    from fastapi.testclient import TestClient
+    c = _client()
+    c.get("/api/auto/sample/small?start=false")
+    r = c.post("/api/assistant/chat", json={"messages": [{"role": "user", "content": "ครูวิชัยไม่ว่างวันศุกร์"}]})
+    assert r.status_code == 200
+    ex = r.json()["explain"]
+    assert ex and ex["spans"] and ex["steps"] and ex["message"] == "ครูวิชัยไม่ว่างวันศุกร์"

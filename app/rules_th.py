@@ -260,10 +260,13 @@ def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str
                 continue
 
         # --- limits per day / week
-        m = re.search(r"สอน\s*ไม่เกิน\s*(\d+)\s*คาบ(?:\s*(?:ต่อ|/)\s*(วัน|สัปดาห์|อาทิตย์))?", c)
+        m = re.search(r"สอน\s*(?:ได้\s*)?ไม่เกิน\s*(\d+)\s*(คาบ|ชั่วโมง|ช\.?\s*ม\.?|ชม\.?)(?:\s*(?:ต่อ|/)\s*(วัน|สัปดาห์|อาทิตย์))?", c)
         if m and teachers:
-            kind = "teacher_max_per_week" if (m.group(2) in ("สัปดาห์", "อาทิตย์") or re.search(r"ต่อสัปดาห์|ต่ออาทิตย์|/สัปดาห์", c)) else "teacher_max_per_day"
-            actions.append({"action": kind, "teacher": teachers[0][0], "value": int(m.group(1))})
+            kind = "teacher_max_per_week" if (m.group(3) in ("สัปดาห์", "อาทิตย์") or re.search(r"ต่อสัปดาห์|ต่ออาทิตย์|/สัปดาห์", c)) else "teacher_max_per_day"
+            n = int(m.group(1))
+            if m.group(2) != "คาบ":   # hours -> periods using the length of a period in this timetable (60 min = 1 for 1)
+                n = max(1, round(n * 60 / (cfg.minutes or 60)))
+            actions.append({"action": kind, "teacher": teachers[0][0], "value": n})
             continue
 
         # --- subject: periods / cancel / pin / forbid

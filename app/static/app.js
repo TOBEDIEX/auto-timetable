@@ -727,6 +727,29 @@ async function regenerate(reasons) {
 
 /* ---------- AI chat: history lives in the browser, the server stays stateless ---------- */
 let aiHist = [];
+const WHY_KIND = { teacher: "ชื่อครู", group: "กลุ่ม", room: "ห้อง", subject: "วิชา", name_unknown: "ชื่อที่ไม่พบ", day: "วัน", daypart: "ช่วงเวลา", time: "เวลา", period: "คาบ", number: "ตัวเลข", unit: "หน่วย", verb: "คำสั่ง" };
+function renderWhy(ex) {
+  if (!ex) return "";
+  let at = 0, msg = "";
+  (ex.spans || []).forEach((sp) => {
+    msg += esc(ex.message.slice(at, sp.s)) + `<mark class="k-${esc(sp.kind)}" title="${esc(sp.means)}">${esc(ex.message.slice(sp.s, sp.e))}</mark>`;
+    at = sp.e;
+  });
+  msg += esc(ex.message.slice(at));
+  const kinds = [...new Set((ex.spans || []).map((x) => x.kind))];
+  const legend = kinds.map((k) => `<mark class="k-${esc(k)}">${esc(WHY_KIND[k] || k)}</mark>`).join(" ");
+  const means = (ex.spans || []).map((sp) => `<li><mark class="k-${esc(sp.kind)}">${esc(sp.text)}</mark> → ${esc(sp.means)}</li>`).join("");
+  const ul = (arr) => (arr && arr.length ? `<ul>${arr.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
+  return `<details class="why"${ex.open ? " open" : ""}><summary>🔍 ดูว่าผมอ่านอะไร รู้อะไร และคิดยังไง</summary>
+    <h5>ผมอ่านข้อความของคุณแบบนี้ <small>(ระบายสีตามชนิด)</small></h5>
+    <p class="whymsg">${msg}</p>${legend ? `<p class="whyleg">${legend}</p>` : ""}
+    ${means ? `<ul class="whymeans">${means}</ul>` : '<p class="muted">ไม่เจอคำที่รู้จัก (ชื่อ วัน เวลา หรือคำสั่ง)</p>'}
+    ${ex.unused && ex.unused.length ? `<h5>ส่วนที่ผมไม่ได้ใช้</h5><p>${ex.unused.map((u) => `<mark class="k-unused">${esc(u)}</mark>`).join(" ")}</p>` : ""}
+    ${ex.known && ex.known.length ? `<h5>ผมรู้อะไรจากข้อมูลของคุณ</h5>${ul(ex.known)}` : ""}
+    <h5>ผมแปลงเป็นเงื่อนไขอย่างไร</h5><ol>${(ex.steps || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ol>
+    ${ex.tips && ex.tips.length ? `<h5 class="tiph">ควรปรับข้อความตรงไหน</h5>${ul(ex.tips)}` : ""}
+  </details>`;
+}
 function aiBubble(cls, html) { const d = document.createElement("div"); d.className = "bub " + cls; d.innerHTML = html; const log = $("#ai_log"); log.appendChild(d); log.scrollTop = log.scrollHeight; return d; }
 function aiReset() { aiHist = []; $("#ai_log").innerHTML = ""; }
 async function aiSend() {
@@ -742,7 +765,7 @@ async function aiSend() {
     const im = r.impact ? `<div class="impact"><b>ผลกระทบต่อตารางตอนนี้</b><span>${r.impact.blocks ? `ต้องย้ายหรือปรับ ${r.impact.blocks} บล็อก (${r.impact.periods} คาบ)` + (r.impact.groups.length ? ` ของกลุ่ม ${r.impact.groups.map(esc).join(", ")}${r.impact.groups_total > r.impact.groups.length ? ` และอีก ${r.impact.groups_total - r.impact.groups.length} กลุ่ม` : ""}` : "") : "ไม่กระทบตารางที่จัดไว้ตอนนี้"}</span></div>` : "";
     const acts = r.actions.length
       ? `<div class="acts"><b>ผมจะตั้งเงื่อนไขนี้:</b>${r.actions.map((a, i) => `<label class="${a.warn ? "flagged" : ""}"><input type="checkbox" data-i="${i}" ${a.warn ? "" : "checked"}> ${esc(a.text)}${a.warn ? `<small class="warnline">⚠ ${esc(a.warn)} ติ๊กเองถ้าถูกต้อง</small>` : ""}</label>`).join("")}${im}<button class="btn primary lg" type="button" data-apply>${window.hasSchedule === false ? "ยืนยันเงื่อนไขนี้" : "ยืนยัน แล้วจัดตารางใหม่"}</button><small>ไม่ถูกต้อง? พิมพ์บอกใหม่ได้เลย ยังไม่มีอะไรเปลี่ยนจนกว่าจะกดยืนยัน</small></div>` : "";
-    const b = aiBubble("bot" + (r.type === "ask" ? " ask" : ""), esc(r.text) + acts + rej + (r.mode !== "llm" ? `<div class="muted" style="font-size:13px;margin-top:4px">${esc(r.mode)}</div>` : ""));
+    const b = aiBubble("bot" + (r.type === "ask" ? " ask" : ""), esc(r.text) + acts + rej + renderWhy(r.explain) + (r.mode !== "llm" ? `<div class="muted" style="font-size:13px;margin-top:4px">${esc(r.mode)}</div>` : ""));
     const ap = b.querySelector("[data-apply]");
     if (ap) ap.addEventListener("click", async () => {
       const chosen = [...b.querySelectorAll("input[type=checkbox]")].filter((c) => c.checked).map((c) => r.actions[+c.dataset.i]);

@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import archives, assistant, editing, filecheck, loader, official, sample, security, views
-from . import sources
+from . import explain, sources
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -779,6 +779,13 @@ async def assistant_chat(request: Request, _: dict = Depends(admin)):
         facts, _un = assistant.summary_lines({"verification": r.verification, "metrics": r.metrics,
                                               "comparison": r.comparison, "unplaced": r.unplaced})
     out = assistant.chat(S.problem, body.get("messages"), facts)
+    try:   # how the words were read (built by code from the user's text and the data, never by the model)
+        hist = assistant._clean_history(body.get("messages"))
+        last_ai = max([i for i, x in enumerate(hist) if x["role"] == "assistant" and x.get("kind") != "ask"], default=-1)
+        texts = [x["content"] for x in hist[last_ai + 1:] if x["role"] == "user"] or [hist[-1]["content"]]
+        out["explain"] = explain.build(S.problem, texts, out)
+    except Exception:
+        out["explain"] = None
     out["impact"] = assistant.impact(S.problem, list(r.placements), out["actions"]) if (r and out["actions"]) else None
     return out
 

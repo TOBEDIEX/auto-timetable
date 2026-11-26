@@ -555,3 +555,22 @@ body.reviewing #sum,body.reviewing #subnav,body.reviewing #notice,body.reviewing
 .linkbtn:focus-visible{outline:2px solid var(--brand);border-radius:4px}
 #fd_table tr.focus td.v,#fd_table tr.focus td.rn{background:var(--gold-soft);box-shadow:inset 0 0 0 2px var(--gold)}
 @media (min-width:641px){.filerow>:nth-child(3){grid-column:2/4}.filerow>:nth-child(4){grid-column:4;grid-row:1}}
+
+/* ---------- "what did the assistant read" ---------- */
+details.why{margin-top:10px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--paper);padding:0 12px}
+details.why>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;color:var(--brand-ink);list-style:none}
+details.why>summary::-webkit-details-marker{display:none}
+details.why>summary::after{content:"▾";margin-left:8px}details.why[open]>summary::after{content:"▴"}
+details.why h5{margin:12px 0 4px;font:600 15px var(--display)}details.why h5 small{font-weight:400;color:var(--ink2)}
+details.why ul,details.why ol{margin:4px 0 8px 20px;padding:0;font-size:15px;line-height:1.55}
+.whymsg{margin:4px 0;font-size:17px;line-height:1.9;overflow-wrap:anywhere}.whyleg{margin:2px 0 6px;font-size:13px}
+details.why mark{border-radius:6px;padding:1px 6px;color:var(--ink);background:var(--mist)}
+details.why mark.k-teacher,details.why mark.k-group,details.why mark.k-room,details.why mark.k-subject{background:var(--h1b)}
+details.why mark.k-name_unknown{background:var(--bad-soft);text-decoration:wavy underline var(--bad)}
+details.why mark.k-day,details.why mark.k-daypart{background:var(--h0b)}
+details.why mark.k-time,details.why mark.k-period{background:var(--h2b)}
+details.why mark.k-number,details.why mark.k-unit{background:var(--h4b)}
+details.why mark.k-verb{background:var(--h3b)}
+details.why mark.k-unused{background:transparent;border:1px dashed var(--ink2);color:var(--ink2)}
+h5.tiph{color:var(--gold-ink)}
+details.why{white-space:normal}
