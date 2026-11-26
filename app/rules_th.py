@@ -16,12 +16,12 @@ from .model import DAY_NAMES, Problem
 _DAY = r"(จันทร์|อังคาร|พุธ|พฤหัสบดี|พฤหัส|ศุกร์|เสาร์|อาทิตย์)"
 _DAY_IDX = {"จันทร์": 0, "อังคาร": 1, "พุธ": 2, "พฤหัสบดี": 3, "พฤหัส": 3, "ศุกร์": 4, "เสาร์": 5, "อาทิตย์": 6}
 _ALL_DAYS = r"ทุกวัน|ทั้งสัปดาห์|ทั้งอาทิตย์|ตลอดสัปดาห์|ทุกๆวัน"
-KW_UNAVAIL = r"ไม่ว่าง|ไม่สะดวก|ติดธุระ|ไม่มา|ลา(?:ป่วย|กิจ|พักร้อน)?(?![ก-ฮ])|ไปอบรม|ไปราชการ|ไปสัมมนา|ว่างไม่ได้"
+KW_UNAVAIL = r"ไม่ว่าง|ต้องการเวลาว่าง|อยากได้เวลาว่าง|ขอเวลาว่าง|ขอว่าง|ไม่สะดวก|ติดธุระ|ไม่มา|ลา(?:ป่วย|กิจ|พักร้อน)?(?![ก-ฮ])|ไปอบรม|ไปราชการ|ไปสัมมนา|ว่างไม่ได้"
 KW_LEAVE = r"ลา(?:ป่วย|กิจ|พักร้อน)?(?![ก-ฮ])|ไปอบรม|ไปราชการ|ไปสัมมนา|ไม่มา"
 KW_CLOSE = r"ปิด|ใช้ไม่ได้|ซ่อม|เสีย|งดใช้|ไม่เปิด"
 KW_BLOCK = r"ปิด|ห้ามจัด|ไม่จัด|ไม่ให้จัด|งดเรียน|ไม่เรียน|หยุดเรียน|เลิกไม่เกิน|ห้ามเรียน|ห้ามมี|ไม่อยากให้มี|ไม่ต้องการให้มี|ไม่ให้มี|อย่าให้มี|ไม่ต้องมี"
 KW_FORBID = r"ไม่จัด|ห้ามจัด|ไม่ให้จัด|ไม่ให้เรียน|ห้ามเรียน|ห้ามอยู่|ไม่เรียน"
-KW_PIN = r"ล็อก|ล็อค|กำหนดให้เรียน|กำหนดให้เริ่ม|ให้เริ่มเรียน|ให้เรียน|ย้าย(?:วิชา)?.{0,40}?ไป(?:เรียน)?|เรียน.{0,15}เสมอ"
+KW_PIN = r"ล็อก|ล็อค|กำหนดให้เรียน|กำหนดให้เริ่ม|ให้เริ่มเรียน|ต้องเรียน|ให้เรียน|ย้าย(?:วิชา)?.{0,40}?ไป(?:เรียน)?|เรียน.{0,15}เสมอ"
 TITLE = r"(?:ครู|อาจารย์|อ\.)"
 
 
@@ -182,7 +182,7 @@ def _clauses(text: str) -> list[str]:
     return [x.strip() for x in parts if x and x.strip()]
 
 
-_FREE = r"(?<!ไม่)ว่าง(?!ไม่ได้)"   # "ว่าง" = free, but not the "ว่าง" inside "ไม่ว่าง"
+_FREE = r"(?<!ไม่)(?<!เวลา)(?<!ต้องการ)(?<!อยากได้)(?<!อยาก)(?<!ขอ)ว่าง(?!ไม่ได้)"   # "ว่าง" = free, but not the "ว่าง" inside "ไม่ว่าง"
 _FREE_ONLY = r"(?<!ไม่)ว่าง\s*(?:เฉพาะ|แค่|เพียง)"
 
 
@@ -193,6 +193,16 @@ def _free_days(c: str) -> list[str]:
         for d in parse_days(m.group(1)) or []:
             if d != "ทุกวัน" and d not in out:
                 out.append(d)
+    return out
+
+
+def _day_time_pairs(c: str, cfg) -> list[tuple[str, dict]]:
+    """'วันจันทร์ 08.00-12.00 น. และวันศุกร์ 13.00-16.00 น.' -> [("จันทร์", {from,to}), ("ศุกร์", {from,to})]: each day with its own hours."""
+    out = []
+    for m in re.finditer(r"(?:วัน)?" + _DAY + r"\s*(?:เวลา\s*)?(\d{1,2}[:.]\d{2})\s*(?:น\.?)?\s*(?:-|–|ถึง|จนถึง)\s*(\d{1,2}[:.]\d{2})", c):
+        per = parse_periods(f"{m.group(2)}-{m.group(3)}", cfg)
+        if per:
+            out.append((DAY_NAMES[_DAY_IDX[m.group(1)]], per))
     return out
 
 
@@ -320,6 +330,10 @@ def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str
                 actions.append({"action": "teacher_unavailable", "teacher": teachers[0][0], "days": others})
             else:
                 need = need or "ว่างเฉพาะวันไหนครับ (เช่น ว่างเฉพาะวันจันทร์)"
+            continue
+        if teachers and re.search(KW_UNAVAIL, c) and len(_day_time_pairs(c, cfg)) >= 2:   # a different time range for each day
+            for day, per in _day_time_pairs(c, cfg):
+                actions.append({"action": "teacher_unavailable", "teacher": teachers[0][0], "days": [day], **per})
             continue
         if teachers and re.search(KW_UNAVAIL, c):
             leave = bool(re.search(KW_LEAVE, c))

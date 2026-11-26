@@ -290,7 +290,23 @@ day(s) (do not assume every day). Remember what the user already told you in thi
 Convert times to period numbers yourself with the period table, do not ask the user for periods: "ช่วงเช้า" = the periods before the lunch
 break, "ช่วงบ่าย" = the periods after it, "9 โมง" = the period that starts at 09:00. Ask one question at a time.
 For a question about the data or results, answer directly from the facts (type "answer"); do not ask a question back unless the
-question itself is unclear. If the facts do not contain the answer, say so."""
+question itself is unclear. If the facts do not contain the answer, say so.
+ALWAYS ENFORCED by the system (nothing to set; reply type "answer" that it is already guaranteed and can be checked in the tab สรุปผล):
+a group never has two subjects at the same time; a teacher never teaches two subjects or two groups at the same time; a room never hosts
+two subjects at the same time; the lunch break is never used; a subject only uses a room of its own type; a teacher only teaches subjects
+he/she is allowed to teach; days start at the first period of the timetable.
+ALREADY OPTIMISED (type "answer": the system already tries, nothing to set): finishing late, gaps in the day of students and teachers,
+keeping the periods of one subject together in a block.
+NOT SUPPORTED (reply type "answer": say plainly that this cannot be set in chat yet and name the closest supported action; NEVER turn it
+into a different action): a MINIMUM of teaching hours; an hours range for a role such as หัวหน้า; teachers chosen by department, role or
+advisor; teaching on every day; equalising hours between teachers; the same teacher for every group of a subject.
+A wish that is only "if possible" / "ควร": if the system already optimises it (see ALREADY OPTIMISED, e.g. students should not study after
+17:00) answer that it already tries and that "ปิดคาบหลัง 17:00 ทุกกลุ่ม" would make it strict; otherwise propose the closest action and say in
+the text that every action here is a strict rule, not a preference.
+The lunch break (the period marked พักกลางวัน in the period table) is already free for everybody: never emit an action for it.
+"I want free time on <day> <hours>" (ต้องการเวลาว่าง) means the teacher does NOT teach then: teacher_unavailable; one action per day when the hours differ.
+Direction matters: "อย่างน้อย / ขั้นต่ำ / ไม่น้อยกว่า" means a MINIMUM, which is not supported: never answer it with teacher_max_per_day or
+teacher_max_per_week."""
 
 MAX_HISTORY = 12
 MAX_ASKS = 3  # after this many questions in a row the model must stop asking
@@ -429,6 +445,36 @@ def _second_opinion(prob: Problem, actions: list[dict], texts: list[str]) -> Non
                              "ตัวแปลงแบบกฎอ่านข้อความนี้ต่างจากโมเดล คือ “" + theirs[0].get("text", "") + "”").strip()
 
 
+MIN_WORDS = r"อย่างน้อย|ขั้นต่ำ|ไม่น้อยกว่า|ต้องไม่ต่ำกว่า|อย่างต่ำ"
+SOFT_WORDS = r"ถ้าเป็นไปได้|ถ้าได้|ถ้าสะดวก|ควร(?!ปรึกษา)|น่าจะ|พยายาม|หากเป็นไปได้"
+
+
+def _semantic_guard(prob: Problem, actions: list[dict], rejected: list[dict], blob: str) -> list[dict]:
+    """Checks on MEANING that names and days cannot catch.
+    - The user said 'at least' (a minimum) but the model proposed a cap ('at most'): the opposite rule is dropped.
+    - Two proposals that pin the same subject at different times: the later one would silently replace the first, so only
+      the first is kept.
+    - The user said 'if possible' but every action here is a strict rule: warn that it is stricter than asked."""
+    kept, seen_pin = [], {}
+    for a in actions:
+        if re.search(MIN_WORDS, blob) and a.get("action") in ("teacher_max_per_week", "teacher_max_per_day"):
+            rejected.append({"error": "ข้อความบอก “อย่างน้อย” (ขั้นต่ำ) แต่ผมแปลงเป็น “ไม่เกิน” (เพดาน) ซึ่งความหมายตรงข้ามกัน จึงไม่เสนอ · ระบบยังไม่มีเงื่อนไข “ขั้นต่ำชั่วโมงสอน”", "raw": a})
+            continue
+        if a.get("action") == "subject_pin":
+            key = tuple(a.get("course_ids") or ())
+            if key in seen_pin:
+                rejected.append({"error": f"ล็อกวิชาเดียวกันซ้ำสองเวลา ({seen_pin[key]} และ {a.get('day')} คาบ {a.get('period')}) ใช้ได้แค่เวลาเริ่มเดียว จึงเก็บอันแรกไว้", "raw": a})
+                continue
+            seen_pin[key] = f"{a.get('day')} คาบ {a.get('period')}"
+        kept.append(a)
+    if re.search(SOFT_WORDS, blob):
+        for a in kept:
+            if a.get("action") in ("block_time", "teacher_unavailable", "group_unavailable", "room_unavailable", "subject_forbid", "subject_pin"):
+                note = "ข้อความบอก “ถ้าเป็นไปได้/ควร” (ไม่บังคับ) แต่ระบบตั้งเป็นข้อบังคับเด็ดขาด ถ้าเวลานี้ทำให้จัดไม่ครบ ผลจะไม่ครบ"
+                a["warn"] = (a.get("warn", "") + "; " if a.get("warn") else "ตรวจก่อนยืนยัน: ") + note
+    return kept
+
+
 def _ground(prob: Problem, actions: list[dict], texts: list[str]) -> list[dict]:
     """The model's proposal is checked against what the user actually typed. A person, class, room, subject or day that
     does not appear in the messages gets a warning and is left unticked on the confirm screen: the model may have misread
@@ -562,6 +608,10 @@ def chat(prob: Problem, messages, facts: Optional[list[str]] = None) -> dict:
             text = "ผมเสนอเงื่อนไขดังนี้"
         if typ == "propose" and actions:
             user_texts = [m["content"] for m in hist if m["role"] == "user"][-6:]
+            actions = _semantic_guard(prob, actions, rejected, " ".join(user_texts))
+            if not actions:
+                typ = "answer"
+                text = "ผมยังตั้งเงื่อนไขนี้ให้ไม่ได้ (ดูเหตุผลด้านล่าง) " + text[:200]
             _ground(prob, actions, user_texts)
             text += _skipped_note(_uncovered_lines(prob, actions, hist[-1]["content"]))
         if not text:

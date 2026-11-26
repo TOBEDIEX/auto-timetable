@@ -296,3 +296,49 @@ def test_chat_endpoint_returns_the_explanation():
     assert r.status_code == 200
     ex = r.json()["explain"]
     assert ex and ex["spans"] and ex["steps"] and ex["message"] == "ครูวิชัยไม่ว่างวันศุกร์"
+
+
+# ---------------------------------------------------------------- the competition's own 18 conditions, typed to the real model
+def test_minimum_hours_is_never_turned_into_a_maximum(monkeypatch, prob):
+    a = next(iter(prob.teachers.values())).name
+    r = '{"type":"propose","text":"x","actions":[{"action":"teacher_max_per_week","teacher":"%s","value":18}]}' % a
+    out = _chat_with(monkeypatch, prob, r, [{"role": "user", "content": f"{a}ต้องสอนอย่างน้อย 18 ชั่วโมง"}])
+    assert out["actions"] == [] and any("ตรงข้าม" in x["error"] for x in out["rejected"]), out
+
+
+def test_two_pins_of_one_subject_keep_only_the_first(monkeypatch, prob):
+    sub = next(iter(prob.courses.values()))
+    g = prob.groups[sub.group_id].id
+    r = ('{"type":"propose","text":"x","actions":[{"action":"subject_pin","subject":"%s","group":"%s","day":"พุธ","period":8},'
+         '{"action":"subject_pin","subject":"%s","group":"%s","day":"พุธ","period":9}]}') % (sub.id, g, sub.id, g)
+    out = _chat_with(monkeypatch, prob, r, [{"role": "user", "content": f"วิชา{sub.subject} กลุ่ม {prob.groups[g].name} ต้องเรียนวันพุธ 15.00-17.00"}])
+    pins = [x for x in out["actions"] if x["action"] == "subject_pin"]
+    assert len(pins) == 1 and pins[0]["period"] == 8 and any("ซ้ำ" in x["error"] for x in out["rejected"]), out
+
+
+def test_if_possible_is_flagged_when_it_becomes_a_strict_rule(monkeypatch, prob):
+    r = '{"type":"propose","text":"x","actions":[{"action":"block_time","days":["ทุกวัน"],"from":10,"to":12}]}'
+    out = _chat_with(monkeypatch, prob, r, [{"role": "user", "content": "ถ้าเป็นไปได้ นักเรียนไม่ควรเรียนเกิน 17.00 น."}])
+    assert "ไม่บังคับ" in out["actions"][0].get("warn", ""), out["actions"][0]
+
+
+def test_rules_read_must_study_on_a_day_and_time_as_a_pin(prob):
+    sub = next(iter(prob.courses.values()))
+    acts, _ = rules_th.parse(prob, f"คาบเรียนวิชา{sub.subject} ต้องเรียน วันพุธ เวลา 15.00 – 17.00 น.")
+    assert acts and acts[0]["action"] == "subject_pin" and acts[0]["day"] == "พุธ" and acts[0]["period"] == 8, acts
+
+
+def test_free_time_wish_with_a_different_range_for_each_day(prob):
+    t = next(iter(prob.teachers.values())).name
+    acts, _ = rules_th.parse(prob, f"ถ้าเป็นไปได้ {t}ต้องการเวลาว่าง วันจันทร์ 08.00-12.00 น. และวันศุกร์ 13.00-16.00 น.")
+    got = [(a["days"][0], a["from"], a["to"]) for a in acts if a["action"] == "teacher_unavailable"]
+    assert got == [("จันทร์", 1, 4), ("ศุกร์", 6, 8)], acts
+
+
+def test_wanting_free_time_is_not_read_as_being_free_when_the_model_closes_it(monkeypatch, prob):
+    t = next(iter(prob.teachers.values())).name
+    r = ('{"type":"propose","text":"x","actions":[{"action":"teacher_unavailable","teacher":"%s","days":["จันทร์"],"from":1,"to":4},'
+         '{"action":"teacher_unavailable","teacher":"%s","days":["ศุกร์"],"from":6,"to":8}]}') % (t, t)
+    out = _chat_with(monkeypatch, prob, r, [{"role": "user", "content": f"{t}ต้องการเวลาว่าง วันจันทร์ 08.00-12.00 น. และวันศุกร์ 13.00-16.00 น."}])
+    assert out["actions"] and not any("ผู้ใช้บอกว่าว่าง" in (x.get("warn") or "") for x in out["actions"]), [x.get("warn") for x in out["actions"]]
+    assert not any("กฎอ่านข้อความนี้ต่าง" in (x.get("warn") or "") for x in out["actions"])    # the rules read the same two ranges
