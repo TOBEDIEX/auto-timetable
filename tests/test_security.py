@@ -63,7 +63,7 @@ def test_me_reports_insecure_only_to_admin():
 def test_run_sh_keeps_a_port_given_by_the_caller():
     import pathlib
     s = pathlib.Path(__file__).resolve().parents[1].joinpath("run.sh").read_text()
-    assert s.index('CALLER_PORT="${PORT:-}"') < s.index(". ./.env") < s.index('PORT="$CALLER_PORT"')
+    assert s.index('CALLER_PORT="${PORT:-}"') < s.index("done < .env") < s.index('PORT="$CALLER_PORT"')
 
 
 def test_login_page_lists_only_the_published_default_accounts_that_are_still_in_use():
