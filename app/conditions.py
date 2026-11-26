@@ -25,7 +25,7 @@ from .model import DAY_NAMES, DAY_SHORT, Placement, Problem
 FACT_KINDS = ("teacher_role", "group_advisor", "room_type", "subject_type")
 RULE_KINDS = ("teacher_hours", "teacher_every_day", "subject_advisor_only", "subject_joint")
 # Wishes ("ถ้าเป็นไปได้"): the solver tries to honour them but never at the price of an unplaced class or a broken hard rule.
-SOFT_KINDS = ("teacher_avoid", "soft_end")
+SOFT_KINDS = ("teacher_avoid", "soft_end", "teachers_even", "subject_same_teacher")
 NEW_KINDS = FACT_KINDS + RULE_KINDS + SOFT_KINDS
 KINDS = ("teacher_unavailable", "teacher_max_per_day", "teacher_max_per_week", "teacher_replace",
          "group_unavailable", "room_unavailable", "block_time",
@@ -367,6 +367,30 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         rng = f"{lo}–{hi}" if lo is not None and hi is not None else (f"อย่างน้อย {lo}" if lo is not None else f"ไม่เกิน {hi}")
         return {"action": kind, "teachers": ids, "who_label": label, "min": lo, "max": hi, "key": f"{kind}:{','.join(ids)}",
                 "text": f"{label} สอน {rng} ชั่วโมง/สัปดาห์ (1 ชั่วโมง = 1 คาบ)"}, ""
+    if kind == "teachers_even":
+        ts, label, err = select_teachers(prob, a.get("who") or {k: a[k] for k in ("teacher", "teachers", "role", "dept", "all") if k in a} or {"all": True})
+        if err:
+            return None, err
+        if len(ts) < 2:
+            return None, "ชั่วโมงสอนใกล้เคียงกันต้องมีครูอย่างน้อย 2 คน"
+        ids = sorted(t.id for t in ts)
+        return {"action": kind, "teachers": ids, "who_label": label, "soft": True, "key": "teachers_even",
+                "text": f"{label} ({len(ids)} คน) ให้ชั่วโมงสอนต่อสัปดาห์ใกล้เคียงกัน (ถ้าเป็นไปได้ ข้อจำกัดชั่วโมงสอนยังมาก่อน)"}, ""
+    if kind == "subject_same_teacher":
+        if a.get("subject") in (None, "") and not a.get("course_ids"):
+            cs = list(prob.courses.values())
+        else:
+            cs, err = _need_courses(prob, a, single=False)
+            if err:
+                return None, err
+        keys = {c.code or c.subject for c in cs}
+        multi = [k for k in keys if sum(1 for c in cs if (c.code or c.subject) == k) > 1]
+        if not multi:
+            return None, "ไม่มีวิชาไหนที่เปิดสอนหลายกลุ่มเรียน จึงไม่มีอะไรให้ใช้ครูคนเดียวกัน"
+        ids = sorted(c.id for c in cs if (c.code or c.subject) in multi)
+        what = "ทุกวิชา" if len(multi) == len(keys) and a.get("subject") in (None, "") else f"วิชา {_course_label(prob, [c for c in cs if c.id in ids])}"
+        return {"action": kind, "course_ids": ids, "soft": True, "key": f"{kind}:{ids[0]}:{len(ids)}",
+                "text": f"{what} ที่เปิดหลายกลุ่ม ให้ใช้ครูคนเดียวกัน (ถ้าเป็นไปได้ ไม่ใช่ข้อบังคับ)"}, ""
     if kind == "teacher_avoid":
         ts, label, err = select_teachers(prob, a.get("who") or {k: a[k] for k in ("teacher", "teachers", "role", "dept", "all") if k in a})
         if err:
@@ -469,6 +493,18 @@ def _apply_new(prob: Problem, c: dict, rec: dict) -> Optional[dict]:
             return None
         for i in c["course_ids"]:
             prob.courses[i].joint = c["tag"]
+    elif kind == "teachers_even":
+        rec["changes"] = [[t.id, t.even] for t in prob.teachers.values()]   # one even-group at a time: a newer one replaces it
+        if {t.id for t in prob.teachers.values() if t.even} == set(c["teachers"]):
+            return None
+        for t in prob.teachers.values():
+            t.even = t.id in c["teachers"]
+    elif kind == "subject_same_teacher":
+        rec["changes"] = [[i, prob.courses[i].same_teacher] for i in c["course_ids"]]
+        if all(v for _, v in rec["changes"]):
+            return None
+        for i in c["course_ids"]:
+            prob.courses[i].same_teacher = True
     elif kind == "soft_end":
         if cfg.soft_end == c["period"] - 1:
             return None
@@ -516,6 +552,10 @@ def _revert_new(prob: Problem, rec: dict) -> None:
             prob.courses[ch[0]].joint = ch[1]
         elif kind == "teacher_every_day" and ch[0] in prob.teachers:
             prob.teachers[ch[0]].every_day = ch[1]
+        elif kind == "teachers_even" and ch[0] in prob.teachers:
+            prob.teachers[ch[0]].even = ch[1]
+        elif kind == "subject_same_teacher" and ch[0] in prob.courses:
+            prob.courses[ch[0]].same_teacher = ch[1]
         elif kind == "soft_end":
             prob.config.soft_end = ch[0]
         elif kind == "teacher_avoid" and ch[0] in prob.teachers:
@@ -538,6 +578,8 @@ def _impact_new(prob: Problem, placements: list[Placement], a: dict) -> list[Pla
             if (a["max"] is not None and n > a["max"]) or (a["min"] is not None and n < a["min"]):
                 out += by_t.get(i, [])
         return out
+    if kind in ("teachers_even", "subject_same_teacher"):
+        return []   # decided when teachers are assigned: it moves no block of the current timetable until the next run
     if kind == "soft_end":
         return [pl for pl in placements if pl.start + pl.length > a["period"] - 1]
     if kind == "teacher_avoid":

@@ -88,6 +88,7 @@ class Teacher:
     min_per_week: Optional[int] = None  # at least this many periods a week (a condition)
     every_day: bool = False  # must teach on every day (a condition)
     avoid: set = field(default_factory=set)  # {(day, period)} the teacher would rather not teach (soft: "ถ้าเป็นไปได้")
+    even: bool = False  # in the group whose weekly hours should be close to each other (soft)
 
 
 @dataclass
@@ -135,6 +136,7 @@ class Course:
     forbid: set = field(default_factory=set)  # {(day, period)} this course must not use
     advisor_only: bool = False  # only an advisor of the group may teach it (a condition)
     joint: str = ""  # same tag = a joint class: these courses (one per group) meet at the same time, in one shared room
+    same_teacher: bool = False  # the same subject of every group should have one teacher (soft)
 
 
 @dataclass
@@ -227,7 +229,7 @@ class Problem:
             "source_format": self.source_format,
             "teachers": [{"id": t.id, "name": t.name, "max_per_day": t.max_per_day, "unavailable": slots(t.unavailable),
                           "max_per_week": t.max_per_week, "dept": t.dept, "role": t.role, "min_per_week": t.min_per_week,
-                          "every_day": t.every_day, "avoid": slots(t.avoid)} for t in self.teachers.values()],
+                          "every_day": t.every_day, "avoid": slots(t.avoid), "even": t.even} for t in self.teachers.values()],
             "rooms": [{"id": r.id, "name": r.name, "capacity": r.capacity, "type": r.type,
                        "unavailable": slots(r.unavailable), "dept": r.dept} for r in self.rooms.values()],
             "groups": [{"id": g.id, "name": g.name, "size": g.size, "relax_to": g.relax_to,
@@ -235,7 +237,7 @@ class Problem:
             "courses": [{"id": c.id, "subject": c.subject, "group_id": c.group_id, "teacher_id": c.teacher_id,
                          "periods": c.periods, "room_type": c.room_type, "block": c.block, "code": c.code,
                          "candidates": list(c.candidates), "auto_teacher": c.auto_teacher,
-                         "pin": list(c.pin) if c.pin else None, "forbid": slots(c.forbid), "advisor_only": c.advisor_only, "joint": c.joint} for c in self.courses.values()],
+                         "pin": list(c.pin) if c.pin else None, "forbid": slots(c.forbid), "advisor_only": c.advisor_only, "joint": c.joint, "same_teacher": c.same_teacher} for c in self.courses.values()],
             "students": [{"id": s.id, "name": s.name, "group_id": s.group_id} for s in self.students.values()],
             "weights_hint": self.weights_hint, "notes": self.notes, "skipped": self.skipped,
         }
@@ -254,7 +256,7 @@ class Problem:
         p.source_format = d.get("source_format", "")
         for t in d.get("teachers", []):
             p.teachers[t["id"]] = Teacher(t["id"], t["name"], t.get("max_per_day", 6), sl(t.get("unavailable")), 0,
-                                          t.get("max_per_week"), t.get("dept", ""), t.get("role", ""), t.get("min_per_week"), bool(t.get("every_day")), sl(t.get("avoid")))
+                                          t.get("max_per_week"), t.get("dept", ""), t.get("role", ""), t.get("min_per_week"), bool(t.get("every_day")), sl(t.get("avoid")), bool(t.get("even")))
         for r in d.get("rooms", []):
             p.rooms[r["id"]] = Room(r["id"], r["name"], r["capacity"], r.get("type", "ทั่วไป"), 0, sl(r.get("unavailable")), r.get("dept", ""))
         for g in d.get("groups", []):
@@ -264,7 +266,7 @@ class Problem:
             p.courses[x["id"]] = Course(x["id"], x["subject"], x["group_id"], x["teacher_id"], x["periods"],
                                         x.get("room_type", "ทั่วไป"), x.get("block", 1), 0, x.get("code", ""),
                                         list(x.get("candidates", [])), x.get("auto_teacher", False),
-                                        tuple(x["pin"]) if x.get("pin") else None, sl(x.get("forbid")), bool(x.get("advisor_only")), x.get("joint", ""))
+                                        tuple(x["pin"]) if x.get("pin") else None, sl(x.get("forbid")), bool(x.get("advisor_only")), x.get("joint", ""), bool(x.get("same_teacher")))
         for s in d.get("students", []):
             p.students[s["id"]] = Student(s["id"], s["name"], s["group_id"])
         p.weights_hint = dict(d.get("weights_hint", {}))

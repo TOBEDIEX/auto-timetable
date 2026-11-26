@@ -144,7 +144,7 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
     if any(c.candidates and (not c.teacher_id or c.auto_teacher) for c in prob.courses.values()):
         from .assign import assign_teachers
         before = {c.id: c.teacher_id for c in prob.courses.values()}
-        st = assign_teachers(prob, seed=int(seed) % 1000, time_limit=min(10.0, max(3.0, time_limit / 4)))
+        st = assign_teachers(prob, seed=int(seed) % 1000, time_limit=min(10.0, max(3.0, time_limit / 4)), deterministic=deterministic)
         moved = sum(1 for c in prob.courses.values() if before.get(c.id) != c.teacher_id)
         if moved or st.get("overloaded"):
             run.trace.append({"step": "plan", "text": f"เงื่อนไขที่เพิ่มเข้ามาทำให้ต้องเลือกครูสอนใหม่: เปลี่ยนครูผู้สอน {moved} วิชา" + (f" (ครู {st['overloaded']} คนยังสอนเกินที่กำหนด)" if st.get("overloaded") else ""), "t": round(time.time() - t0, 1)})

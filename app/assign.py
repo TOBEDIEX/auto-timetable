@@ -15,6 +15,12 @@ from ortools.sat.python import cp_model
 from .model import Problem
 
 
+# Wishes at the assignment level. Above 400 x (courses that must change teacher) so the wish can win over staying put, below
+# `under` (20000 per missing period) and `over` (100000 per extra period) so a minimum or a cap always comes first.
+EVEN_W = 15000   # per hour between the busiest and the least busy teacher of the group
+SAME_W = 3000    # per extra teacher a subject needs beyond one
+
+
 def _free_runs(prob: Problem, t) -> list[list[int]]:
     """Per day, the lengths of maximal runs of consecutive periods the teacher could teach in."""
     cfg = prob.config
@@ -63,7 +69,7 @@ def _lengths(c) -> dict:
     return out
 
 
-def assign_teachers(prob: Problem, seed: int = 0, time_limit: float = 20.0) -> dict:
+def assign_teachers(prob: Problem, seed: int = 0, time_limit: float = 20.0, deterministic: bool = False) -> dict:
     free = [c for c in prob.courses.values() if c.candidates and (not c.teacher_id or c.auto_teacher)]
     stats = {"free": len(free), "assigned": 0, "overloaded": 0, "max_util": 0, "status": "NONE", "seconds": 0.0}
     if not free:
@@ -144,13 +150,44 @@ def assign_teachers(prob: Problem, seed: int = 0, time_limit: float = 20.0) -> d
     peak = m.new_int_var(0, 5000, "peak")
     for u in util_vars:
         m.add(peak >= u)
-    m.minimize(100000 * sum(over_terms) + 20000 * sum(under_terms) + 400 * sum(change_terms) + 1000 * peak + sum(util_vars))
+    wish_terms = []
+    even_ids = [tid for tid, t in prob.teachers.items() if t.even]
+    if len(even_ids) >= 2:   # wish: the weekly hours of these teachers are close to each other
+        loads = []
+        for tid in even_ids:
+            mine = per_teacher.get(tid, [])
+            loads.append(sum(c.periods * v for c, v, _ in mine) + fixed_load.get(tid, 0))
+        hi, lo_ = m.new_int_var(0, 10000, "even_hi"), m.new_int_var(0, 10000, "even_lo")
+        for ld in loads:
+            m.add(hi >= ld)
+            m.add(lo_ <= ld)
+        wish_terms.append(EVEN_W * (hi - lo_))
+    by_subject = defaultdict(list)
+    for c in prob.courses.values():
+        if c.same_teacher:
+            by_subject[c.code or c.subject].append(c)
+    for key, cs in by_subject.items():   # wish: one teacher for the same subject in every group
+        if len(cs) < 2:
+            continue
+        used = {}
+        for c in cs:
+            if c.id in free_ids and any((c.id, tid) in w for tid in prob.teachers):
+                for tid in prob.teachers:
+                    if (c.id, tid) in w:
+                        u = used.setdefault(tid, m.new_bool_var(f"su_{key}_{tid}"))
+                        m.add(u >= w[(c.id, tid)])
+            elif c.teacher_id in prob.teachers:
+                used[c.teacher_id] = 1
+        if len(used) > 1:
+            wish_terms.append(SAME_W * (sum(used.values()) - 1))
+    peak_w = 100 if wish_terms else 1000   # the engine's own "keep utilisation low" taste gives way to what the admin asked for
+    m.minimize(100000 * sum(over_terms) + 20000 * sum(under_terms) + 400 * sum(change_terms) + peak_w * peak + sum(util_vars) + sum(wish_terms))
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = max(3.0, float(time_limit))
     solver.parameters.relative_gap_limit = 0.05  # an even-enough load is good enough; do not burn the whole budget
     solver.parameters.random_seed = int(seed)
-    solver.parameters.num_workers = 4
+    solver.parameters.num_workers = 1 if deterministic else 4
     status = solver.solve(m)
     stats["status"] = solver.status_name(status)
     if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):

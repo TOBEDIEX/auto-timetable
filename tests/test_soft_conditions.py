@@ -113,3 +113,54 @@ def test_soft_end_gathers_the_unavoidable_late_classes_into_the_fewest_days_also
     for r in (direct, stable):
         assert r.verification["ok"] and r.metrics["placed_periods"] == 42
         assert _late_days(prob, r) == 1                       # the proven minimum (rubric #9 says "ขั้นต่ำที่เลี่ยงไม่ได้")
+
+
+# ---------------------------------------------------------------- assignment-level wishes (even hours, one teacher per subject)
+def _loads(prob, run):
+    from collections import defaultdict
+    load = defaultdict(int)
+    for p in run.placements:
+        load[prob.courses[p.course_id].teacher_id] += p.length
+    return load
+
+
+def _multi_teacher_subjects(prob):
+    from collections import defaultdict
+    by = defaultdict(set)
+    for c in prob.courses.values():
+        by[c.code or c.subject].add(c.teacher_id)
+    return {k for k, v in by.items() if len(v) > 1}
+
+
+def test_even_hours_wish_evens_the_department_but_the_head_cap_still_wins(prob):
+    first = run_agent(prob, "cpsat", 7, 8, deterministic=True)
+    dept = ("T01", "T02", "T03")
+    spread = lambda r: max(_loads(prob, r)[t] for t in dept) - min(_loads(prob, r)[t] for t in dept)
+    a, err = conditions.validate(prob, {"action": "teachers_even", "who": {"dept": "คอมพิวเตอร์"}})
+    assert a and a["soft"] and a["teachers"] == list(dept), err
+    _apply(prob, a)
+    second = run_agent(prob, "cpsat", 7, 8, deterministic=True, keep=list(first.placements))
+    assert second.verification["ok"] and second.metrics["placed_periods"] == 102
+    assert spread(second) <= spread(first)
+    assert spread(second) <= 6                              # 84 periods among three: 24 (head cap) + 30 + 30 is the best possible
+    assert _loads(prob, second)["T01"] <= 24                # the head's maximum (a rule) is never given up for a wish
+
+
+def test_one_teacher_per_subject_wish_reduces_split_subjects_without_breaking_rules(prob):
+    first = run_agent(prob, "cpsat", 7, 8, deterministic=True)
+    before = _multi_teacher_subjects(prob)
+    a, err = conditions.validate(prob, {"action": "subject_same_teacher"})
+    assert a and a["soft"], err
+    _apply(prob, a)
+    second = run_agent(prob, "cpsat", 7, 8, deterministic=True, keep=list(first.placements))
+    after = _multi_teacher_subjects(prob)
+    assert second.verification["ok"] and second.metrics["placed_periods"] == 102
+    assert len(after) < len(before)
+    assert "S11" in after                                   # joint scouts need different teachers: a hard rule beats the wish
+    assert _loads(prob, second)["T01"] <= 24
+
+
+def test_soft_kinds_do_not_flag_wrong_when_nothing_to_do(prob):
+    assert conditions.validate(prob, {"action": "teachers_even", "teacher": "T01"})[0] is None      # one teacher is nothing to even out
+    one = _fixture_problem()
+    assert conditions.validate(one, {"action": "subject_same_teacher"})[0] is None                  # one group: no subject is split
