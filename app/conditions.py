@@ -280,16 +280,29 @@ def select_teachers(prob: Problem, who) -> tuple[list, str, str]:
 
 
 def _period_at_or_after(cfg, text) -> Optional[int]:
-    """'17:00' / '17.00' / '5 โมงเย็น' -> the first 0-based period that starts at or after that time."""
-    m = re.search(r"(\d{1,2})\s*(?:[:.]\s*(\d{2}))?", str(text or ""))
-    if not m:
+    """'17:00' / '17.00' / '5 โมงเย็น' -> the first 0-based period that starts at or after that time (None when unreadable or before noon)."""
+    from . import rules_th   # imported here: rules_th imports this module's neighbours at load time
+    clocks = rules_th._clock(str(text or ""))
+    if not clocks:
         return None
-    t = int(m.group(1)) * 60 + int(m.group(2) or 0)
+    t = clocks[-1][1]
+    if t < 12 * 60:   # "ไม่เกิน 5" cannot mean 05:00 for a college day: no wish before lunch is accepted here (use block_time for a real closing)
+        return None
     for p in range(cfg.periods):
         h, mi = (int(x) for x in cfg.time_of(p).split(":")[:2])
         if h * 60 + mi >= t and not cfg.is_break(p):
             return p
     return None
+
+
+def _snap_type(prob: Problem, t: str) -> str:
+    """The model may write 'คอมพิวเตอร์' where the data says 'ห้องคอมพิวเตอร์': use the existing type when exactly one contains (or is contained by) the name."""
+    have = {x for x in [r.type for r in prob.rooms.values()] + [c.room_type for c in prob.courses.values()] if x}
+    if t in have or not t:
+        return t
+    key = _fz(t)
+    hits = [x for x in have if key and (key in _fz(x) or _fz(x) in key)]
+    return hits[0] if len(hits) == 1 else t
 
 
 def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
@@ -327,7 +340,7 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         return {"action": kind, "group": g.id, "teachers": [t.id for t in ts], "key": f"{kind}:{g.id}", "text": f"ครูที่ปรึกษากลุ่ม {g.name}: {_names(ts)}"}, ""
     if kind == "room_type":
         rooms = [find_room(prob, r) for r in _refs(a, "rooms", "room")]
-        t = str(a.get("type") or "").strip()[:40]
+        t = _snap_type(prob, str(a.get("type") or "").strip()[:40])
         if not rooms or any(r is None for r in rooms):
             return None, "ไม่พบห้องที่ระบุ"
         if not t:
@@ -336,7 +349,7 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         return {"action": kind, "rooms": ids, "type": t, "key": f"{kind}:{','.join(ids)}", "text": f"{', '.join(_room_label(prob.rooms[i].name) for i in ids[:4])} เป็นห้องชนิด {t}"}, ""
     if kind == "subject_type":
         cs, err = _need_courses(prob, a, single=False)
-        t = str(a.get("room_type") or a.get("type") or "").strip()[:40]
+        t = _snap_type(prob, str(a.get("room_type") or a.get("type") or "").strip()[:40])
         if err:
             return None, err
         if not t:

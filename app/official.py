@@ -235,7 +235,8 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
     i_dep = _anycol(h, ("dept", "department", "แผนก"))
     i_hrs = _anycol(h, ("hours", "weekly_hours", "ชั่วโมงสอน", "ชั่วโมง"))
     i_lo, i_hi = _anycol(h, ("min_hours", "min_per_week", "ชั่วโมงขั้นต่ำ")), _anycol(h, ("max_hours", "max_per_week", "ชั่วโมงสูงสุด"))
-    i_un = _anycol(h, ("unavailable", "เวลาไม่สะดวก", "ไม่สะดวก"))
+    i_un = _anycol(h, ("unavailable", "ไม่ว่าง", "เวลาไม่ว่าง"))   # strict: the teacher cannot come then
+    i_av = _anycol(h, ("เวลาไม่สะดวก", "ไม่สะดวก"))                # inconvenient: avoided when possible (a wish), never at the price of a dropped class
     extra_t = []
     dup_t = []
     for n, r in enumerate(rows, start=2):
@@ -251,13 +252,14 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
                 t.min_per_week = lo
             if hi:
                 t.max_per_week = hi
-            if cell(i_un):
-                from .loader import parse_slots
-                slots, bad = parse_slots(cell(i_un), cfg)
-                t.unavailable |= slots
-                if bad:
-                    extra_t.append(f"{t.name}: อ่านเวลาไม่สะดวก '{cell(i_un)}' ไม่ได้ (ใช้รูปแบบ จ.1-4;ศ.6-9 หรือบอกผ่านแชท)")
-            if t.role or t.dept or lo or hi or t.unavailable:
+            for col, pool in ((i_un, t.unavailable), (i_av, t.avoid)):
+                if cell(col):
+                    from .loader import parse_slots
+                    slots, bad = parse_slots(cell(col), cfg)
+                    pool |= slots
+                    if bad:
+                        extra_t.append(f"{t.name}: อ่านเวลา '{cell(col)}' ไม่ได้ (ใช้รูปแบบ จ.1-4;ศ.6-9 หรือบอกผ่านแชท)")
+            if t.role or t.dept or lo or hi or t.unavailable or t.avoid:
                 extra_t.append(t.name)
         elif tid:
             dup_t.append(tid)

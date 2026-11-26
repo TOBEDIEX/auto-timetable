@@ -124,6 +124,12 @@ def _evaluate(prob, res: SolveResult, weights) -> dict:
     }
 
 
+def _has_wishes(prob: Problem) -> bool:
+    """Wishes (teacher_avoid, soft_end, even hours, one teacher per subject): only CP-SAT and the teacher assignment understand them."""
+    return (prob.config.soft_end is not None or any(t.avoid or t.even for t in prob.teachers.values())
+            or any(c.same_teacher for c in prob.courses.values()))
+
+
 def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: float = 30.0,
               deterministic: bool = False, weights: Optional[dict] = None, cancel=None,
               log: Optional[Callable[[str, str], None]] = None, quick: bool = False,
@@ -151,8 +157,10 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
             if log:
                 log("plan", run.trace[-1]["text"])
 
-    if method != "cpsat" and any(c.joint for c in prob.courses.values()):
-        run.trace.append({"step": "plan", "text": "มีวิชาที่หลายกลุ่มเรียนรวมกัน วิธีที่เลือกไว้จัดแบบนี้ไม่ได้ ระบบจึงเปลี่ยนไปใช้วิธีที่แม่นกว่าให้เอง", "t": round(time.time() - t0, 1)})
+    why = ("มีวิชาที่หลายกลุ่มเรียนรวมกัน" if any(c.joint for c in prob.courses.values()) else
+           "มีเงื่อนไขแบบ “ถ้าเป็นไปได้” (ความต้องการ) ที่วิธีอื่นไม่รู้จัก" if _has_wishes(prob) else "")
+    if method != "cpsat" and why:
+        run.trace.append({"step": "plan", "text": why + " วิธีที่เลือกไว้จัดแบบนี้ไม่ได้ ระบบจึงเปลี่ยนไปใช้วิธีที่แม่นกว่าให้เอง", "t": round(time.time() - t0, 1)})
         if log:
             log("plan", run.trace[-1]["text"])
         method = "cpsat"

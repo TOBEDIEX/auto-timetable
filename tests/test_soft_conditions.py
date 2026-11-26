@@ -31,18 +31,26 @@ def _apply(prob, action):
 
 
 def test_avoid_validates_and_reverts(prob):
-    a, err = conditions.validate(prob, {"action": "teacher_avoid", "teacher": "ครูเมธา", "days": ["จันทร์"], "from": 1, "to": 4})
+    a, err = conditions.validate(prob, {"action": "teacher_avoid", "teacher": "ครูวิไล", "days": ["อังคาร"], "from": 1, "to": 4})
     assert a and a["soft"] and "ถ้าเป็นไปได้" in a["text"], err
     rec = _apply(prob, a)
-    assert len(prob.teachers["T02"].avoid) == 4
+    assert len(prob.teachers["T03"].avoid) == 4
     conditions.revert_condition(prob, rec)
-    assert not prob.teachers["T02"].avoid
+    assert not prob.teachers["T03"].avoid
+
+
+def test_the_inconvenient_times_column_is_a_wish_not_a_closed_time(prob):
+    t = prob.teachers["T02"]            # เวลาไม่สะดวก จ.1-4;ศ.6-9 in the file
+    assert len(t.avoid) == 8 and not t.unavailable
+    # asking for the same times again adds nothing (they are already wished)
+    recs, skipped = conditions.apply_conditions(prob, [{"action": "teacher_avoid", "teacher": "T02", "days": ["จันทร์"], "from": 1, "to": 4}], [])
+    assert not recs and skipped
 
 
 def test_avoid_survives_a_save_and_load(prob):
-    _apply(prob, {"action": "teacher_avoid", "teacher": "T02", "days": ["จันทร์"], "from": 1, "to": 4})
+    _apply(prob, {"action": "teacher_avoid", "teacher": "T03", "days": ["อังคาร"], "from": 1, "to": 4})
     from app.model import Problem
-    assert Problem.from_dict(prob.to_dict()).teachers["T02"].avoid == prob.teachers["T02"].avoid
+    assert Problem.from_dict(prob.to_dict()).teachers["T03"].avoid == prob.teachers["T03"].avoid
 
 
 def test_wish_moves_blocks_through_the_stable_path_and_places_everything(prob):
@@ -250,3 +258,23 @@ def test_wish_through_the_api_apply_then_stable_regenerate():
     assert not any("avoid" in x["key"] or "wish" in x["key"] for x in rep["verification"]["checks"])
     item14 = next(i for i in rep["rubric"]["items"] if i["n"] == 14)
     assert "ครู" in item14["detail"]
+
+
+def test_a_room_kind_written_loosely_snaps_to_the_kind_the_data_has(prob):
+    a, _ = conditions.validate(prob, {"action": "subject_type", "subject": "วิชาการเขียนโปรแกรมคอมพิวเตอร์", "room_type": "คอมพิวเตอร์"})
+    assert a["room_type"] == "ห้องคอมพิวเตอร์" and "ยังไม่มีห้องชนิดนี้" not in a["text"]
+    a, _ = conditions.validate(prob, {"action": "subject_type", "subject": "วิชาภาษาไทย", "room_type": "ห้องแล็บเคมี"})
+    assert a["room_type"] == "ห้องแล็บเคมี" and "ยังไม่มีห้องชนิดนี้" in a["text"]     # a really new kind stays new (and says so)
+
+
+def test_a_wish_forces_cp_sat_like_a_joint_class():
+    prob = _fixture_problem()           # no joint class here: the wish alone is the reason
+    prob.config.soft_end = 9
+    r = run_agent(prob, "greedy", 7, 4, deterministic=True)
+    assert r.method == "cpsat" and any("ถ้าเป็นไปได้" in x["text"] for x in r.trace)
+
+
+def test_clock_words_are_read_not_guessed(prob):
+    cfg = prob.config
+    assert conditions._period_at_or_after(cfg, "5 โมงเย็น") == 9 and conditions._period_at_or_after(cfg, "17.00 น.") == 9
+    assert conditions._period_at_or_after(cfg, "5") is None or conditions._period_at_or_after(cfg, "5") >= 5   # never period 0 for a stray digit

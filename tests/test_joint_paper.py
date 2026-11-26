@@ -53,7 +53,7 @@ def prob():
 
 def test_extra_columns_of_the_files_are_read(prob):
     t = prob.teachers["T02"]
-    assert (t.role, t.dept, t.min_per_week, t.max_per_week) == ("ครูประจำ", "คอมพิวเตอร์", 18, 35) and len(t.unavailable) == 8
+    assert (t.role, t.dept, t.min_per_week, t.max_per_week) == ("ครูประจำ", "คอมพิวเตอร์", 18, 35) and len(t.avoid) == 8 and not t.unavailable   # เวลาไม่สะดวก = a wish
     assert prob.teachers["T01"].role == "หัวหน้าแผนก" and (prob.teachers["T01"].min_per_week, prob.teachers["T01"].max_per_week) == (18, 24)
     assert {r.name: r.type for r in prob.rooms.values()}["สนามหญ้าหน้าเสาธง"] == "สนาม"
     c = prob.courses["G1|S11"]
