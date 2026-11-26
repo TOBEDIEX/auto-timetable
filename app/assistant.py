@@ -369,24 +369,64 @@ def _trailing_asks(hist: list[dict]) -> int:
 
 
 def _entities_of(prob: Problem, a: dict) -> list[tuple[str, str, str]]:
-    """(kind, id, name) of everything an action points at."""
+    """(kind, id, name) of everything an action points at (people, classes, rooms)."""
     out = []
     for key, table, kind in (("teacher", prob.teachers, "ครู"), ("from_teacher", prob.teachers, "ครู"), ("to_teacher", prob.teachers, "ครู"),
                              ("group", prob.groups, "กลุ่ม"), ("room", prob.rooms, "ห้อง")):
         x = table.get(a.get(key)) if a.get(key) else None
         if x is not None:
             out.append((kind, x.id, x.name))
-    for cid in a.get("course_ids") or []:
-        c = prob.courses.get(cid)
-        if c is not None:
-            out.append(("วิชา", c.code or c.id, c.subject))
     return out
+
+
+def _courses_of(prob: Problem, a: dict) -> list[tuple[str, str]]:
+    """(code, subject) of the courses a SUBJECT action targets. A teacher swap lists the teacher's courses too, but the
+    user named a person there, not subjects, so those are not checked."""
+    if a.get("action") == "teacher_replace":
+        return []
+    return [(c.code or c.id, c.subject) for cid in a.get("course_ids") or [] if (c := prob.courses.get(cid)) is not None]
 
 
 def _mentioned(blob: str, ident: str, name: str) -> bool:
     core = rules_th._title_free(name)
     low = blob.lower()
     return (len(core) >= 2 and core.lower() in low) or (len(str(ident)) >= 3 and str(ident).lower() in low)
+
+
+def _slot_set(prob: Problem, a: dict):
+    if a.get("slots"):
+        return frozenset(parse_slots(a["slots"], prob.config)[0])
+    if a.get("day") in DAY_NAMES and a.get("period"):
+        return frozenset({(DAY_NAMES.index(a["day"]), int(a["period"]) - 1)})
+    return None
+
+
+def _target(a: dict):
+    return (a.get("action"), a.get("teacher"), a.get("from_teacher"), a.get("to_teacher"), a.get("group"), a.get("room"), tuple(a.get("course_ids") or ()))
+
+
+def _second_opinion(prob: Problem, actions: list[dict], texts: list[str]) -> None:
+    """The Thai rule parser is a second, independent reader. When it reads the same request about the same target but
+    gets different times or numbers, the model's action is flagged (never rejected: either reading could be the right one)."""
+    ruled = []
+    for cand in dict.fromkeys([texts[-1], " ".join(texts)]):
+        raw, _q, _sk = rules_th.parse_ex(prob, cand)
+        ok, _rej = _validate_all(prob, raw)
+        ruled += ok
+    groups: dict = {}
+    for a in actions:
+        groups.setdefault(_target(a), []).append(a)
+    for tgt, mine in groups.items():
+        theirs = [r for r in ruled if _target(r) == tgt]
+        if not theirs:
+            continue
+        # a request for two days may come back as one action or as two: compare the whole of what each reading closes
+        union = lambda xs: frozenset().union(*[_slot_set(prob, x) or frozenset() for x in xs])
+        vals = lambda xs: {x.get("value") for x in xs}
+        if union(mine) != union(theirs) or vals(mine) != vals(theirs):
+            for a in mine:
+                a["warn"] = (a.get("warn", "") + ("; " if a.get("warn") else "ตรวจก่อนยืนยัน: ") +
+                             "ตัวแปลงแบบกฎอ่านข้อความนี้ต่างจากโมเดล คือ “" + theirs[0].get("text", "") + "”").strip()
 
 
 def _ground(prob: Problem, actions: list[dict], texts: list[str]) -> list[dict]:
@@ -397,38 +437,47 @@ def _ground(prob: Problem, actions: list[dict], texts: list[str]) -> list[dict]:
     said = rules_th.parse_days(blob) or []
     all_days = "ทุกวัน" in said
     said_idx = {DAY_NAMES.index(d) for d in said if d in DAY_NAMES}
+    free_idx = {DAY_NAMES.index(d) for d in rules_th._free_days(blob) if d in DAY_NAMES}
+    complement = bool(re.search(rules_th._FREE_ONLY + r"|ยกเว้น|เว้นวัน", blob))   # "free only on Monday" closes the other days
     for a in actions:
         warn = []
         for kind, ident, name in _entities_of(prob, a):
             if not _mentioned(blob, ident, name):
                 warn.append(f"{kind} {name} ไม่อยู่ในข้อความที่พิมพ์")
+        cs = _courses_of(prob, a)
+        if cs and not any(_mentioned(blob, code, subj) for code, subj in cs):
+            warn.append(f"วิชา {cs[0][1]} ไม่อยู่ในข้อความที่พิมพ์")
         days = set()
         if a.get("slots"):
-            slots, _ = parse_slots(a["slots"], prob.config)
-            days = {d for d, _p in slots}
+            days = {d for d, _p in parse_slots(a["slots"], prob.config)[0]}
         if a.get("day") in DAY_NAMES:
             days.add(DAY_NAMES.index(a["day"]))
         if days and len(days) < prob.config.days and not all_days:
-            extra = sorted(d for d in days if d not in said_idx)
-            if extra:
-                warn.append("วัน" + ", ".join(DAY_NAMES[d] for d in extra) + " ไม่อยู่ในข้อความที่พิมพ์")
+            if free_idx & days:
+                warn.append("วัน" + ", ".join(DAY_NAMES[d] for d in sorted(free_idx & days)) + " ผู้ใช้บอกว่าว่าง แต่โมเดลปิดไว้")
+            elif not complement:
+                extra = sorted(d for d in days if d not in said_idx)
+                if extra:
+                    warn.append("วัน" + ", ".join(DAY_NAMES[d] for d in extra) + " ไม่อยู่ในข้อความที่พิมพ์")
         if warn:
             a["warn"] = "ตรวจก่อนยืนยัน: " + "; ".join(warn) + " (ผมอาจตีความผิด)"
+    _second_opinion(prob, actions, texts)
     return actions
 
 
 def _uncovered_lines(prob: Problem, actions: list[dict], text: str) -> list[str]:
-    """Lines of the last message that look like a request but no proposed action points at."""
+    """In a message of several lines: lines that name a person/room/class/subject no proposed action points at (e.g. a
+    misspelt teacher). A single line, or a line without such a name, is never reported here."""
+    lines = [x.strip() for x in re.split(r"[\n;]+", text) if x.strip()]
+    if len(lines) < 2:
+        return []
+    ents = [e for a in actions for e in _entities_of(prob, a)] + [("วิชา", c, n) for a in actions for c, n in _courses_of(prob, a)]
     out = []
-    ents = [_entities_of(prob, a) for a in actions]
-    entityless = any(not e for e in ents)
-    for line in re.split(r"[\n;]+", text):
-        line = line.strip()
-        if len(line) < 4 or not re.search(rules_th._WORTH, line):
+    for line in lines:
+        if not re.search(r"(?:ครู|อาจารย์|อ\.|ห้อง|กลุ่ม|วิชา)\s*[ก-๙A-Za-z0-9]", line) or not re.search(rules_th._WORTH, line):
             continue
-        if any(_mentioned(line, i, n) for e in ents for _k, i, n in e) or (entityless and not re.search(r"ครู|อาจารย์|ห้อง|กลุ่ม|วิชา", line)):
-            continue
-        out.append(line)
+        if not any(_mentioned(line, i, n) for _k, i, n in ents):
+            out.append(line)
     return out
 
 

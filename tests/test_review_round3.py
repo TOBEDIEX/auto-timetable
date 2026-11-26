@@ -180,3 +180,69 @@ def test_wrong_header_is_not_reported_as_a_missing_file():
     fs2["teachers_final.csv"] = fs2.pop("teacher.csv")           # renamed as well
     d2 = _up(c, list(fs2.items())).json()["detail"]
     assert "หัวคอลัมน์" in d2 or "teacher_id" in d2, d2
+
+
+# ---------------------------------------------------------------- found by running the real model (no false alarms)
+def _chat_with(monkeypatch, prob, reply, hist):
+    _fake_llm(monkeypatch, reply)
+    return assistant.chat(prob, hist)
+
+
+def test_no_skipped_note_for_a_follow_up_or_a_single_line_request(monkeypatch, prob):
+    a = next(iter(prob.teachers.values())).name
+    r = '{"type":"propose","text":"ตั้งเงื่อนไข","actions":[{"action":"teacher_unavailable","teacher":"%s","days":["พุธ"]}]}' % a
+    out = _chat_with(monkeypatch, prob, r, [{"role": "user", "content": f"{a}ไม่ว่าง"}, {"role": "assistant", "content": "วันไหน", "kind": "ask"},
+                                           {"role": "user", "content": "วันพุธ"}])
+    assert "ข้ามไว้" not in out["text"]
+    r2 = '{"type":"propose","text":"ปิดคาบหลัง 17:00","actions":[{"action":"block_time","days":["ทุกวัน"],"from":11,"to":12}]}'
+    out = _chat_with(monkeypatch, prob, r2, [{"role": "user", "content": "ไม่อยากให้มีเรียนหลัง 17:00 ทุกกลุ่ม"}])
+    assert "ข้ามไว้" not in out["text"]
+
+
+def test_a_second_unreadable_line_is_still_reported(monkeypatch, prob):
+    a = next(iter(prob.teachers.values())).name
+    r = '{"type":"propose","text":"ตั้งเงื่อนไข","actions":[{"action":"teacher_unavailable","teacher":"%s","days":["ศุกร์"]}]}' % a
+    out = _chat_with(monkeypatch, prob, r, [{"role": "user", "content": f"{a}ไม่ว่างวันศุกร์\nครูสมชายไม่ว่างวันจันทร์"}])
+    assert "ข้ามไว้" in out["text"] and "สมชาย" in out["text"]
+
+
+def test_replacing_a_teacher_does_not_warn_about_every_course(monkeypatch, prob):
+    names = [t.name for t in prob.teachers.values()]
+    a, b = names[0], names[1]
+    r = '{"type":"propose","text":"สอนแทน","actions":[{"action":"teacher_replace","from_teacher":"%s","to_teacher":"%s"}]}' % (a, b)
+    out = _chat_with(monkeypatch, prob, r, [{"role": "user", "content": f"{a}ลา ให้{b}สอนแทน"}])
+    assert out["actions"] and not out["actions"][0].get("warn"), out["actions"][0].get("warn")
+
+
+def test_free_only_phrase_is_not_flagged_for_the_complement_days(monkeypatch, prob):
+    a = next(iter(prob.teachers.values())).name
+    r = '{"type":"propose","text":"x","actions":[{"action":"teacher_unavailable","teacher":"%s","days":["อังคาร","พุธ","พฤหัสบดี","ศุกร์"]}]}' % a
+    out = _chat_with(monkeypatch, prob, r, [{"role": "user", "content": f"{a}ว่างเฉพาะวันจันทร์"}])
+    assert not out["actions"][0].get("warn"), out["actions"][0].get("warn")
+    r = '{"type":"propose","text":"x","actions":[{"action":"teacher_unavailable","teacher":"%s","days":["จันทร์","ศุกร์"]}]}' % a
+    out = _chat_with(monkeypatch, prob, r, [{"role": "user", "content": f"{a}ว่างวันจันทร์ แต่ไม่ว่างวันศุกร์"}])
+    assert "จันทร์" in out["actions"][0].get("warn", "")           # the model closed a day the user said was free
+
+
+def test_second_opinion_from_the_rule_parser_flags_a_different_reading(monkeypatch, prob):
+    # "after 17:00" read by the rules as periods starting at/after 17:00; a model that closes later periods only is flagged
+    r = '{"type":"propose","text":"x","actions":[{"action":"block_time","days":["ทุกวัน"],"from":11,"to":12}]}'
+    out = _chat_with(monkeypatch, prob, r, [{"role": "user", "content": "ปิดคาบหลัง 17:00 ทุกกลุ่ม"}])
+    w = out["actions"][0].get("warn", "")
+    assert "ตัวแปลงแบบกฎ" in w and "10" in w, w
+    r = '{"type":"propose","text":"x","actions":[{"action":"block_time","days":["ทุกวัน"],"from":10,"to":12}]}'
+    out = _chat_with(monkeypatch, prob, r, [{"role": "user", "content": "ปิดคาบหลัง 17:00 ทุกกลุ่ม"}])
+    assert not out["actions"][0].get("warn")
+
+
+def test_two_actions_for_two_days_equal_one_action_for_both(monkeypatch, prob):
+    a = next(iter(prob.teachers.values())).name
+    r = ('{"type":"propose","text":"x","actions":[{"action":"teacher_unavailable","teacher":"%s","days":["จันทร์"]},'
+         '{"action":"teacher_unavailable","teacher":"%s","days":["พุธ"]}]}') % (a, a)
+    out = _chat_with(monkeypatch, prob, r, [{"role": "user", "content": f"{a}ไม่ว่างวันจันทร์ ว่างวันอังคาร ไม่ว่างวันพุธ"}])
+    assert len(out["actions"]) == 2 and not any(x.get("warn") for x in out["actions"]), [x.get("warn") for x in out["actions"]]
+
+
+def test_rules_read_the_natural_phrase_for_no_classes_after_a_time(prob):
+    acts, _ = rules_th.parse(prob, "ไม่อยากให้มีเรียนหลัง 17:00 ทุกกลุ่ม")
+    assert acts and acts[0]["action"] == "block_time" and acts[0]["from"] == 10
