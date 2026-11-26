@@ -182,6 +182,20 @@ def _clauses(text: str) -> list[str]:
     return [x.strip() for x in parts if x and x.strip()]
 
 
+_FREE = r"(?<!ไม่)ว่าง(?!ไม่ได้)"   # "ว่าง" = free, but not the "ว่าง" inside "ไม่ว่าง"
+_FREE_ONLY = r"(?<!ไม่)ว่าง\s*(?:เฉพาะ|แค่|เพียง)"
+
+
+def _free_days(c: str) -> list[str]:
+    """Days the sentence says the person IS free ("ว่างวันจันทร์ แต่ไม่ว่างวันศุกร์" -> จันทร์): never blocked."""
+    out: list[str] = []
+    for m in re.finditer(_FREE + r"\s*(.*?)(?=\s*(?:แต่|ไม่|ยกเว้น)|$)", c):
+        for d in parse_days(m.group(1)) or []:
+            if d != "ทุกวัน" and d not in out:
+                out.append(d)
+    return out
+
+
 def _need_time(kind, tf, text, leave=False):
     """Question to ask when the day is missing."""
     if tf.get("days"):
@@ -194,12 +208,26 @@ def _need_time(kind, tf, text, leave=False):
     return "ไม่ว่างวันไหน ช่วงเวลาใดครับ (เช่น วันศุกร์ช่วงบ่าย)"
 
 
+_WORTH = r"ครู|อาจารย์|ห้อง|กลุ่ม|วิชา|ไม่ว่าง|ว่าง|ปิด|ห้าม|ลา|ล็อก|ยกเลิก|วัน" + _DAY[1:-1]
+
+
 def parse(prob: Problem, text: str) -> tuple[list[dict], str | None]:
+    actions, need, _skipped = parse_ex(prob, text)
+    return actions, need
+
+
+def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str]]:
+    """parse() plus the clauses that looked like a request but produced nothing (so the page can say they were skipped)."""
     cfg = prob.config
     actions: list[dict] = []
     need = None
+    skipped: list[str] = []
     last_away = None  # a teacher who was just said to be away: "ครูสมศรีลา ให้ครูวิชัยสอนแทน"
+    prev = None       # (clause, number of actions and whether `need` was set before it)
     for c in _clauses(text):
+        if prev and len(actions) == prev[1] and (need is None) == prev[2] and re.search(_WORTH, prev[0]):
+            skipped.append(prev[0])
+        prev = (c, len(actions), need is None)
         teachers, groups, rooms, subjects = find_teachers(prob, c), find_groups(prob, c), find_rooms(prob, c), find_subjects(prob, c)
         tf = _time_fields(c, cfg)
 
@@ -280,8 +308,26 @@ def parse(prob: Problem, text: str) -> tuple[list[dict], str | None]:
                 continue
             actions.append({"action": "group_unavailable", "group": groups[0][0], **tf})
             continue
+        if teachers and re.search(_FREE_ONLY, c) and not re.search(KW_UNAVAIL, c):   # "ว่างเฉพาะวันจันทร์" = every other day is closed
+            only = []
+            for m in re.finditer(_FREE_ONLY + r"\s*(.*?)(?=\s*(?:แต่|ไม่|ยกเว้น)|$)", c):
+                only += parse_days(m.group(1)) or []
+            others = [d for d in DAY_NAMES[:cfg.days] if d not in only]
+            if only and "ทุกวัน" not in only and others:
+                actions.append({"action": "teacher_unavailable", "teacher": teachers[0][0], "days": others})
+            else:
+                need = need or "ว่างเฉพาะวันไหนครับ (เช่น ว่างเฉพาะวันจันทร์)"
+            continue
         if teachers and re.search(KW_UNAVAIL, c):
             leave = bool(re.search(KW_LEAVE, c))
+            free = _free_days(c)
+            if free and tf.get("days"):   # a day said to be free is not closed, even though it is in the same sentence
+                kept = [d for d in tf["days"] if d not in free]
+                if kept:
+                    tf = {**tf, "days": kept}
+                else:
+                    need = need or "ข้อความขัดกัน (ว่างและไม่ว่างวันเดียวกัน) ช่วยบอกใหม่ว่าไม่ว่างวันไหนครับ"
+                    continue
             q = _need_time("teacher_unavailable", tf, c, leave=leave)
             if q:
                 need = need or q
@@ -306,4 +352,6 @@ def parse(prob: Problem, text: str) -> tuple[list[dict], str | None]:
             else:
                 need = need or "ปิดวันไหน หรือช่วงเวลาใดครับ"
             continue
-    return actions, (need if not actions else (need if need else None))
+    if prev and len(actions) == prev[1] and (need is None) == prev[2] and re.search(_WORTH, prev[0]):
+        skipped.append(prev[0])
+    return actions, (need if not actions else (need if need else None)), skipped

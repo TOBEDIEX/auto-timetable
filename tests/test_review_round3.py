@@ -1,0 +1,182 @@
+"""Third external review: staged uploads, fix order, wrong ids, contradictory sentences, LLM grounding, header typos."""
+import csv
+import io
+import os
+import sys
+
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from app import assistant, official, rules_th  # noqa: E402
+from app.loader import auto_load  # noqa: E402
+from app.main import S, app  # noqa: E402
+
+
+def _client():
+    c = TestClient(app)
+    assert c.post("/api/login", json={"username": "admin", "password": "admin1234"}).status_code == 200
+    return c
+
+
+def _up(c, files, **data):
+    return c.post("/api/auto/import", files=[("files", (n, d, "text/csv")) for n, d in files], data={"start": "false", **data})
+
+
+def _sample():
+    return dict(official.sample_files())
+
+
+def _edit_csv(data: bytes, fn) -> bytes:
+    rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
+    rows = fn(rows)
+    b = io.StringIO()
+    csv.writer(b, lineterminator="\n").writerows(rows)
+    return b.getvalue().encode()
+
+
+def _errors(r):
+    return [f["message"] + " | " + f.get("fix", "") for f in r.json()["findings"] if f["level"] == "error"]
+
+
+# ---------------------------------------------------------------- 1. add the missing files one at a time
+def test_missing_files_can_be_added_one_by_one_and_the_set_is_remembered():
+    c = _client()
+    fs = _sample()
+    part = [(n, d) for n, d in fs.items() if n not in ("teacher.csv", "student_group.csv")]
+    r = _up(c, part)
+    assert r.status_code == 422
+    d = r.json()["detail"]
+    assert "teacher.csv" in d and "student_group.csv" in d and "กลุ่มเรียน" in d and "รายชื่อนักเรียน" in d   # says what the file is
+    r = _up(c, [("teacher.csv", fs["teacher.csv"])])
+    assert r.status_code == 422
+    d = r.json()["detail"]
+    assert "student_group.csv" in d and "teacher.csv" not in d.split("ขาด")[-1] and "จำ" in d      # remembers the first set
+    r = _up(c, [("student_group.csv", fs["student_group.csv"])])
+    assert r.status_code == 200, r.text
+    assert r.json()["summary"]["courses"] > 0
+    # once loaded the staged set is gone: a lone file is judged on its own again
+    assert _up(c, [("teacher.csv", fs["teacher.csv"])]).status_code == 422
+
+
+def test_a_complete_new_upload_ignores_the_remembered_one():
+    c = _client()
+    fs = _sample()
+    assert _up(c, [(n, d) for n, d in fs.items() if n != "teacher.csv"]).status_code == 422
+    assert _up(c, list(fs.items())).status_code == 200
+
+
+# ---------------------------------------------------------------- 2. say the real cause first
+def test_unknown_subject_in_register_names_the_register_fix_and_not_teach():
+    c = _client()
+    fs = _sample()
+    fs["register.csv"] = fs["register.csv"].rstrip(b"\n") + b"\nG1,UNKNOWN1\n"
+    r = _up(c, list(fs.items()))
+    errs = _errors(r)
+    assert any("UNKNOWN1" in e and "register.csv" in e and "subject.csv" in e for e in errs), errs
+    bad = [f for f in r.json()["findings"] if f["level"] == "error" and f["file"] == "teach.csv" and "UNKNOWN1" in f["message"]]
+    assert not bad, bad      # nobody can teach a subject that does not exist yet: the teach.csv finding must not appear
+
+
+# ---------------------------------------------------------------- 3. a wrong id must not pass quietly
+def test_teacher_id_typo_that_leaves_a_subject_without_teachers_blocks_the_start():
+    c = _client()
+    fs = _sample()
+    sid = auto_load(list(fs.items()))[0].courses[next(iter(auto_load(list(fs.items()))[0].courses))].code
+    fs["teach.csv"] = _edit_csv(fs["teach.csv"], lambda rows: [[("T01X" if (i and r[1] == sid) else r[0]), r[1]] for i, r in enumerate(rows)])
+    r = _up(c, list(fs.items()))
+    errs = _errors(r)
+    assert any(sid in e and "T01X" in e for e in errs), errs
+    body = {"method": "cpsat", "seed": 1, "time_limit": 3, "quality": "fast"}
+    g = c.post("/api/generate", json=body)
+    assert g.status_code == 409
+
+
+def test_unknown_group_in_register_is_an_error_naming_the_row_and_makes_the_result_incomplete():
+    fs = _sample()
+    fs["register.csv"] = _edit_csv(fs["register.csv"], lambda rows: [rows[0]] + [["G99" if i == 1 else r[0], r[1]] for i, r in enumerate(rows[1:], start=1)])
+    prob, _ = auto_load(list(fs.items()))
+    assert "G99" not in prob.groups, "a typo must not create an invented class"
+    assert any("G99" in s and "register.csv" in s and "แถว 2" in s for s in prob.skipped), prob.skipped
+    c = _client()
+    r = _up(c, list(fs.items()))
+    assert any("G99" in e and "register.csv" in e and "student_group.csv" in e for e in _errors(r)), _errors(r)
+    from app.agent import run_agent
+    run = run_agent(prob, "cpsat", 1, 3)
+    cov = next(x for x in run.verification["checks"] if x["key"] == "coverage")
+    assert cov["ok"] is False and any("G99" in d for d in cov["details"])
+
+
+# ---------------------------------------------------------------- 4. contradictory / partly unreadable sentences
+@pytest.fixture(scope="module")
+def prob():
+    return auto_load(__import__("app.sample", fromlist=["x"]).sample_files("small"))[0]
+
+
+def test_available_day_is_not_blocked(prob):
+    acts, need = rules_th.parse(prob, "ครูวิชัยว่างวันจันทร์ แต่ไม่ว่างวันศุกร์")
+    days = [d for a in acts for d in a.get("days", [])]
+    assert days == ["ศุกร์"], (acts, need)
+
+
+def test_free_only_on_one_day_means_the_other_days_are_closed(prob):
+    acts, _ = rules_th.parse(prob, "ครูวิชัยว่างเฉพาะวันจันทร์")
+    assert acts and acts[0]["action"] == "teacher_unavailable" and set(acts[0]["days"]) == {"อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์"}
+
+
+def test_a_line_that_cannot_be_read_is_reported_not_silently_dropped(prob):
+    acts, need, skipped = rules_th.parse_ex(prob, "ครูวิชัยไม่ว่างวันศุกร์\nครูวิชยไม่ว่างวันจันทร์")
+    assert len(acts) == 1 and any("วิชย" in s for s in skipped)
+    hist = [{"role": "user", "content": "ครูวิชัยไม่ว่างวันศุกร์\nครูวิชยไม่ว่างวันจันทร์"}]
+    out = assistant._rule_chat(prob, hist)
+    assert out["type"] == "propose" and "วิชย" in out["text"] and "ข้าม" in out["text"]
+
+
+# ---------------------------------------------------------------- 5. the model's proposal is checked against what was typed
+def _fake_llm(monkeypatch, reply):
+    monkeypatch.setattr(assistant, "llm_available", lambda: True)
+    monkeypatch.setattr(assistant, "call_llm_chat", lambda *a, **k: reply)
+
+
+def test_llm_proposal_about_other_people_or_days_is_flagged_and_unchecked(monkeypatch, prob):
+    names = [t.name for t in prob.teachers.values()]
+    a, b = names[0], names[1]
+    reply = '{"type":"propose","text":"ตั้งเงื่อนไข","actions":[{"action":"teacher_unavailable","teacher":"%s","days":["ศุกร์"]}]}' % b
+    _fake_llm(monkeypatch, reply)
+    out = assistant.chat(prob, [{"role": "user", "content": f"{a}ไม่ว่างวันจันทร์"}])
+    assert out["type"] == "propose" and out["actions"]
+    w = out["actions"][0].get("warn", "")
+    assert b.replace("ครู", "") in w and "ศุกร์" in w, w            # names both the wrong person and the wrong day
+
+
+def test_llm_proposal_that_matches_the_text_has_no_warning(monkeypatch, prob):
+    a = next(iter(prob.teachers.values())).name
+    reply = '{"type":"propose","text":"ตั้งเงื่อนไข","actions":[{"action":"teacher_unavailable","teacher":"%s","days":["ศุกร์"]}]}' % a
+    _fake_llm(monkeypatch, reply)
+    out = assistant.chat(prob, [{"role": "user", "content": f"{a}ไม่ว่างวันศุกร์"}])
+    assert out["actions"] and not out["actions"][0].get("warn")
+
+
+def test_llm_uses_earlier_turns_as_context_for_grounding(monkeypatch, prob):
+    a = next(iter(prob.teachers.values())).name
+    reply = '{"type":"propose","text":"ตั้งเงื่อนไข","actions":[{"action":"teacher_unavailable","teacher":"%s","days":["ศุกร์"]}]}' % a
+    _fake_llm(monkeypatch, reply)
+    out = assistant.chat(prob, [{"role": "user", "content": f"{a}ไม่ว่าง"}, {"role": "assistant", "content": "วันไหนครับ", "kind": "ask"},
+                                {"role": "user", "content": "วันศุกร์"}])
+    assert out["actions"] and not out["actions"][0].get("warn")
+
+
+# ---------------------------------------------------------------- 6. a file that is there but has a wrong header
+def test_wrong_header_is_not_reported_as_a_missing_file():
+    c = _client()
+    fs = _sample()
+    fs["teacher.csv"] = fs["teacher.csv"].replace(b"teacher_id", b"techer_id", 1)
+    r = _up(c, list(fs.items()))
+    assert r.status_code == 422
+    d = r.json()["detail"]
+    assert "หัวคอลัมน์" in d and "teacher_id" in d and "techer_id" in d, d
+    assert "ขาด teacher.csv" not in d
+    fs2 = dict(fs)
+    fs2["teachers_final.csv"] = fs2.pop("teacher.csv")           # renamed as well
+    d2 = _up(c, list(fs2.items())).json()["detail"]
+    assert "หัวคอลัมน์" in d2 or "teacher_id" in d2, d2

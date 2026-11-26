@@ -368,6 +368,74 @@ def _trailing_asks(hist: list[dict]) -> int:
     return n
 
 
+def _entities_of(prob: Problem, a: dict) -> list[tuple[str, str, str]]:
+    """(kind, id, name) of everything an action points at."""
+    out = []
+    for key, table, kind in (("teacher", prob.teachers, "ครู"), ("from_teacher", prob.teachers, "ครู"), ("to_teacher", prob.teachers, "ครู"),
+                             ("group", prob.groups, "กลุ่ม"), ("room", prob.rooms, "ห้อง")):
+        x = table.get(a.get(key)) if a.get(key) else None
+        if x is not None:
+            out.append((kind, x.id, x.name))
+    for cid in a.get("course_ids") or []:
+        c = prob.courses.get(cid)
+        if c is not None:
+            out.append(("วิชา", c.code or c.id, c.subject))
+    return out
+
+
+def _mentioned(blob: str, ident: str, name: str) -> bool:
+    core = rules_th._title_free(name)
+    low = blob.lower()
+    return (len(core) >= 2 and core.lower() in low) or (len(str(ident)) >= 3 and str(ident).lower() in low)
+
+
+def _ground(prob: Problem, actions: list[dict], texts: list[str]) -> list[dict]:
+    """The model's proposal is checked against what the user actually typed. A person, class, room, subject or day that
+    does not appear in the messages gets a warning and is left unticked on the confirm screen: the model may have misread
+    or invented it. Nothing is applied before the user confirms either way."""
+    blob = " ".join(texts)
+    said = rules_th.parse_days(blob) or []
+    all_days = "ทุกวัน" in said
+    said_idx = {DAY_NAMES.index(d) for d in said if d in DAY_NAMES}
+    for a in actions:
+        warn = []
+        for kind, ident, name in _entities_of(prob, a):
+            if not _mentioned(blob, ident, name):
+                warn.append(f"{kind} {name} ไม่อยู่ในข้อความที่พิมพ์")
+        days = set()
+        if a.get("slots"):
+            slots, _ = parse_slots(a["slots"], prob.config)
+            days = {d for d, _p in slots}
+        if a.get("day") in DAY_NAMES:
+            days.add(DAY_NAMES.index(a["day"]))
+        if days and len(days) < prob.config.days and not all_days:
+            extra = sorted(d for d in days if d not in said_idx)
+            if extra:
+                warn.append("วัน" + ", ".join(DAY_NAMES[d] for d in extra) + " ไม่อยู่ในข้อความที่พิมพ์")
+        if warn:
+            a["warn"] = "ตรวจก่อนยืนยัน: " + "; ".join(warn) + " (ผมอาจตีความผิด)"
+    return actions
+
+
+def _uncovered_lines(prob: Problem, actions: list[dict], text: str) -> list[str]:
+    """Lines of the last message that look like a request but no proposed action points at."""
+    out = []
+    ents = [_entities_of(prob, a) for a in actions]
+    entityless = any(not e for e in ents)
+    for line in re.split(r"[\n;]+", text):
+        line = line.strip()
+        if len(line) < 4 or not re.search(rules_th._WORTH, line):
+            continue
+        if any(_mentioned(line, i, n) for e in ents for _k, i, n in e) or (entityless and not re.search(r"ครู|อาจารย์|ห้อง|กลุ่ม|วิชา", line)):
+            continue
+        out.append(line)
+    return out
+
+
+def _skipped_note(lines: list[str]) -> str:
+    return (" แต่ยังตีความประโยคนี้ไม่ได้ จึงข้ามไว้: " + " / ".join(f"“{x[:60]}”" for x in lines[:3]) + " ช่วยพิมพ์ใหม่ให้ชัด (เช่น ตรวจชื่อครูสะกดถูกไหม)") if lines else ""
+
+
 def _validate_all(prob: Problem, raw) -> tuple[list[dict], list[dict]]:
     actions, rejected = [], []
     for a in raw if isinstance(raw, list) else []:
@@ -392,12 +460,12 @@ def _rule_chat(prob: Problem, hist: list[dict], facts: Optional[list[str]] = Non
         return {"mode": mode, "type": "answer", "text": pre + "\n".join(facts), "actions": [], "rejected": []}
     need, rejected = None, []
     for cand in dict.fromkeys([last] + ([" ".join(texts)] if len(texts) > 1 else [])):
-        raw, q = rules_th.parse(prob, cand)
+        raw, q, skipped = rules_th.parse_ex(prob, cand)
         need = need or q
         if raw:
             actions, rej = _validate_all(prob, raw)
             if actions:
-                return {"mode": mode, "type": "propose", "text": pre + "แปลงเป็นเงื่อนไขได้ดังนี้ ตรวจรายการก่อนกดยืนยัน", "actions": actions, "rejected": rej}
+                return {"mode": mode, "type": "propose", "text": pre + "แปลงเป็นเงื่อนไขได้ดังนี้ ตรวจรายการก่อนกดยืนยัน" + _skipped_note(skipped), "actions": actions, "rejected": rej}
             rejected += rej
     if need and not rejected:
         return {"mode": mode, "type": "ask", "text": pre + need, "actions": [], "rejected": []}
@@ -443,6 +511,10 @@ def chat(prob: Problem, messages, facts: Optional[list[str]] = None) -> dict:
         text = str(obj.get("text") or "").strip()[:1500]
         if typ == "propose" and not text:
             text = "ผมเสนอเงื่อนไขดังนี้"
+        if typ == "propose" and actions:
+            user_texts = [m["content"] for m in hist if m["role"] == "user"][-6:]
+            _ground(prob, actions, user_texts)
+            text += _skipped_note(_uncovered_lines(prob, actions, hist[-1]["content"]))
         if not text:
             text = "ไม่แน่ใจว่าหมายถึงอะไร ช่วยบอกให้ชัดขึ้นอีกนิดได้ไหม" if typ != "answer" else "ไม่มีข้อมูลพอจะตอบ"
         return {"mode": "llm", "type": typ, "text": text, "actions": actions, "rejected": rejected}

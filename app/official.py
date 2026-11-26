@@ -82,31 +82,75 @@ REQUIRED_FILES = {"teacher": "teacher.csv", "student_group": "student_group.csv"
                   "teach": "teach.csv", "register": "register.csv", "timeslot": "timeslot.csv"}
 
 
-def missing_files(files: list[tuple[str, bytes]]) -> list[str]:
-    """If the upload looks like the competition's 7-file set but some required file is absent, name them.
-    (Empty list = not that format, or complete.) Without this the generic importer would quietly read a different problem."""
+FILE_LABEL = {"teacher": "ข้อมูลครู", "student_group": "ข้อมูลกลุ่มเรียน (ห้อง/ชั้นเรียน ไม่ใช่รายชื่อนักเรียนรายคน)",
+              "subject": "ข้อมูลวิชาและชั่วโมง", "teach": "ครูที่สอนวิชาไหนได้", "register": "รายวิชาที่แต่ละกลุ่มลงทะเบียน",
+              "timeslot": "วันและช่วงเวลาเรียน"}
+
+
+def kind_of(fname: str, data: bytes) -> Optional[str]:
+    """Which of the competition's files this CSV is, judged by its header (None when it is not one of them)."""
+    if not fname.lower().endswith(".csv"):
+        return None
+    headers, _rows = _read_csv(data)
+    hs = set(headers)
+    best, score = None, 0
+    for kind, sig in SIGNATURE.items():
+        if sig <= hs and len(sig) > score:
+            best, score = kind, len(sig)
+    if best == "teach" and "group_id" in hs:
+        best = "register"
+    return best
+
+
+def _found_kinds(files: list[tuple[str, bytes]]) -> dict:
     found = {}
     for fname, data in files:
-        if not fname.lower().endswith(".csv"):
-            continue
-        headers, _rows = _read_csv(data)
-        hs = set(headers)
-        best, score = None, 0
-        for kind, sig in SIGNATURE.items():
-            if sig <= hs and len(sig) > score:
-                best, score = kind, len(sig)
-        if best == "teach" and "group_id" in hs:
-            best = "register"
+        best = kind_of(fname, data)
         if best and best not in found:
             found[best] = fname
+    return found
+
+
+def _is_competition_set(found: dict) -> bool:
     # teacher / room / group tables look the same in many general files; only these four mark the competition's format
     distinctive = {"subject", "teach", "register", "timeslot"} & set(found)
     # subject.csv (theory/practice/credit) and timeslot.csv (timeslot_id/day/period/start/end) have headers no general
     # file uses, so one of them alone already marks the competition's set; teach/register are two plain columns and
     # only count together with another file.
-    if not (len(distinctive) >= 2 or distinctive & {"subject", "timeslot"}) or set(REQUIRED_FILES) <= set(found):
+    return len(distinctive) >= 2 or bool(distinctive & {"subject", "timeslot"})
+
+
+def missing_files(files: list[tuple[str, bytes]]) -> list[str]:
+    """If the upload looks like the competition's 7-file set but some required file is absent, name them.
+    (Empty list = not that format, or complete.) Without this the generic importer would quietly read a different problem."""
+    found = _found_kinds(files)
+    if not _is_competition_set(found) or set(REQUIRED_FILES) <= set(found):
         return []
     return [REQUIRED_FILES[k] for k in REQUIRED_FILES if k not in found]
+
+
+def describe_missing(files: list[tuple[str, bytes]]) -> str:
+    """The message for an incomplete set. A file that is attached but whose header is wrong is said so, instead of being
+    called missing; every missing file says what it holds."""
+    gone = missing_files(files)
+    if not gone:
+        return ""
+    by_name = {REQUIRED_FILES[k]: k for k in REQUIRED_FILES}
+    names = {fn.lower(): (fn, data) for fn, data in files}
+    parts = []
+    for fn in gone:
+        kind = by_name[fn]
+        want = {t.rstrip("s") for t in kind.split("_")}
+        def same_file(k):   # same name, or the same words ("teachers_final.csv" for teacher): never a prefix of another word
+            base = re.sub(r"\.[a-z]+$", "", k.rsplit("/", 1)[-1])
+            return k.rsplit("/", 1)[-1] == fn or want <= {t.rstrip("s") for t in re.split(r"[^a-z]+", base) if t}
+        hit = next((v for k, v in names.items() if same_file(k) and not kind_of(*v)), None)   # a file that classifies as something else is that file
+        if hit:
+            have = _read_csv(hit[1])[0]
+            parts.append(f"พบไฟล์ {hit[0]} แต่หัวคอลัมน์ไม่ตรง: ต้องมี {', '.join(sorted(SIGNATURE[kind]))} (ไฟล์นี้มี {', '.join(have[:6]) or 'ไม่มีหัวคอลัมน์'}) แก้หัวคอลัมน์ในไฟล์ หรือกด แก้ไข ที่ขั้นตรวจสอบ")
+        else:
+            parts.append(f"ขาด {fn} ({FILE_LABEL[kind]})")
+    return "ชุดไฟล์กรรมการไม่ครบ: " + " · ".join(parts)
 
 
 def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]]]:
@@ -241,9 +285,10 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
         if not g or not s or (g, s) in seen:
             continue
         seen.add((g, s))
-        if g not in prob.groups:
+        if g not in prob.groups:   # a typo must not become an invented class that then "passes" every check
             unknown_group.add(g)
-            prob.groups[g] = Group(g, g, 30, 0)
+            prob.skipped.append(f"register.csv แถว {n}: กลุ่ม {g} ไม่มีใน student_group.csv (วิชา {s}) แก้รหัสกลุ่มใน register.csv หรือเพิ่มกลุ่มใน student_group.csv")
+            continue
         name, periods = subj.get(s, (s, 0))
         if periods <= 0:
             no_periods.add(s)
@@ -267,7 +312,7 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
         note("subject_no_periods", f"{len(no_periods)} วิชามี theory+practice = 0 หรือไม่พบใน subject.csv: ข้ามไป "
                                    f"({', '.join(sorted(no_periods)[:3])})", fn)
     if unknown_group:
-        note("group_created", f"{len(unknown_group)} กลุ่มที่ลงทะเบียนแต่ไม่อยู่ใน student_group.csv: สร้างให้", fn)
+        note("group_unknown", f"{len(unknown_group)} กลุ่มที่ลงทะเบียนแต่ไม่อยู่ใน student_group.csv: ข้ามแถวเหล่านั้น ไม่สร้างกลุ่มให้เอง ({', '.join(sorted(unknown_group)[:3])})", fn)
     if not prob.rooms:
         prob.notes.append("ไม่มี room.csv: ระบบสร้างห้องให้อัตโนมัติ")
     return prob, issues

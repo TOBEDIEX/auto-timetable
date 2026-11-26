@@ -546,3 +546,6 @@ details.more summary{cursor:pointer;min-height:46px;display:flex;align-items:cen
 .fdfoot{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 @media (max-width:640px){.fdbox{border-radius:0;padding:12px;height:100dvh;max-height:none}#filedlg{max-width:100vw;max-height:100dvh;height:100dvh}.fdfoot .btn{flex:1 1 auto}}
 body.reviewing #sum,body.reviewing #subnav,body.reviewing #notice,body.reviewing #sec-grid,body.reviewing #sec-report,body.reviewing #sec-find,body.reviewing #sec-settings{display:none!important}
+
+.acts label.flagged{background:var(--gold-soft);border-radius:var(--r-sm);padding:6px 8px}
+.warnline{display:block;color:var(--gold-ink);font-size:14px;margin-top:2px}

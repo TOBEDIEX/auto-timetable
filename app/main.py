@@ -67,6 +67,7 @@ class State:
         self.file_report: list = []  # step 2: what each uploaded file is
         self.findings: list = []     # steps 2-3: cross-file problems and feasibility
         self.conditions: list[dict] = []  # conditions the admin added by chat; each can be undone
+        self.staged: list = []       # an incomplete competition set, kept so the missing files can be added one by one
         self.sources: list = []      # [(file name, bytes)] as uploaded (zips expanded): what step 2 can show and edit
         self.edited: set = set()     # names of files the admin changed in step 2
 
@@ -236,6 +237,7 @@ async def commit(_: dict = Depends(admin)):
         S.undo.clear()
         S.conditions, S.file_report, S.findings = [], [], []
         S.sources, S.edited = [], set()
+        S.staged = []
     sources.clear(SOURCE_DIR)
     save_state()
     return {"ok": True, "summary": S.problem.summary()}
@@ -489,14 +491,59 @@ def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", qual
 
 def _ingest(data: list, zip_notes: list) -> tuple:
     """Files -> (problem, issues, file report, cross-file findings). Raises 422 with a Thai message and changes nothing."""
-    gone = official.missing_files(data)
+    gone = official.describe_missing(data)
     if gone:
-        raise HTTPException(422, "ชุดไฟล์กรรมการไม่ครบ: ขาด " + ", ".join(gone) + " (ระบบไม่เดาข้อมูลแทน) กรุณาเพิ่มไฟล์แล้วอัปโหลดใหม่")
+        raise HTTPException(422, gone + " (ระบบไม่เดาข้อมูลแทน)")
     prob, issues = loader.auto_load(data)
     if not prob.courses:
         raise HTTPException(422, "อ่านรายวิชาจากไฟล์นี้ไม่ได้เลย (ไม่พบตารางที่มีรหัสวิชา/ครู/กลุ่ม/จำนวนคาบ) ลองส่งไฟล์ที่มีรายวิชา")
     report = filecheck.check_files(data) + [{"file": zn, "kind": "ไฟล์ zip", "rows": 0, "status": "warn", "notes": [msg], "size": 0, "idx": None, "sheet": ""} for zn, msg in zip_notes]
     return prob, issues, report, filecheck.crosscheck(data, prob)
+
+
+def _merge_staged(staged: list, new: list) -> list:
+    """The earlier incomplete upload plus the new files; a new file replaces an old one of the same name or the same kind."""
+    def key(f):
+        return (official.kind_of(f[0], f[1]) or "", f[0].lower())
+    out = list(staged)
+    for f in new:
+        k = key(f)
+        out = [o for o in out if o[0].lower() != f[0].lower() and not (k[0] and key(o)[0] == k[0])]
+        out.append(f)
+    return out
+
+
+def _overlaps(staged: list, new: list) -> bool:
+    names = {f[0].lower() for f in staged}
+    kinds = {official.kind_of(f[0], f[1]) for f in staged} - {None}
+    return any(f[0].lower() in names or official.kind_of(f[0], f[1]) in kinds for f in new)
+
+
+def _ingest_staged(data: list, zip_notes: list) -> tuple:
+    """Like _ingest, but an incomplete competition set is remembered so the missing files can be added one by one.
+    The new files alone are tried first (a complete set never mixes with old leftovers)."""
+    try:
+        res = _ingest(data, zip_notes)
+        S.staged = []
+        return res, data
+    except HTTPException as first:
+        # Only an addition completes the earlier set. If the new files repeat a name or kind that is already staged, the
+        # user is sending a whole new set, and leftovers from the old attempt must not fill its gaps.
+        merged = _merge_staged(S.staged, data) if S.staged and not _overlaps(S.staged, data) else None
+        if merged is not None:
+            try:
+                res = _ingest(merged, zip_notes)
+                S.staged = []
+                return res, merged
+            except HTTPException as second:
+                if official.missing_files(merged):
+                    S.staged = merged[:60]
+                    raise HTTPException(422, f"{second.detail} · ระบบจำไฟล์ที่ส่งมาแล้ว {len(merged)} ไฟล์ไว้ แนบเฉพาะไฟล์ที่ขาดเพิ่มได้เลย")
+                raise second
+        if official.missing_files(data):
+            S.staged = data[:60]
+            raise HTTPException(422, f"{first.detail} · ระบบจำไฟล์ที่ส่งมาแล้ว {len(data)} ไฟล์ไว้ แนบเฉพาะไฟล์ที่ขาดเพิ่มได้เลย")
+        raise
 
 
 @app.post("/api/auto/import")
@@ -510,7 +557,7 @@ async def auto_import(files: list[UploadFile] = File(...), method: str = Form("c
         data, zip_notes = archives.expand(data)  # a .zip is treated as the files inside it
     except archives.ArchiveError as e:
         raise HTTPException(422, str(e))
-    prob, issues, report, found = _ingest(data, zip_notes)
+    (prob, issues, report, found), data = _ingest_staged(data, zip_notes)   # data = the files actually used (may include an earlier incomplete set)
     method, quality = _job_choice(method, quality)
     return _adopt(prob, issues, ", ".join(n for n, _ in data), method, quality, start, report, found, ack, raw=data)
 

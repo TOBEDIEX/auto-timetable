@@ -121,7 +121,7 @@ const FIX_LABEL = {
   unreadable_file: "อ่านไฟล์ไม่ได้ (ข้าม)", warn: "คำเตือน", fix: "ปรับอัตโนมัติ",
   grid: "อ่านตารางคาบ", rooms_no_capacity: "ห้องไม่มีความจุ/ประเภท (ใช้ได้ทุกวิชา)", register_loaded: "อ่านการลงทะเบียน",
   block_assumed: "ข้อมูลไม่ระบุคาบติดกัน (ใช้บล็อกไม่เกิน 4 คาบ)", teacher_assigned: "เลือกครูให้อัตโนมัติ", teacher_choice: "เลือกครูจากรายชื่อที่สอนได้",
-  subject_no_teacher: "วิชาไม่มีครูสอนในข้อมูล (จัดไม่ได้)", subject_no_periods: "วิชาไม่มีจำนวนคาบ (ข้าม)", group_created: "สร้างกลุ่มที่ลงทะเบียนแต่ไม่มีในไฟล์",
+  subject_no_teacher: "วิชาไม่มีครูสอนในข้อมูล (จัดไม่ได้)", subject_no_periods: "วิชาไม่มีจำนวนคาบ (ข้าม)", group_unknown: "ข้ามแถวที่กลุ่มไม่มีในไฟล์กลุ่มเรียน (ไม่สร้างกลุ่มเอง)",
   unavail_loaded: "อ่านเวลาไม่ว่าง", plan_loaded: "อ่านแผนการเรียน", weights_loaded: "ใช้ค่าเงื่อนไขจากไฟล์", enroll_ok: "ตรวจการลงทะเบียน", enroll_differs: "นักเรียนเรียนต่างจากแผนกลุ่ม",
 };
 
@@ -739,7 +739,7 @@ async function aiSend() {
     const rej = (r.rejected || []).map((x) => `<div class="msg w">${esc(x.error)}</div>`).join("");
     const im = r.impact ? `<div class="impact"><b>ผลกระทบต่อตารางตอนนี้</b><span>${r.impact.blocks ? `ต้องย้ายหรือปรับ ${r.impact.blocks} บล็อก (${r.impact.periods} คาบ)` + (r.impact.groups.length ? ` ของกลุ่ม ${r.impact.groups.map(esc).join(", ")}${r.impact.groups_total > r.impact.groups.length ? ` และอีก ${r.impact.groups_total - r.impact.groups.length} กลุ่ม` : ""}` : "") : "ไม่กระทบตารางที่จัดไว้ตอนนี้"}</span></div>` : "";
     const acts = r.actions.length
-      ? `<div class="acts"><b>ผมจะตั้งเงื่อนไขนี้:</b>${r.actions.map((a, i) => `<label><input type="checkbox" data-i="${i}" checked> ${esc(a.text)}</label>`).join("")}${im}<button class="btn primary lg" type="button" data-apply>${window.hasSchedule === false ? "ยืนยันเงื่อนไขนี้" : "ยืนยัน แล้วจัดตารางใหม่"}</button><small>ไม่ถูกต้อง? พิมพ์บอกใหม่ได้เลย ยังไม่มีอะไรเปลี่ยนจนกว่าจะกดยืนยัน</small></div>` : "";
+      ? `<div class="acts"><b>ผมจะตั้งเงื่อนไขนี้:</b>${r.actions.map((a, i) => `<label class="${a.warn ? "flagged" : ""}"><input type="checkbox" data-i="${i}" ${a.warn ? "" : "checked"}> ${esc(a.text)}${a.warn ? `<small class="warnline">⚠ ${esc(a.warn)} ติ๊กเองถ้าถูกต้อง</small>` : ""}</label>`).join("")}${im}<button class="btn primary lg" type="button" data-apply>${window.hasSchedule === false ? "ยืนยันเงื่อนไขนี้" : "ยืนยัน แล้วจัดตารางใหม่"}</button><small>ไม่ถูกต้อง? พิมพ์บอกใหม่ได้เลย ยังไม่มีอะไรเปลี่ยนจนกว่าจะกดยืนยัน</small></div>` : "";
     const b = aiBubble("bot" + (r.type === "ask" ? " ask" : ""), esc(r.text) + acts + rej + (r.mode !== "llm" ? `<div class="muted" style="font-size:13px;margin-top:4px">${esc(r.mode)}</div>` : ""));
     const ap = b.querySelector("[data-apply]");
     if (ap) ap.addEventListener("click", async () => {

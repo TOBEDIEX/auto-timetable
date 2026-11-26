@@ -181,10 +181,15 @@ def crosscheck(files: list[tuple[str, bytes]], prob) -> list[dict]:
             if dup:
                 out.append(_finding("warn", 2, fn, f"มีแถวซ้ำ {dup} แถว (คู่ {a_col}+{b_col} เดียวกัน)", "นับเป็นรายการเดียว"))
             if bad_a:
-                out.append(_finding("warn", 2, fn, f"{a_col} ไม่มีใน {a_label}: {_sample(bad_a)}", "แถวเหล่านี้ถูกข้าม" if key == "teach" else "ระบบสร้างรายการให้เอง"))
+                if key == "register":   # an unknown class is not invented: the row is dropped and the timetable is incomplete
+                    out.append(_finding("error", 2, fn, f"{a_col} ไม่มีใน {a_label}: {_sample(bad_a)}",
+                                        "แถวเหล่านี้ถูกข้าม ทำให้ผลไม่ครบ แก้รหัสกลุ่มใน register.csv ให้ตรง หรือเพิ่มกลุ่มนี้ใน student_group.csv (ถ้ารหัสถูกแล้ว)"))
+                else:
+                    out.append(_finding("warn", 2, fn, f"{a_col} ไม่มีใน {a_label}: {_sample(bad_a)}", "แถวเหล่านี้ถูกข้าม"))
             if bad_b:
                 if key == "register":   # the registration is dropped, so those periods can never appear in the timetable
-                    out.append(_finding("error", 2, fn, f"{b_col} ไม่มีใน {b_label}: {_sample(bad_b)}", "แถวเหล่านี้ถูกข้าม ทำให้ผลไม่ครบ ต้องแก้ไฟล์"))
+                    out.append(_finding("error", 2, fn, f"{b_col} ไม่มีใน {b_label}: {_sample(bad_b)}",
+                                        "แถวเหล่านี้ถูกข้าม ทำให้ผลไม่ครบ แก้รหัสวิชาใน register.csv ให้ตรง หรือเพิ่มวิชานี้ใน subject.csv (ถ้ารหัสถูกแล้ว) แล้วค่อยตรวจครูที่สอนได้ใน teach.csv"))
                 else:
                     out.append(_finding("warn", 2, fn, f"{b_col} ไม่มีใน {b_label}: {_sample(bad_b)}", "แถวเหล่านี้ถูกข้าม"))
 
@@ -194,17 +199,30 @@ def crosscheck(files: list[tuple[str, bytes]], prob) -> list[dict]:
         if "room" not in found:
             out.append(_finding("warn", 2, "room.csv", "ไม่มีไฟล์ room.csv (ข้อมูลห้อง) ในชุดนี้",
                                 "ระบบสร้างห้องสมมติให้เอง (ไม่ตรวจความจุ ตรวจไม่ได้ว่าห้องพอ) ถ้ามีไฟล์ห้องจริง ให้เพิ่มแล้วอัปโหลดใหม่"))
-        # subjects that are registered but nobody may teach
+        # subjects that are registered but nobody may teach. A subject that does not exist in subject.csv is a different
+        # problem (its register row is already reported above), so it is not blamed on teach.csv here.
         h, rows, _ = found["register"]
         i_s = official._col(h, "subject_id")
         registered = {str(r[i_s]).strip() for r in rows if i_s is not None and i_s < len(r) and str(r[i_s]).strip()}
         h, rows, _ = found["teach"]
-        i_s = official._col(h, "subject_id")
-        taught = {str(r[i_s]).strip() for r in rows if i_s is not None and i_s < len(r) and str(r[i_s]).strip()}
-        orphan = registered - taught
+        i_s, i_t = official._col(h, "subject_id"), official._col(h, "teacher_id")
+        taught, wrong_teacher = set(), {}
+        for r in rows:
+            if i_s is None or i_s >= len(r) or not str(r[i_s]).strip():
+                continue
+            sid = str(r[i_s]).strip()
+            tid = str(r[i_t]).strip() if i_t is not None and i_t < len(r) else ""
+            if teachers is not None and tid not in teachers:
+                wrong_teacher.setdefault(sid, set()).add(tid)   # the row is dropped by the importer: it teaches nobody
+            else:
+                taught.add(sid)
+        orphan = (registered & (subjects if subjects is not None else registered)) - taught
         if orphan:
-            out.append(_finding("error", 2, "teach.csv", f"{len(orphan)} วิชาที่มีกลุ่มลงทะเบียน แต่ไม่มีครูที่สอนได้: {_sample(orphan)}",
-                                "จัดวิชาเหล่านี้ไม่ได้ ต้องเพิ่มแถวใน teach.csv"))
+            names = sorted(orphan)
+            bad = {x: wrong_teacher[x] for x in names if x in wrong_teacher}
+            why = ("; ".join(f"{x}: รหัสครู {', '.join(sorted(v))} ไม่มีใน teacher.csv" for x, v in list(bad.items())[:3])) if bad else ""
+            out.append(_finding("error", 2, "teach.csv", f"{len(orphan)} วิชาที่มีกลุ่มลงทะเบียน แต่ไม่มีครูที่สอนได้: {_sample(orphan)}" + (f" ({why})" if why else ""),
+                                ("แก้รหัสครูใน teach.csv ให้ตรงกับ teacher.csv" if bad else "เพิ่มแถวใน teach.csv") + " ไม่งั้นวิชาเหล่านี้จัดไม่ได้"))
         idle_t = (teachers or set()) - {str(r[official._col(h, 'teacher_id')]).strip() for r in rows if official._col(h, 'teacher_id') is not None and official._col(h, 'teacher_id') < len(r)}
         if idle_t:
             out.append(_finding("info", 2, "teach.csv", f"{len(idle_t)} คนไม่มีวิชาที่สอนได้ (ไม่ถูกใช้): {_sample(idle_t)}"))
