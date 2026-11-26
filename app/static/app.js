@@ -64,7 +64,15 @@ function startArt() {
     if (tick) tick.textContent = `วางแล้ว ${Math.min(k, n)}/${n} คาบ · ชนกัน 0`;
   }, 85);
 }
-function showLogin() { $("#app").hidden = true; $("#login").hidden = false; paintArt(); }
+const ROLE_TH = { admin: "ผู้ดูแล", teacher: "ครู", student: "นักเรียน" };
+async function showLogin() {
+  $("#app").hidden = true; $("#login").hidden = false; paintArt();
+  // test accounts are listed only while the published default passwords are still in use (a laptop demo)
+  let acc = {}; try { acc = (await api("/api/loginhint")).accounts || {}; } catch { /* show nothing */ }
+  const dl = $("#accounts"), rows = Object.entries(acc);
+  dl.innerHTML = rows.map(([r, p]) => `<dt>${ROLE_TH[r] || esc(r)}</dt><dd>${esc(r)} / ${esc(p)}</dd>`).join("");
+  dl.hidden = !rows.length;
+}
 $("#loginform").addEventListener("submit", async (e) => {
   e.preventDefault(); const err = $("#lerr"); err.hidden = true;
   try { await api("/api/login", { json: { username: $("#lu").value, password: $("#lp").value } }); await boot(); }

@@ -29,3 +29,13 @@ def enforce(env=None) -> None:
                          " ตั้งค่าใหม่ก่อน (หรือรัน run.sh / run.bat ซึ่งสร้างค่าที่ปลอดภัยให้) เพื่อทดสอบบนเครื่องตัวเองให้เอา TT_REQUIRE_SECURE ออก")
     if bad:
         print("[เตือน] ยังใช้ค่าเริ่มต้นของ " + ", ".join(bad) + " ถ้าเปิดให้คนอื่นเข้าได้ ต้องเปลี่ยนก่อน", flush=True)
+
+
+ACCOUNTS = {"admin": "TT_ADMIN_PASSWORD", "teacher": "TT_TEACHER_PASSWORD", "student": "TT_STUDENT_PASSWORD"}
+
+
+def default_accounts(env=None) -> dict:
+    """{role: password} for the accounts still using the exact published default (<role>1234). Only these are shown on the
+    login page (a laptop demo); once a real password is set nothing is shown, and a changed value is never echoed."""
+    env = os.environ if env is None else env
+    return {role: f"{role}1234" for role, key in ACCOUNTS.items() if env.get(key, f"{role}1234") == f"{role}1234"}

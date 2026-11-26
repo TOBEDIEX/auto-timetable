@@ -813,6 +813,12 @@ async def guide_images(_: dict = Depends(user)):
     return [{"src": f"/static/guide/{p.name}?v={int(p.stat().st_mtime)}"} for p in files]
 
 
+@app.get("/api/loginhint")
+async def login_hint():
+    """Public: which published default accounts the login page may show (none once real passwords are set)."""
+    return {"accounts": security.default_accounts()}
+
+
 @app.get("/healthz")
 async def healthz():
     return {"ok": True}

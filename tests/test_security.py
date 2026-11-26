@@ -64,3 +64,21 @@ def test_run_sh_keeps_a_port_given_by_the_caller():
     import pathlib
     s = pathlib.Path(__file__).resolve().parents[1].joinpath("run.sh").read_text()
     assert s.index('CALLER_PORT="${PORT:-}"') < s.index(". ./.env") < s.index('PORT="$CALLER_PORT"')
+
+
+def test_login_page_lists_only_the_published_default_accounts_that_are_still_in_use():
+    from app import security
+    assert security.default_accounts({}) == {"admin": "admin1234", "teacher": "teacher1234", "student": "student1234"}
+    safe = {"TT_ADMIN_PASSWORD": "x9!long-random", "TT_TEACHER_PASSWORD": "teacher1234", "TT_STUDENT_PASSWORD": "change-me"}
+    assert security.default_accounts(safe) == {"teacher": "teacher1234"}      # never reveals a non-default or placeholder value
+    assert security.default_accounts({"TT_ADMIN_PASSWORD": "", "TT_TEACHER_PASSWORD": "q", "TT_STUDENT_PASSWORD": "q"}) == {}
+
+
+def test_loginhint_endpoint_is_public_and_matches_the_running_config():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    r = TestClient(app).get("/api/loginhint")        # no login
+    assert r.status_code == 200 and set(r.json()) == {"accounts"}
+    import os
+    from app import security
+    assert r.json()["accounts"] == security.default_accounts(os.environ)
