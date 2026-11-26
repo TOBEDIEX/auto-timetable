@@ -352,9 +352,9 @@ async function loadSchedule() {
   $("#noschedule").hidden = true; $("#schedbody").hidden = false;
   const m = rep.metrics, v = rep.verification;
   const { full, skipped } = completeness(rep);
-  const hardChecks = v.checks.filter((c) => c.key !== "coverage" && !c.na), hardOk = hardChecks.filter((c) => c.ok).length, hardAll = hardChecks.length;
+  const hardChecks = v.checks.filter((c) => c.key !== "coverage" && !c.na && !c.partial), hardOk = hardChecks.filter((c) => c.ok).length, hardAll = hardChecks.length;
   $("#sum").innerHTML = [
-    v.conflicts ? ["bad", "!", `ไม่ผ่านเงื่อนไขบังคับ ${v.conflicts} จุด`, "ดูรายละเอียดที่แท็บ สรุปผล"] : ["", "✓", "ไม่มีคาบชนกัน", `ผ่านเงื่อนไขบังคับ ${hardOk}/${hardAll} ข้อ` + (v.checks.some((c) => c.na) ? " (บางข้อตรวจไม่ได้)" : "") + (hardOk === hardAll && v.ok ? "" : " · ยังมีข้อที่ไม่ผ่าน ดูแท็บ สรุปผล")],
+    v.conflicts ? ["bad", "!", `ไม่ผ่านเงื่อนไขบังคับ ${v.conflicts} จุด`, "ดูรายละเอียดที่แท็บ สรุปผล"] : ["", "✓", "ไม่มีคาบชนกัน", `ผ่านเงื่อนไขบังคับ ${hardOk}/${hardAll} ข้อ` + (v.checks.some((c) => c.na || c.partial) ? " (บางข้อตรวจไม่ครบ)" : "") + (hardOk === hardAll && v.ok ? "" : " · ยังมีข้อที่ไม่ผ่าน ดูแท็บ สรุปผล")],
     full ? ["", "✓", `วางครบ ${m.demand_periods.toLocaleString()} คาบ`, "ทุกวิชามีคาบครบตามหลักสูตร"] : skipped ? ["warn", "!", `ยังไม่ครบ: ข้ามตอนอ่านไฟล์ ${skipped} รายการ`, "รายการที่ข้ามไม่อยู่ในตาราง ดูที่แท็บ สรุปผล"] : ["warn", "!", `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ`, "ที่เหลือมีสาเหตุบอกไว้ในหมวดรายงาน"],
     ["", "⏱", m.latest_end ? `เลิกช้าสุด ${m.latest_end} น.` : "เลิกช้าสุด –", m.late_group_days ? `${m.late_group_days} วันเรียนของกลุ่มเลิกหลัง 16:00${m.late_forced_min ? " (เลี่ยงไม่ได้อย่างน้อย " + m.late_forced_min + ")" : ""}` : "ไม่มีวันเรียนที่เลิกหลัง 16:00"],
   ].map(([c, ic, t, s]) => `<div class="sumi ${c}"><i>${ic}</i><div><b>${esc(t)}</b><span>${esc(s)}</span></div></div>`).join("");
@@ -365,7 +365,7 @@ async function loadSchedule() {
     [`${m.late_group_days}/${m.group_days}`, m.late_forced_min ? `วันที่เลิกดึก (เลี่ยงไม่ได้อย่างน้อย ${m.late_forced_min})` : "วันที่เลิกหลัง 16:00"],
     [m.avg_teacher_per_day, "คาบ/วัน ครูเฉลี่ย"], [rep.run.seconds + " วิ", "เวลาคำนวณ"],
   ].map(([b, k, c]) => `<div class="kpi ${c || ""}"><b>${esc(b)}</b><span>${k}</span></div>`).join("");
-  $("#checks").innerHTML = v.checks.map((c) => `<div class="check"><span class="pill ${c.na ? "warn" : c.ok ? "ok" : "bad"}">${c.na ? "ตรวจไม่ได้" : c.ok ? "ผ่าน" : c.count}</span><span>${esc(c.label)}</span></div>` +
+  $("#checks").innerHTML = v.checks.map((c) => `<div class="check"><span class="pill ${c.na || c.partial ? "warn" : c.ok ? "ok" : "bad"}">${c.na ? "ตรวจไม่ได้" : c.partial ? (c.ok ? "ตรวจได้บางส่วน" : c.count) : c.ok ? "ผ่าน" : c.count}</span><span>${esc(c.label)}</span></div>` +
     (c.ok ? "" : `<details open><summary>รายละเอียด</summary>${c.details.slice(0, 8).map((d) => `<div>${esc(d)}</div>`).join("")}</details>`)).join("");
   $("#unplaced").innerHTML = rep.unplaced.length ? `<h4 style="margin:14px 0 8px">วางไม่ได้ ${rep.unplaced.length} บล็อก พร้อมสาเหตุ</h4>` +
     rep.unplaced.slice(0, 20).map((u) => `<div class="msg w"><b>${esc(u.subject)}</b> · ${esc(u.group)} · ${esc(u.teacher)} · ${u.length} คาบ<small>${esc(u.reasons.join(" / "))}</small></div>`).join("") : "";
@@ -446,15 +446,15 @@ async function loadLlm() {
 /* ---------- the four checks the competition asks for ---------- */
 function renderTests(rep) {
   const v = rep.verification, m = rep.metrics, p = rep.perf || {};
-  const hard = v.checks.filter((c) => c.key !== "coverage" && !c.na);   // checks that cannot be made are not counted as passed
-  const unchecked = v.checks.filter((c) => c.na).length;
+  const hard = v.checks.filter((c) => c.key !== "coverage" && !c.na && !c.partial);   // checks that cannot be fully made are not counted as passed
+  const unchecked = v.checks.filter((c) => c.na || c.partial).length;
   const clashes = v.checks.filter((c) => ["teacher", "group", "room"].includes(c.key)).reduce((n, c) => n + c.count, 0);
   const okHard = hard.filter((c) => c.ok).length;
   const { full, skipped } = completeness({ metrics: m, verification: v });
   const secs = (p.recent_seconds || []).length ? Math.max(...p.recent_seconds) : rep.run.seconds;
   const cards = [
     ["ชนกันหรือไม่", clashes ? "bad" : "ok", clashes ? `พบ ${clashes} จุด` : "ไม่พบ", "ครู ห้อง และกลุ่มเรียน ไม่มีใครอยู่ที่ซ้อนกัน"],
-    ["ผ่านเงื่อนไขบังคับหรือไม่", okHard === hard.length ? "ok" : "bad", `${okHard}/${hard.length} ข้อ`, "ตรวจโดยตัวตรวจอิสระที่ไม่ใช้โค้ดร่วมกับตัวจัดตาราง" + (unchecked ? ` · ตรวจไม่ได้ ${unchecked} ข้อ (ไฟล์ไม่มีข้อมูลความจุห้อง)` : "")],
+    ["ผ่านเงื่อนไขบังคับหรือไม่", okHard === hard.length ? "ok" : "bad", `${okHard}/${hard.length} ข้อ`, "ตรวจโดยตัวตรวจอิสระที่ไม่ใช้โค้ดร่วมกับตัวจัดตาราง" + (unchecked ? ` · ตรวจไม่ครบ ${unchecked} ข้อ (ไฟล์ไม่มีข้อมูลความจุห้องบางห้องหรือทุกห้อง)` : "")],
     ["ชั่วโมงเรียนครบหรือไม่", full ? "ok" : "warn", `${m.placed_periods.toLocaleString()}/${m.demand_periods.toLocaleString()} คาบ`, full ? "ทุกวิชามีคาบครบตามหลักสูตร" : skipped ? `ไม่ครบ: ข้ามตอนอ่านไฟล์ ${skipped} รายการ (ดูผลตรวจสอบด้านล่าง)` : "ที่ขาดมีสาเหตุบอกในรายการวางไม่ได้"],
     ["ใช้เวลาและเสถียรหรือไม่", p.errors ? "warn" : "ok", `${rep.run.seconds} วินาที`, `จัดสำเร็จ ${p.runs ?? 1} ครั้งในรอบนี้ เกิดข้อผิดพลาด ${p.errors ?? 0} ครั้ง (นานสุด ${secs} วินาที)`],
   ];

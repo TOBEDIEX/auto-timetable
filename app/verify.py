@@ -105,7 +105,7 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
     used = [prob.rooms[pl.room_id] for pl in placements if pl.room_id in prob.rooms]
     unknown_use = sum(1 for r in used if r.capacity >= 10 ** 5)   # a room with no stated capacity cannot be checked
     if used and unknown_use == len(used):
-        room_fit.update(na=True, ok=True, count=0, details=[], label="ห้องจุพอ: ตรวจไม่ได้ (ไฟล์ไม่มีความจุห้อง)")
+        room_fit.update(na=True, ok=True, count=0, details=[], label="ห้องจุพอ: ตรวจไม่ได้ (ห้องที่ใช้ไม่มีข้อมูลความจุ)")
     elif unknown_use:
         room_fit["partial"] = True
         room_fit["label"] = f"ห้องจุพอ: ตรวจได้ {len(used) - unknown_use} จาก {len(used)} บล็อก (อีก {unknown_use} บล็อกอยู่ห้องที่ไม่ทราบความจุ)"
