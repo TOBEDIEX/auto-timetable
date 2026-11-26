@@ -140,9 +140,10 @@ async function loadOverview() {
   const r = o.run;
   if (o.has_schedule && r) {
     const clean = r.ok && !r.unplaced;
-    $("#herotitle").innerHTML = clean ? "ตารางพร้อมใช้งาน<br>ไม่มีคาบชนกัน" : `จัดได้ ${o.pct}%<br>ที่เหลือมีสาเหตุบอกไว้`;
+    $("#herotitle").innerHTML = clean ? "ตารางพร้อมใช้งาน<br>ไม่มีคาบชนกัน" : r.skipped ? "ข้ามบางรายการ<br>ผลยังไม่ครบ" : `จัดได้ ${o.pct}%<br>ที่เหลือมีสาเหตุบอกไว้`;
     $("#herotext").textContent = clean
       ? `วางครบ ${o.demand.toLocaleString()} คาบของ ${s.groups} กลุ่ม ตัวตรวจอิสระไม่พบคาบที่ชนกัน ใช้เวลาจัด ${r.seconds} วินาที`
+      : r.skipped ? `ไฟล์มี ${r.skipped} รายการที่ระบบอ่านแล้วข้ามไป (เช่น รหัสวิชาที่ไม่มีจริง) จึงไม่อยู่ในตาราง ดูที่แท็บ สรุปผล`
       : `มี ${r.unplaced} บล็อกที่ยังวางไม่ได้ ดูสาเหตุที่หน้าจัดตารางเรียน ตารางที่ได้ไม่มีคาบชนกัน`;
     $("#runline").innerHTML = `<a class="btn primary" href="#schedule">เปิดตาราง</a><span class="pill ${r.ok ? "ok" : "bad"}">${r.ok ? "ผ่านการตรวจสอบ" : "ยังมีข้อขัดแย้ง"}</span><span class="pill ${r.conflicts ? "bad" : "ok"}">ชนกัน ${r.conflicts}</span>${r.unplaced ? `<span class="pill warn">วางไม่ได้ ${r.unplaced} บล็อก</span>` : ""}`;
   } else {
@@ -334,6 +335,11 @@ async function loadGrid() {
   $("#xpdf").href = `/api/export/pdf?view=${view}&id=${encodeURIComponent(entId)}`;
   $("#xpdfall").href = `/api/export/pdf?view=${view}`;
 }
+/* "complete" means every period was placed AND no input row was skipped on reading (the verifier's coverage check agrees) */
+function completeness(rep) {
+  const m = rep.metrics, cov = rep.verification.checks.find((c) => c.key === "coverage"), skipped = m.skipped_rows || 0;
+  return { full: m.placed_periods >= m.demand_periods && (!cov || cov.ok) && !skipped, skipped };
+}
 async function loadSchedule() {
   let rep;
   try { rep = await api("/api/report"); } catch {
@@ -345,10 +351,11 @@ async function loadSchedule() {
   try { $("#xofficial").hidden = !(await api("/api/status")).official; } catch { /* ignore */ }
   $("#noschedule").hidden = true; $("#schedbody").hidden = false;
   const m = rep.metrics, v = rep.verification;
-  const full = m.placed_periods >= m.demand_periods;
+  const { full, skipped } = completeness(rep);
+  const hardChecks = v.checks.filter((c) => c.key !== "coverage" && !c.na), hardOk = hardChecks.filter((c) => c.ok).length, hardAll = hardChecks.length;
   $("#sum").innerHTML = [
-    v.conflicts ? ["bad", "!", `ไม่ผ่านเงื่อนไขบังคับ ${v.conflicts} จุด`, "ดูรายละเอียดที่แท็บ สรุปผล"] : ["", "✓", "ไม่มีคาบชนกัน", `ตัวตรวจอิสระผ่านทุกข้อ (${v.checks.length - 1} ข้อ)`],
-    full ? ["", "✓", `วางครบ ${m.demand_periods.toLocaleString()} คาบ`, "ทุกวิชามีคาบครบตามหลักสูตร"] : ["warn", "!", `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ`, "ที่เหลือมีสาเหตุบอกไว้ในหมวดรายงาน"],
+    v.conflicts ? ["bad", "!", `ไม่ผ่านเงื่อนไขบังคับ ${v.conflicts} จุด`, "ดูรายละเอียดที่แท็บ สรุปผล"] : ["", "✓", "ไม่มีคาบชนกัน", `ผ่านเงื่อนไขบังคับ ${hardOk}/${hardAll} ข้อ` + (v.checks.some((c) => c.na) ? " (บางข้อตรวจไม่ได้)" : "") + (hardOk === hardAll && v.ok ? "" : " · ยังมีข้อที่ไม่ผ่าน ดูแท็บ สรุปผล")],
+    full ? ["", "✓", `วางครบ ${m.demand_periods.toLocaleString()} คาบ`, "ทุกวิชามีคาบครบตามหลักสูตร"] : skipped ? ["warn", "!", `ยังไม่ครบ: ข้ามตอนอ่านไฟล์ ${skipped} รายการ`, "รายการที่ข้ามไม่อยู่ในตาราง ดูที่แท็บ สรุปผล"] : ["warn", "!", `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ`, "ที่เหลือมีสาเหตุบอกไว้ในหมวดรายงาน"],
     ["", "⏱", m.latest_end ? `เลิกช้าสุด ${m.latest_end} น.` : "เลิกช้าสุด –", m.late_group_days ? `${m.late_group_days} วันเรียนของกลุ่มเลิกหลัง 16:00${m.late_forced_min ? " (เลี่ยงไม่ได้อย่างน้อย " + m.late_forced_min + ")" : ""}` : "ไม่มีวันเรียนที่เลิกหลัง 16:00"],
   ].map(([c, ic, t, s]) => `<div class="sumi ${c}"><i>${ic}</i><div><b>${esc(t)}</b><span>${esc(s)}</span></div></div>`).join("");
   $("#vstats").innerHTML = [
@@ -443,12 +450,12 @@ function renderTests(rep) {
   const unchecked = v.checks.filter((c) => c.na).length;
   const clashes = v.checks.filter((c) => ["teacher", "group", "room"].includes(c.key)).reduce((n, c) => n + c.count, 0);
   const okHard = hard.filter((c) => c.ok).length;
-  const full = m.placed_periods >= m.demand_periods;
+  const { full, skipped } = completeness({ metrics: m, verification: v });
   const secs = (p.recent_seconds || []).length ? Math.max(...p.recent_seconds) : rep.run.seconds;
   const cards = [
     ["ชนกันหรือไม่", clashes ? "bad" : "ok", clashes ? `พบ ${clashes} จุด` : "ไม่พบ", "ครู ห้อง และกลุ่มเรียน ไม่มีใครอยู่ที่ซ้อนกัน"],
     ["ผ่านเงื่อนไขบังคับหรือไม่", okHard === hard.length ? "ok" : "bad", `${okHard}/${hard.length} ข้อ`, "ตรวจโดยตัวตรวจอิสระที่ไม่ใช้โค้ดร่วมกับตัวจัดตาราง" + (unchecked ? ` · ตรวจไม่ได้ ${unchecked} ข้อ (ไฟล์ไม่มีข้อมูลความจุห้อง)` : "")],
-    ["ชั่วโมงเรียนครบหรือไม่", full ? "ok" : "warn", `${m.placed_periods.toLocaleString()}/${m.demand_periods.toLocaleString()} คาบ`, full ? "ทุกวิชามีคาบครบตามหลักสูตร" : "ที่ขาดมีสาเหตุบอกในรายการวางไม่ได้"],
+    ["ชั่วโมงเรียนครบหรือไม่", full ? "ok" : "warn", `${m.placed_periods.toLocaleString()}/${m.demand_periods.toLocaleString()} คาบ`, full ? "ทุกวิชามีคาบครบตามหลักสูตร" : skipped ? `ไม่ครบ: ข้ามตอนอ่านไฟล์ ${skipped} รายการ (ดูผลตรวจสอบด้านล่าง)` : "ที่ขาดมีสาเหตุบอกในรายการวางไม่ได้"],
     ["ใช้เวลาและเสถียรหรือไม่", p.errors ? "warn" : "ok", `${rep.run.seconds} วินาที`, `จัดสำเร็จ ${p.runs ?? 1} ครั้งในรอบนี้ เกิดข้อผิดพลาด ${p.errors ?? 0} ครั้ง (นานสุด ${secs} วินาที)`],
   ];
   $("#tests4").innerHTML = cards.map(([t, c, big, sub]) => `<div class="test ${c}"><span>${esc(t)}</span><b>${esc(big)}</b><small>${esc(sub)}</small></div>`).join("");
@@ -592,7 +599,7 @@ async function regenerate(reasons) {
     await loadSchedule(); loadOverview();
     let rep = null; try { rep = await api("/api/report"); } catch { /* ignore */ }
     const m = rep && rep.metrics, v = rep && rep.verification;
-    const full = m && m.placed_periods >= m.demand_periods, clean = v && !v.conflicts;
+    const full = rep && completeness(rep).full, clean = v && !v.conflicts;
     const una = v && v.checks.find((c) => c.key === "unavailable");
     const lines = [];
     if (m) lines.push(full ? `วางครบ ${m.demand_periods.toLocaleString()} คาบ` : `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ (ที่เหลือดูสาเหตุในแท็บ สรุปผล)`);

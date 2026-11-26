@@ -99,7 +99,9 @@ def missing_files(files: list[tuple[str, bytes]]) -> list[str]:
             best = "register"
         if best and best not in found:
             found[best] = fname
-    if len(found) < 3 or set(REQUIRED_FILES) <= set(found):
+    # teacher / room / group tables look the same in many general files; only these four mark the competition's format
+    distinctive = {"subject", "teach", "register", "timeslot"} & set(found)
+    if len(distinctive) < 2 or set(REQUIRED_FILES) <= set(found):
         return []
     return [REQUIRED_FILES[k] for k in REQUIRED_FILES if k not in found]
 

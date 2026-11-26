@@ -247,3 +247,106 @@ def test_first_run_with_blocking_problems_needs_an_explicit_ack():
     c.get("/api/auto/sample/small?start=false")
     assert c.post("/api/generate", json=body).status_code == 200
     _wait_idle(c)
+
+
+# ================================================================ second review round
+def _register_with(files, extra):
+    d = dict(files)
+    d["register.csv"] = d["register.csv"].rstrip(b"\n") + b"\n" + extra + b"\n"
+    return list(d.items())
+
+
+# ---- A. the summary must not say "complete" when rows were skipped (the verifier already says so)
+def test_report_exposes_incompleteness_for_the_ui():
+    c = _client()
+    r = _upload(c, _register_with(official.sample_files(), b"G1,UNKNOWN1"))
+    assert r.status_code == 200
+    c.post("/api/generate", json={"method": "cpsat", "seed": 1, "time_limit": 3, "quality": "fast", "ack": True})
+    _wait_idle(c)
+    rep = c.get("/api/report").json()
+    cov = next(x for x in rep["verification"]["checks"] if x["key"] == "coverage")
+    assert cov["ok"] is False and any("UNKNOWN1" in d for d in cov["details"])
+    assert rep["metrics"]["skipped_rows"] >= 1    # the page reads this instead of comparing placed >= demand
+
+
+# ---- B. the "go on anyway" gate survives a restart and also guards an import that starts straight away
+def test_blocking_findings_survive_a_restart():
+    from app.main import load_state, save_state
+    c = _client()
+    _upload(c, _register_with(official.sample_files(), b"G1,UNKNOWN1"))
+    save_state()
+    S.findings, S.file_report = [], []
+    load_state()
+    assert any(f["level"] == "error" for f in S.findings) and S.file_report
+    g = c.post("/api/generate", json={"method": "cpsat", "seed": 1, "time_limit": 3, "quality": "fast"})
+    assert g.status_code == 409
+
+
+def test_import_that_starts_immediately_also_needs_the_ack_when_blocked():
+    c = _client()
+    bad = _register_with(official.sample_files(), b"G1,UNKNOWN1")
+    r = c.post("/api/auto/import", files=[("files", (n, d, "text/csv")) for n, d in bad])      # start defaults to true
+    assert r.status_code == 200 and r.json()["job_id"] is None and r.json().get("needs_ack") is True
+    r2 = c.post("/api/auto/import", files=[("files", (n, d, "text/csv")) for n, d in bad], data={"ack": "true"})
+    assert r2.json()["job_id"]
+    _wait_idle(c)
+    ok = c.get("/api/auto/sample/small")                                                      # clean data starts at once
+    assert ok.json()["job_id"]
+    _wait_idle(c)
+
+
+# ---- C. a flat general set must not be mistaken for an incomplete competition set; a missing room.csv is said out loud
+def _flat_set_with_official_looking_headers():
+    return [
+        ("teachers.csv", b"teacher_id,teacher_name\nT1,Anan\nT2,Bee\n"),
+        ("rooms.csv", b"room_id,room_name\nR1,201\nR2,202\n"),
+        ("groups.csv", b"group_id,group_name,student_count\nG1,A1,20\nG2,A2,20\n"),
+        ("courses.csv", b"id,subject,teacher,group,periods\nC1,Math,T1,G1,3\nC2,Thai,T2,G2,3\n"),
+    ]
+
+
+def test_flat_general_set_is_not_rejected_as_an_incomplete_official_set():
+    c = _client()
+    r = _upload(c, _flat_set_with_official_looking_headers())
+    assert r.status_code == 200, r.text
+    assert r.json()["summary"]["courses"] == 2
+
+
+def test_official_set_without_room_csv_is_allowed_but_stated():
+    c = _client()
+    files = [(n, d) for n, d in official.sample_files() if n != "room.csv"]
+    r = _upload(c, files)
+    assert r.status_code == 200
+    msgs = " ".join(f["message"] for f in r.json()["findings"])
+    assert "room.csv" in msgs and "ห้อง" in msgs
+
+
+# ---- D. a room whose capacity is unknown is "cannot check", even when other rooms have a capacity
+def test_mixed_known_and_unknown_room_capacity_is_not_a_clean_pass():
+    from app.agent import run_agent
+    from app.loader import auto_load
+    files = []
+    for name, data in official.sample_files():
+        if name == "room.csv":
+            lines = data.decode("utf-8-sig").splitlines()
+            data = ("\n".join([lines[0] + ",capacity", lines[1] + ",1"] + [l + "," for l in lines[2:] if l.strip()]) + "\n").encode()
+        files.append((name, data))
+    prob, _ = auto_load(files)
+    assert sum(1 for r in prob.rooms.values() if r.capacity == 1) == 1 and sum(1 for r in prob.rooms.values() if r.capacity >= 10 ** 5) >= 2
+    run = run_agent(prob, "cpsat", 1, 3)
+    chk = next(x for x in run.verification["checks"] if x["key"] == "room_fit")
+    assert chk.get("na") or chk.get("partial"), chk       # never a plain "passed"
+    assert "ตรวจไม่ได้" in chk["label"] or "ตรวจได้" in chk["label"]
+
+
+# ---- E. the older commit endpoint must also stop old jobs and drop old per-data state
+def test_commit_stops_a_running_job_and_clears_old_state():
+    c = _client()
+    c.get("/api/auto/sample/medium")                 # a long job is running
+    time.sleep(1.0)
+    pend = c.get("/api/sample/small")
+    assert pend.status_code == 200
+    assert c.post("/api/import/commit").status_code == 200
+    assert not any(j["status"] == "running" for j in S.jobs.values())
+    _wait_idle(c)
+    assert S.current_run() is None and S.conditions == [] and S.problem.summary()["groups"] == 6

@@ -102,8 +102,13 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         return {"key": key, "label": label, "ok": not details, "count": len(details), "details": details[:50]}
 
     room_fit = chk("room_fit", "ห้องจุพอและประเภทตรงวิชา", bad_room)
-    if all(r.capacity >= 10 ** 5 for r in prob.rooms.values()):   # no capacity data at all: say so instead of "passed"
+    used = [prob.rooms[pl.room_id] for pl in placements if pl.room_id in prob.rooms]
+    unknown_use = sum(1 for r in used if r.capacity >= 10 ** 5)   # a room with no stated capacity cannot be checked
+    if used and unknown_use == len(used):
         room_fit.update(na=True, ok=True, count=0, details=[], label="ห้องจุพอ: ตรวจไม่ได้ (ไฟล์ไม่มีความจุห้อง)")
+    elif unknown_use:
+        room_fit["partial"] = True
+        room_fit["label"] = f"ห้องจุพอ: ตรวจได้ {len(used) - unknown_use} จาก {len(used)} บล็อก (อีก {unknown_use} บล็อกอยู่ห้องที่ไม่ทราบความจุ)"
     checks = [
         chk("teacher", "ครูไม่สอนซ้อนคาบ", teacher_clash),
         chk("group", "กลุ่มเรียนไม่เรียนซ้อนคาบ", group_clash),

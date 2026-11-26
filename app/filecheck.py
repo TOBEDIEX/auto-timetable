@@ -180,6 +180,9 @@ def crosscheck(files: list[tuple[str, bytes]], prob) -> list[dict]:
         link("register", "group_id", groups, "student_group.csv", "subject_id", subjects, "subject.csv")
         link("teach", "teacher_id", teachers, "teacher.csv", "subject_id", subjects, "subject.csv")
 
+        if "room" not in found:
+            out.append(_finding("warn", 2, "room.csv", "ไม่มีไฟล์ room.csv (ข้อมูลห้อง) ในชุดนี้",
+                                "ระบบสร้างห้องสมมติให้เอง (ไม่ตรวจความจุ ตรวจไม่ได้ว่าห้องพอ) ถ้ามีไฟล์ห้องจริง ให้เพิ่มแล้วอัปโหลดใหม่"))
         # subjects that are registered but nobody may teach
         h, rows, _ = found["register"]
         i_s = official._col(h, "subject_id")

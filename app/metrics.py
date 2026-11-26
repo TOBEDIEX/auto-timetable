@@ -94,7 +94,7 @@ def compute_metrics(prob: Problem, placements: list[Placement], weights=None) ->
         "latest_end": cfg.time_of(latest) if latest else "",
         "late_group_days": len(late_gd), "group_days": len(group_days),
         "late_forced_min": forced_late_group_days(prob),
-        "placed_periods": placed, "demand_periods": demand,
+        "placed_periods": placed, "demand_periods": demand, "skipped_rows": len(prob.skipped),
         "room_utilization_pct": round(100 * total_used / room_slots, 1) if room_slots else 0,
         "idle_periods": idle,
         "avg_teacher_per_day": round(sum(t["avg_per_day"] for t in teachers if t["days"]) /

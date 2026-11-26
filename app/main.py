@@ -79,7 +79,8 @@ def _problem_from_dict(doc: dict) -> Problem:
 
 def save_state():
     with S.lock:
-        doc = {"problem": S.problem.to_dict() if S.problem else None, "weights": S.weights, "conditions": S.conditions, "run": None}
+        doc = {"problem": S.problem.to_dict() if S.problem else None, "weights": S.weights, "conditions": S.conditions,
+               "file_report": S.file_report, "findings": S.findings, "run": None}
         r = S.current_run()
         if r:
             doc["run"] = {"id": r.id, "method": r.method, "seed": r.seed, "params": r.params, "trace": r.trace,
@@ -99,6 +100,8 @@ def load_state():
             S.problem = _problem_from_dict(doc["problem"])
         S.weights = {**DEFAULT_WEIGHTS, **doc.get("weights", {})}
         S.conditions = list(doc.get("conditions") or [])
+        S.file_report = list(doc.get("file_report") or [])
+        S.findings = list(doc.get("findings") or [])
         r = doc.get("run")
         if r and S.problem:
             pls = [Placement(**p) for p in r["placements"]]
@@ -221,10 +224,12 @@ async def commit(_: dict = Depends(admin)):
             raise HTTPException(400, "ยังไม่มีข้อมูลที่รอบันทึก")
         if has_errors(S.pending_issues):
             raise HTTPException(400, "ยังมี error ต้องแก้ก่อนบันทึก")
+        _supersede_running_jobs()
         S.problem, S.pending = S.pending, None
         S.runs.clear()
         S.current = None
         S.undo.clear()
+        S.conditions, S.file_report, S.findings = [], [], []
     save_state()
     return {"ok": True, "summary": S.problem.summary()}
 
@@ -320,7 +325,7 @@ async def generate(request: Request, _: dict = Depends(admin)):
     method = body.get("method", "cpsat")
     if method not in ("greedy", "ga", "cpsat", "compare"):
         raise HTTPException(400, "วิธีไม่ถูกต้อง")
-    blocking = [f for f in S.findings if f["level"] == "error"]
+    blocking = _blocking()
     if S.current_run() is None and blocking and not body.get("ack"):   # first timetable only: a deliberate "go on anyway"
         raise HTTPException(409, f"พบปัญหา {len(blocking)} ข้อที่ทำให้จัดไม่ครบ เช่น: {blocking[0]['message']} "
                                  "กดยืนยันเพื่อจัดต่อโดยข้ามรายการที่ผิด หรือแก้ไฟล์แล้วอัปโหลดใหม่")
@@ -344,6 +349,14 @@ def _diff_runs(prev, new) -> Optional[dict]:
     old = {key(p) for p in prev.placements}
     now = [key(p) for p in new.placements]
     return {"moved": sum(1 for k in now if k not in old), "total": len(now)}
+
+
+def _blocking() -> list:
+    """Problems that will make the first timetable incomplete. Read from what was saved with the data, so it survives a restart."""
+    out = [f for f in S.findings if f["level"] == "error"]
+    if S.problem is not None and not out and S.problem.skipped:
+        out = [{"message": S.problem.skipped[0]}]
+    return out
 
 
 def _supersede_running_jobs() -> None:
@@ -428,7 +441,7 @@ def _job_choice(method: str, quality: str) -> tuple[str, str]:
 
 
 def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", quality: str = "normal", start: bool = True,
-           files: Optional[list] = None, findings: Optional[list] = None) -> dict:
+           files: Optional[list] = None, findings: Optional[list] = None, ack: bool = False) -> dict:
     _supersede_running_jobs()   # also when no new job starts (start=False): an old result must never land on the new data
     with S.lock:
         S.problem = prob
@@ -444,14 +457,15 @@ def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", qual
         S.pending = None
     save_state()
     # start=False: the data is loaded and the admin may add conditions first; the timetable is generated on request
-    job_id = _start_job(method, 42, auto_time_limit(prob, quality), False, replace=True, quick=(quality == "fast")) if start else None
-    return {"job_id": job_id, "summary": prob.summary(), "fixes": S.fix_log, "files": S.file_report,
+    needs_ack = bool(start and not ack and _blocking())   # the same rule as /api/generate, for an import that starts straight away
+    job_id = _start_job(method, 42, auto_time_limit(prob, quality), False, replace=True, quick=(quality == "fast")) if (start and not needs_ack) else None
+    return {"job_id": job_id, "needs_ack": needs_ack, "summary": prob.summary(), "fixes": S.fix_log, "files": S.file_report,
             "findings": S.findings, "merge": filecheck.merge_summary(prob, S.file_report)}
 
 
 @app.post("/api/auto/import")
 async def auto_import(files: list[UploadFile] = File(...), method: str = Form("cpsat"), quality: str = Form("normal"),
-                      start: bool = Form(True), _: dict = Depends(admin)):
+                      start: bool = Form(True), ack: bool = Form(False), _: dict = Depends(admin)):
     """Any file(s) in -> repaired -> timetable job started. Never asks the user to fix anything."""
     data = [(f.filename or "file", await f.read()) for f in files]
     if not data:
@@ -468,7 +482,7 @@ async def auto_import(files: list[UploadFile] = File(...), method: str = Form("c
         raise HTTPException(422, "อ่านรายวิชาจากไฟล์นี้ไม่ได้เลย (ไม่พบตารางที่มีรหัสวิชา/ครู/กลุ่ม/จำนวนคาบ) ลองส่งไฟล์ที่มีรายวิชา")
     method, quality = _job_choice(method, quality)
     report = filecheck.check_files(data) + [{"file": zn, "kind": "ไฟล์ zip", "rows": 0, "status": "warn", "notes": [msg], "size": 0} for zn, msg in zip_notes]
-    return _adopt(prob, issues, ", ".join(n for n, _ in data), method, quality, start, report, filecheck.crosscheck(data, prob))
+    return _adopt(prob, issues, ", ".join(n for n, _ in data), method, quality, start, report, filecheck.crosscheck(data, prob), ack)
 
 
 @app.get("/api/auto/sample/{size}")
@@ -520,7 +534,8 @@ async def overview(_: dict = Depends(user)):
         "pct": round(100 * placed / demand) if demand else 0,
         "has_schedule": r is not None, "official": p.source_format == "official",
         "run": {"id": r.id, "method": r.method, "seconds": r.seconds, "conflicts": r.verification.get("conflicts"),
-                "ok": r.verification.get("ok"), "unplaced": len(r.unplaced)} if r else None,
+                "ok": r.verification.get("ok"), "unplaced": len(r.unplaced),
+                "skipped": len(S.problem.skipped)} if r else None,
         "fixes": getattr(S, "fix_log", {"total": 0, "groups": []}),
         "config": {"days": p.config.days, "periods": p.config.periods, "break_after": p.config.break_after,
                    "start": p.config.start, "end": p.config.end_time()},
