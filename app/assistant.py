@@ -14,6 +14,7 @@ import json
 import os
 import re
 import time
+from collections import defaultdict
 from typing import Optional
 
 from .loader import _fz, parse_slots
@@ -285,6 +286,7 @@ period table). Omit "from"/"to" when the whole day is meant.
  rules:     {"action":"teacher_hours","who":{"teacher":"<id>"}|{"role":"หัวหน้า"}|{"dept":"คอมพิวเตอร์"}|{"all":true},"min":n,"max":n}   (weekly teaching hours; 1 ชั่วโมง = 1 คาบ; min and/or max)
             {"action":"teacher_every_day","who":{ same choices as teacher_hours }}                                (must teach on every day)
             {"action":"subject_advisor_only","subject":"..","group":"<optional>"}                              (only the class advisor may teach it)
+            {"action":"subject_joint","subject":"..","groups":["<group id>",..optional]}                       (several groups attend this subject TOGETHER: same time, one shared room)
  teachers:  {"action":"teacher_unavailable","teacher":"<teacher id>","days":[..],"from":n,"to":n}   (a teacher on leave: days ["ทุกวัน"])
             {"action":"teacher_max_per_day","teacher":"<teacher id>","value":<int>}
             {"action":"teacher_max_per_week","teacher":"<teacher id>","value":<int>}
@@ -292,7 +294,7 @@ period table). Omit "from"/"to" when the whole day is meant.
 Wording hints: "X เป็นหัวหน้า / หัวหน้าแผนก Y" = teacher_role; "ครูที่ปรึกษา" = group_advisor; "ห้อง X คือห้องคอมพิวเตอร์ / สนาม" = room_type;
 "วิชา X ต้องเรียนห้องคอมพิวเตอร์ / ที่สนาม" = subject_type (and room_type too when the user just named which room it is);
 "ต้องสอน อย่างน้อย N / ไม่เกิน N / N–M ชั่วโมง" = teacher_hours (min / max); "ต้องสอนทุกวัน" = teacher_every_day;
-"ครูผู้สอนต้องเป็นครูที่ปรึกษา" = subject_advisor_only. A message may tell a fact AND set a rule ("ครูสมศรีเป็นหัวหน้าแผนก สอนได้ไม่เกิน 6 ชม."):
+"ครูผู้สอนต้องเป็นครูที่ปรึกษา" = subject_advisor_only; "เรียนรวมกัน / เรียนพร้อมกันทุกกลุ่ม" = subject_joint. A message may tell a fact AND set a rule ("ครูสมศรีเป็นหัวหน้าแผนก สอนได้ไม่เกิน 6 ชม."):
 emit both actions, the fact first. If a rule needs a fact the user has not told yet (e.g. the head teachers), ask who first.
 Example: "ครูสมศรี เป็นหัวหน้าแผนก ให้แกสอนได้ไม่เกิน 6 ช.ม ต่อสัปดาห์" -> actions [{"action":"teacher_role","teachers":["<id of สมศรี>"],"role":"หัวหน้า"},
 {"action":"teacher_hours","who":{"teacher":"<id of สมศรี>"},"max":6}]  (the person is named, so the rule is about her, not about every head).
@@ -356,10 +358,27 @@ def _chat_context(prob: Problem, facts: Optional[list[str]], hist: Optional[list
     subjects = {}
     for c in prob.courses.values():
         subjects.setdefault(c.subject, c.code or c.id)
-    parts = [_schedule_hint(prob), "Teachers: " + _teacher_list(prob, hist),
-             "Groups: " + _named_list([(g.id, g.name) for g in prob.groups.values()], hist),
-             "Rooms: " + _named_list([(r.id, r.name) for r in prob.rooms.values()], hist),
-             "Subjects: " + _named_list([(code, name) for name, code in subjects.items()], hist)]
+    def tag(t):
+        bits = [x for x in (t.role, t.dept and f"แผนก{t.dept}", t.min_per_week is not None and f"min {t.min_per_week}h", t.max_per_week is not None and f"max {t.max_per_week}h",
+                            t.every_day and "every day") if x]
+        return f"{t.id}={t.name}" + (f" [{', '.join(map(str, bits))}]" if bits else "")
+
+    def gtag(g):
+        adv = ", ".join(prob.teachers[i].name for i in g.advisors if i in prob.teachers)
+        return f"{g.id}={g.name} ({g.size} คน" + (f"; advisor: {adv}" if adv else "") + ")"
+
+    def rtag(r):
+        return f"{r.id}={r.name}" + (f" [{r.type}]" if r.type != "ทั่วไป" else "")
+
+    kinds = defaultdict(list)
+    for c in prob.courses.values():
+        kinds[c.subject].append(c)
+    stag = lambda name, code: f"{code}={name}" + (lambda cs: (f" [{cs[0].room_type}" + ("; joint class" if cs[0].joint else "") + "]") if cs[0].room_type != "ทั่วไป" or cs[0].joint else "")(kinds[name])
+    parts = [_schedule_hint(prob), "Teachers: " + (", ".join(tag(t) for t in prob.teachers.values()) if len(prob.teachers) <= 60 else _teacher_list(prob, hist)),
+             "Groups: " + (", ".join(gtag(g) for g in prob.groups.values()) if len(prob.groups) <= 40 else _named_list([(g.id, g.name) for g in prob.groups.values()], hist)),
+             "Rooms: " + (", ".join(rtag(r) for r in prob.rooms.values()) if len(prob.rooms) <= 40 else _named_list([(r.id, r.name) for r in prob.rooms.values()], hist)),
+             "Subjects: " + (", ".join(stag(n, c) for n, c in subjects.items()) if len(subjects) <= 40 else _named_list([(code, name) for name, code in subjects.items()], hist)),
+             "Facts already known to the system are shown in [..] and (advisor: ..): never ask for them again."]
     if facts:
         parts.append("Latest results (facts):\n" + "\n".join(facts))
     else:
@@ -424,7 +443,7 @@ def _courses_of(prob: Problem, a: dict) -> list[tuple[str, str]]:
 
 
 def _mentioned(blob: str, ident: str, name: str) -> bool:
-    core = rules_th._title_free(name)
+    core = re.sub(r"^วิชา\s*", "", rules_th._title_free(name))   # "วิชาภาษาไทย" is mentioned by "ภาษาไทย"
     low = blob.lower()
     return (len(core) >= 2 and core.lower() in low) or (len(str(ident)) >= 3 and str(ident).lower() in low)
 

@@ -78,6 +78,20 @@ def _col(headers, name):
     return headers.index(name) if name in headers else None
 
 
+def _anycol(headers, names):
+    """First column whose header is one of `names` (ignoring case/spaces): optional columns the competition may add."""
+    norm = {re.sub(r"\s+", "", str(h)).lower(): i for i, h in enumerate(headers)}
+    for n in names:
+        i = norm.get(re.sub(r"\s+", "", n).lower())
+        if i is not None:
+            return i
+    return None
+
+
+def _truthy(v) -> bool:
+    return str(v or "").strip().lower() in ("1", "y", "yes", "true", "t", "ใช่", "รวม", "เรียนรวม", "x", "✓")
+
+
 REQUIRED_FILES = {"teacher": "teacher.csv", "student_group": "student_group.csv", "subject": "subject.csv",
                   "teach": "teach.csv", "register": "register.csv", "timeslot": "timeslot.csv"}
 
@@ -217,19 +231,44 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
     # ---- teachers / rooms / groups -------------------------------------------------------------
     h, rows, fn = found["teacher"]
     i_id, i_nm = _col(h, "teacher_id"), _col(h, "teacher_name")
+    i_pos = _anycol(h, ("position", "role", "ตำแหน่ง"))
+    i_dep = _anycol(h, ("dept", "department", "แผนก"))
+    i_hrs = _anycol(h, ("hours", "weekly_hours", "ชั่วโมงสอน", "ชั่วโมง"))
+    i_lo, i_hi = _anycol(h, ("min_hours", "min_per_week", "ชั่วโมงขั้นต่ำ")), _anycol(h, ("max_hours", "max_per_week", "ชั่วโมงสูงสุด"))
+    i_un = _anycol(h, ("unavailable", "เวลาไม่สะดวก", "ไม่สะดวก"))
+    extra_t = []
     dup_t = []
     for n, r in enumerate(rows, start=2):
         tid = _cellstr(r[i_id]) if i_id is not None and i_id < len(r) else ""
         if tid and tid not in prob.teachers:
             nm = _cellstr(r[i_nm]) if i_nm is not None and i_nm < len(r) else tid
-            prob.teachers[tid] = Teacher(tid, nm or tid, cfg.usable_periods, set(), n)
+            t = prob.teachers[tid] = Teacher(tid, nm or tid, cfg.usable_periods, set(), n)
+            cell = lambda i: _cellstr(r[i]) if i is not None and i < len(r) else ""
+            t.role, t.dept = cell(i_pos), cell(i_dep)
+            m = re.search(r"(\d+)\s*(?:-|–|ถึง)\s*(\d+)", cell(i_hrs))
+            lo, hi = (int(m.group(1)), int(m.group(2))) if m else (_to_int(cell(i_lo)), _to_int(cell(i_hi)))
+            if lo:
+                t.min_per_week = lo
+            if hi:
+                t.max_per_week = hi
+            if cell(i_un):
+                from .loader import parse_slots
+                slots, bad = parse_slots(cell(i_un), cfg)
+                t.unavailable |= slots
+                if bad:
+                    extra_t.append(f"{t.name}: อ่านเวลาไม่สะดวก '{cell(i_un)}' ไม่ได้ (ใช้รูปแบบ จ.1-4;ศ.6-9 หรือบอกผ่านแชท)")
+            if t.role or t.dept or lo or hi or t.unavailable:
+                extra_t.append(t.name)
         elif tid:
             dup_t.append(tid)
     if dup_t:
         note("dup_id", f"รหัสครูซ้ำ {len(dup_t)} แถว ใช้แถวแรก: {', '.join(sorted(set(dup_t))[:5])}", fn)
+    if extra_t:
+        note("teacher_columns", f"อ่านข้อมูลเพิ่มของครูจากไฟล์ (ตำแหน่ง/แผนก/ชั่วโมงสอน/เวลาไม่สะดวก): {', '.join(x for x in extra_t[:4])}" + (f" และอีก {len(extra_t) - 4}" if len(extra_t) > 4 else ""), fn)
     if "room" in found:
         h, rows, fn = found["room"]
         i_id, i_nm = _col(h, "room_id"), _col(h, "room_name")
+        i_rt = _anycol(h, ("type", "room_type", "ประเภท", "ชนิด", "ประเภทห้อง"))
         i_cap = next((c for c in (_col(h, k) for k in ("capacity", "room_capacity", "seats", "seat", "จำนวนที่นั่ง", "ความจุ")) if c is not None), None)
         dup_r, with_cap = [], 0
         for n, r in enumerate(rows, start=2):
@@ -239,7 +278,8 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
                 cap = _to_int(r[i_cap]) if i_cap is not None and i_cap < len(r) else None
                 with_cap += 1 if cap and cap > 0 else 0
                 # no capacity in the file = unconstrained (and reported as "cannot check"); a stated capacity is enforced
-                prob.rooms[rid] = Room(rid, nm or rid, cap if cap and cap > 0 else 10 ** 6, "ทั่วไป", n)
+                rt = _cellstr(r[i_rt]) if i_rt is not None and i_rt < len(r) else ""
+                prob.rooms[rid] = Room(rid, nm or rid, cap if cap and cap > 0 else 10 ** 6, rt or "ทั่วไป", n)
             elif rid:
                 dup_r.append(rid)
         if dup_r:
@@ -271,6 +311,10 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
     # ---- subjects, teaching rights, registrations ----------------------------------------------
     h, rows, fn = found["subject"]
     i_id, i_nm, i_t, i_p = (_col(h, k) for k in ("subject_id", "subject_name", "theory", "practice"))
+    i_srt = _anycol(h, ("room_type", "room", "ห้อง", "ห้องเรียน", "ประเภทห้อง"))
+    i_joint = _anycol(h, ("joint", "รวม", "เรียนรวม"))
+    i_time = _anycol(h, ("time", "เวลาเรียน", "fixed_time", "เวลา"))
+    subj_rt, subj_joint, subj_pin = {}, set(), {}
     subj = {}
     for r in rows:
         sid = _cellstr(r[i_id]) if i_id is not None and i_id < len(r) else ""
@@ -278,6 +322,19 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
             th = _to_int(r[i_t]) if i_t is not None and i_t < len(r) else 0
             pr = _to_int(r[i_p]) if i_p is not None and i_p < len(r) else 0
             subj[sid] = (_cellstr(r[i_nm]) if i_nm is not None and i_nm < len(r) else sid, (th or 0) + (pr or 0))
+            rt = _cellstr(r[i_srt]) if i_srt is not None and i_srt < len(r) else ""
+            if rt and rt not in ("-", "–"):
+                subj_rt[sid] = rt
+            if i_joint is not None and i_joint < len(r) and _truthy(r[i_joint]):
+                subj_joint.add(sid)
+            tm = _cellstr(r[i_time]) if i_time is not None and i_time < len(r) else ""
+            if tm and tm not in ("-", "–"):   # a fixed time such as "วันพุธ 15.00 - 17.00"
+                from . import rules_th
+                from .conditions import day_index
+                dd, pp = rules_th.parse_days(tm), rules_th.parse_periods(tm, cfg)
+                di = day_index(dd[0]) if dd and dd[0] != "ทุกวัน" else None
+                if di is not None and pp:
+                    subj_pin[sid] = (di, pp["from"] - 1)
     h, rows, fn = found["teach"]
     i_t, i_s = _col(h, "teacher_id"), _col(h, "subject_id")
     can_teach = defaultdict(list)
@@ -312,7 +369,17 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
         # blocks of up to 4 periods (5 -> 4+1, 6 -> 4+2, 8 -> 4+4). Measured on this format: 4-period blocks
         # fit the 4-period morning exactly and finish much earlier than an even 3+2 split (which wastes a period).
         block = min(periods, 4)
-        prob.courses[f"{g}|{s}"] = Course(f"{g}|{s}", name, g, "", periods, "ทั่วไป", block, n, s, list(cands), False)
+        prob.courses[f"{g}|{s}"] = Course(f"{g}|{s}", name, g, "", periods, subj_rt.get(s, "ทั่วไป"), block, n, s, list(cands), False,
+                                          pin=subj_pin.get(s), joint=("J:" + s) if s in subj_joint else "")
+    if subj_rt or subj_joint or subj_pin:
+        note("subject_columns", "อ่านข้อมูลเพิ่มของวิชาจากไฟล์: " + " · ".join(x for x in (f"ชนิดห้อง {len(subj_rt)} วิชา" if subj_rt else "",
+             f"เรียนรวม {len(subj_joint)} วิชา" if subj_joint else "", f"ล็อกเวลา {len(subj_pin)} วิชา" if subj_pin else "") if x), fn)
+    # a joint class of one group is just a class
+    for tag in {c.joint for c in prob.courses.values() if c.joint}:
+        if sum(1 for c in prob.courses.values() if c.joint == tag) < 2:
+            for c in prob.courses.values():
+                if c.joint == tag:
+                    c.joint = ""
     note("register_loaded", f"อ่านการลงทะเบียน {len(prob.courses)} รายการ รวม {sum(c.periods for c in prob.courses.values())} คาบ "
                             f"(คาบของวิชา = theory + practice)", fn)
     note("block_assumed", "ข้อมูลไม่ระบุคาบติดกัน: สอนเป็นบล็อกไม่เกิน 4 คาบติดกัน (เช่น 5 คาบ = 4+1) ซึ่งทำให้เลิกเร็วที่สุดตามที่วัด", fn)

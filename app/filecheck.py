@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import io
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 
 from . import loader, official
 
@@ -410,6 +410,17 @@ def _rule_feasibility(prob, tload) -> list[dict]:
             out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"ครู {t.name} ต้องสอนทุกวัน ({cfg.days} วัน) แต่" + (f"มีเวลาว่างแค่ {free_days} วัน" if free_days < cfg.days
                                 else f"สอนได้สูงสุด {sessions} ช่วงเรียนต่อสัปดาห์ (หนึ่งช่วงแบ่งข้ามวันไม่ได้) น้อยกว่า {cfg.days} วัน"),
                                 "ขยายเวลาว่างของครู เพิ่มวิชาที่ครูสอนได้ หรือแบ่งวิชาเป็นช่วงสั้นลง"))
+    by_joint = defaultdict(list)
+    for c in prob.courses.values():
+        if c.joint:
+            by_joint[c.joint].append(c)
+    for tag, cs in by_joint.items():   # a joint class meets all groups at once, so every group needs a different teacher
+        fixed = [c.teacher_id for c in cs if c.teacher_id and not (c.candidates and c.auto_teacher)]
+        pool = {t for c in cs for t in (c.candidates if c.candidates else [c.teacher_id]) if t}
+        if len(set(fixed)) < len(fixed):
+            out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"วิชาเรียนรวม {cs[0].subject}: ครูคนเดียวกันถูกกำหนดสอนมากกว่าหนึ่งกลุ่ม แต่ทุกกลุ่มเรียนพร้อมกัน ต้องเป็นครูคนละคน", "แก้ครูผู้สอนในข้อมูลให้ต่างกันทุกกลุ่ม"))
+        elif len(pool) < len(cs):
+            out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"วิชาเรียนรวม {cs[0].subject} มี {len(cs)} กลุ่ม แต่มีครูที่สอนได้แค่ {len(pool)} คน (ต้องคนละคนเพราะทุกกลุ่มเรียนพร้อมกัน)", "เพิ่มครูที่สอนวิชานี้ได้ใน teach.csv"))
     missing = sorted({c.room_type for c in prob.courses.values() if not prob.compatible_rooms(c)})
     if missing:
         out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"วิชาที่ต้องใช้ห้องชนิด {', '.join(missing[:3])} แต่ไม่มีห้องชนิดนี้ที่จุกลุ่มเรียนได้ในข้อมูล",
@@ -425,7 +436,7 @@ def feasibility(prob) -> list[dict]:
     load, tload = Counter(), Counter()
     for c in prob.courses.values():
         load[c.group_id] += c.periods
-        if c.teacher_id:
+        if c.teacher_id and not (c.candidates and c.auto_teacher):   # an engine-chosen teacher can still change: no proof from it
             tload[c.teacher_id] += c.periods
     gcap = {}
     for gid, n in load.items():
@@ -451,7 +462,7 @@ def feasibility(prob) -> list[dict]:
     deadline = time.monotonic() + 8.0
     by_teacher: dict = {}
     for c in prob.courses.values():
-        if c.teacher_id in prob.teachers and c.periods:
+        if c.teacher_id in prob.teachers and c.periods and not (c.candidates and c.auto_teacher):
             by_teacher.setdefault(c.teacher_id, []).append(c)
     for tid, cs in by_teacher.items():
         t = prob.teachers[tid]

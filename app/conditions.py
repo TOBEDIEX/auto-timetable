@@ -23,7 +23,7 @@ from .model import DAY_NAMES, DAY_SHORT, Placement, Problem
 
 # Facts the administrator tells the system (who is head, who advises a class, which room is a computer room) and rules built on them.
 FACT_KINDS = ("teacher_role", "group_advisor", "room_type", "subject_type")
-RULE_KINDS = ("teacher_hours", "teacher_every_day", "subject_advisor_only")
+RULE_KINDS = ("teacher_hours", "teacher_every_day", "subject_advisor_only", "subject_joint")
 NEW_KINDS = FACT_KINDS + RULE_KINDS
 KINDS = ("teacher_unavailable", "teacher_max_per_day", "teacher_max_per_week", "teacher_replace",
          "group_unavailable", "room_unavailable", "block_time",
@@ -346,6 +346,27 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
             return None, err
         ids = sorted(t.id for t in ts)
         return {"action": kind, "teachers": ids, "who_label": label, "key": f"{kind}:{','.join(ids)}", "text": f"{label} ต้องมีคาบสอนทุกวัน ({cfg.days} วัน)"}, ""
+    if kind == "subject_joint":
+        cs, err = _need_courses(prob, a, single=False)
+        if err:
+            return None, err
+        if a.get("groups"):
+            keep = {g.id for g in (find_group(prob, r) for r in _refs(a, "groups", "group")) if g}
+            cs = [c for c in cs if c.group_id in keep]
+        if len(cs) < 2:
+            return None, "เรียนรวมต้องมีอย่างน้อย 2 กลุ่มเรียนที่ลงทะเบียนวิชานี้"
+        if len({c.periods for c in cs}) > 1 or len({max(1, c.block) for c in cs}) > 1:
+            return None, "เรียนรวมไม่ได้: จำนวนคาบหรือความยาวช่วงเรียนของแต่ละกลุ่มไม่เท่ากัน"
+        if len({c.room_type for c in cs}) > 1:
+            return None, "เรียนรวมไม่ได้: แต่ละกลุ่มใช้ห้องต่างชนิดกัน"
+        ids = sorted(c.id for c in cs)
+        tag = "J:" + (cs[0].code or cs[0].subject)
+        total = sum(prob.groups[c.group_id].size for c in cs if c.group_id in prob.groups)
+        rooms = [r for r in prob.rooms.values() if r.type == cs[0].room_type and r.capacity >= total]
+        names = ", ".join(sorted({prob.groups[c.group_id].name for c in cs if c.group_id in prob.groups})[:4])
+        return {"action": kind, "course_ids": ids, "tag": tag, "key": f"{kind}:{','.join(ids)}",
+                "text": f"วิชา {cs[0].subject} เรียนรวม {len(cs)} กลุ่ม ({names}) เวลาเดียวกัน ห้องเดียวกัน (รวม {total} คน)"
+                        + ("" if rooms else f" · ยังไม่มีห้องชนิด {cs[0].room_type} ที่จุ {total} คน")}, ""
     # subject_advisor_only
     cs, err = _need_courses(prob, a, single=False)
     if err:
@@ -405,6 +426,12 @@ def _apply_new(prob: Problem, c: dict, rec: dict) -> Optional[dict]:
                 t.max_per_week, moved = c["max"], True
         if not moved:
             return None
+    elif kind == "subject_joint":
+        rec["changes"] = [[i, prob.courses[i].joint] for i in c["course_ids"]]
+        if all(j == c["tag"] for _, j in rec["changes"]):
+            return None
+        for i in c["course_ids"]:
+            prob.courses[i].joint = c["tag"]
     elif kind == "teacher_every_day":
         rec["changes"] = [[i, prob.teachers[i].every_day] for i in c["teachers"]]
         if all(prob.teachers[i].every_day for i in c["teachers"]):
@@ -436,6 +463,8 @@ def _revert_new(prob: Problem, rec: dict) -> None:
             prob.courses[ch[0]].room_type = ch[1]
         elif kind == "teacher_hours" and ch[0] in prob.teachers:
             prob.teachers[ch[0]].min_per_week, prob.teachers[ch[0]].max_per_week = ch[1], ch[2]
+        elif kind == "subject_joint" and ch[0] in prob.courses:
+            prob.courses[ch[0]].joint = ch[1]
         elif kind == "teacher_every_day" and ch[0] in prob.teachers:
             prob.teachers[ch[0]].every_day = ch[1]
         elif kind == "subject_advisor_only" and ch[0] in prob.courses:
@@ -460,6 +489,12 @@ def _impact_new(prob: Problem, placements: list[Placement], a: dict) -> list[Pla
         return [pl for i in a["teachers"] if len({p.day for p in by_t.get(i, [])}) < prob.config.days for pl in by_t.get(i, [])]
     if kind == "subject_advisor_only":
         return [pl for pl in placements if pl.course_id in a["course_ids"] and prob.courses[pl.course_id].teacher_id not in a["plan"][pl.course_id]]
+    if kind == "subject_joint":
+        by = defaultdict(set)
+        for pl in placements:
+            if pl.course_id in a["course_ids"]:
+                by[pl.index].add((pl.day, pl.start))
+        return [pl for pl in placements if pl.course_id in a["course_ids"] and len(by[pl.index]) > 1]
     if kind == "subject_type":
         return [pl for pl in placements if pl.course_id in a["course_ids"] and prob.rooms[pl.room_id].type != a["room_type"]]
     return []
@@ -546,9 +581,11 @@ def validate(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         return {"action": kind, "slots": s, "text": f"ปิดการเรียนทุกกลุ่ม {describe_slots(slots, cfg)} ({len(slots)} คาบ)"}, ""
 
     # subject kinds
-    cs, err = _need_courses(prob, a, single=(kind == "subject_pin"))
+    cs, err = _need_courses(prob, a, single=False)
     if err:
         return None, err
+    if kind == "subject_pin" and len(cs) > 1 and not (cs[0].joint and len({c.joint for c in cs}) == 1):
+        return None, f"วิชา '{a.get('subject')}' มี {len(cs)} กลุ่ม ระบุกลุ่มเรียนด้วย"
     ids = sorted(c.id for c in cs)
     label = _course_label(prob, cs)
     if kind == "subject_periods":
@@ -569,11 +606,12 @@ def validate(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         if not cfg.can_start_block(p - 1, first):
             return None, f"เริ่มคาบ {p} ไม่ได้: วิชานี้เรียนต่อเนื่อง {first} คาบ ซึ่งชนช่วงพักหรือเกินเวลาเรียน"
         slots = {(d, p - 1 + i) for i in range(first)}
-        t, g = prob.teachers.get(c.teacher_id), prob.groups.get(c.group_id)
-        for who, bad in (("ครู", t.unavailable if t else set()), ("กลุ่มเรียน", g.unavailable if g else set()), ("ระบบ", cfg.blocked)):
-            if slots & bad:
-                return None, f"ล็อกที่นี่ไม่ได้: {who}ไม่ว่างในช่วงเวลานั้น"
-        return {"action": kind, "course_ids": ids, "day": DAY_NAMES[d], "period": p, "key": f"{kind}:{ids[0]}",
+        for c2 in cs:
+            t, g = prob.teachers.get(c2.teacher_id), prob.groups.get(c2.group_id)
+            for who, bad in (("ครู", t.unavailable if t else set()), ("กลุ่มเรียน", g.unavailable if g else set()), ("ระบบ", cfg.blocked)):
+                if slots & bad:
+                    return None, f"ล็อกที่นี่ไม่ได้: {who}ไม่ว่างในช่วงเวลานั้น" + (f" ({g.name})" if who == "กลุ่มเรียน" and g else "")
+        return {"action": kind, "course_ids": ids, "day": DAY_NAMES[d], "period": p, "key": f"{kind}:{','.join(ids)}",
                 "text": f"ล็อกวิชา {label} ให้เริ่ม{DAY_NAMES[d]} คาบ {p} ({cfg.time_of(p - 1)})"}, ""
     slots, s, err = resolve_slots(a, cfg)  # subject_forbid
     if err:
@@ -641,13 +679,14 @@ def _apply_one(prob: Problem, c: dict, existing: list[dict]) -> Optional[dict]:
         for i in c["course_ids"]:
             prob.courses[i].periods = c["value"]
     elif kind == "subject_pin":
-        course = prob.courses[c["course_ids"][0]]
         d = day_index(c["day"])
         new = (d, c["period"] - 1)
-        if course.pin == new:
+        todo = [prob.courses[i] for i in c["course_ids"] if prob.courses[i].pin != new]
+        if not todo:
             return None
-        rec["changes"] = [[course.id, list(course.pin) if course.pin else None]]
-        course.pin = new
+        rec["changes"] = [[course.id, list(course.pin) if course.pin else None] for course in todo]
+        for course in todo:
+            course.pin = new
     else:  # subject_forbid
         slots, _ = parse_slots(c["slots"], cfg)
         rec["changes"] = []
@@ -740,7 +779,7 @@ def impact(prob: Problem, placements: list[Placement], actions: list[dict]) -> O
             mine = [pl for i in a["course_ids"] for pl in by_course.get(i, [])]
         elif kind == "subject_pin":
             d = day_index(a["day"])
-            mine = [pl for pl in by_course.get(a["course_ids"][0], []) if pl.index == 0 and (pl.day, pl.start) != (d, a["period"] - 1)]
+            mine = [pl for i in a["course_ids"] for pl in by_course.get(i, []) if pl.index == 0 and (pl.day, pl.start) != (d, a["period"] - 1)]
         for pl in mine:
             touched[(pl.course_id, pl.index)] = pl
         lines.append(f"{a['text']}: กระทบ {len(mine)} บล็อกในตารางตอนนี้" if mine else f"{a['text']}: ไม่กระทบตารางตอนนี้")

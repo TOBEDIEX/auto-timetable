@@ -66,6 +66,34 @@ class _Progress(cp_model.CpSolverSolutionCallback):
 
 def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int = 0, busy0: Optional[set] = None,
                  prefer: Optional[dict] = None, kept_times: Optional[dict] = None):
+    """Rooms for every timed block. A joint class (one session for several groups) gets ONE room big enough for all of
+    its groups together, shared by every group of the session."""
+    if not any(prob.courses[u.course_id].joint for u, _d, _s in timed):
+        return _assign_rooms(prob, timed, workers, seed, busy0, prefer, kept_times)
+    first: dict = {}
+    follower: dict = {}
+    keep = []
+    for t in timed:
+        u, d, s = t
+        cj = prob.courses[u.course_id].joint
+        if cj:
+            key = (cj, u.index, d, s)
+            if key in first:
+                follower[u.uid] = first[key]
+                continue
+            first[key] = u.uid
+        keep.append(t)
+    assign, failed = _assign_rooms(prob, keep, workers, seed, busy0, prefer, kept_times)
+    for uid, ref in follower.items():
+        if ref in assign:
+            assign[uid] = assign[ref]
+        else:
+            failed.append(uid)
+    return assign, failed
+
+
+def _assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int = 0, busy0: Optional[set] = None,
+                  prefer: Optional[dict] = None, kept_times: Optional[dict] = None):
     """timed: [(unit, day, start)] -> ({uid: room_id}, [uids that got no room]).
     prefer: {(course_id, index): room_id} tried first, so a re-run keeps rooms where it can.
     kept_times: {(course_id, index): (day, start)} earlier times; blocks still at their old time are served first, so
@@ -74,7 +102,7 @@ def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int 
     cache = {}
     for u, d, s in timed:
         c = prob.courses[u.course_id]
-        key = (c.room_type, prob.groups[c.group_id].need)
+        key = (c.room_type, prob.joint_size(c))
         if key not in cache:
             cache[key] = sorted(prob.compatible_rooms(c), key=lambda r: (r.capacity, r.id))
         rooms_of[u.uid] = cache[key]
@@ -85,7 +113,7 @@ def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int 
     assign: dict[int, str] = {}
     failed = []
     anchored = lambda t: bool(kept_times) and kept_times.get((t[0].course_id, t[0].index)) == (t[1], t[2])
-    order = sorted(timed, key=lambda t: (not anchored(t), -(prob.groups[prob.courses[t[0].course_id].group_id].need), -t[0].length, t[0].uid))
+    order = sorted(timed, key=lambda t: (not anchored(t), -prob.joint_size(prob.courses[t[0].course_id]), -t[0].length, t[0].uid))
     day_rooms: dict = defaultdict(set)  # (group, day) -> rooms already used: a group prefers to stay in one room
     for u, d, s in order:
         slots = [(d, s + i) for i in range(u.length)]
@@ -159,6 +187,15 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
     for r in prob.rooms.values():
         rooms_by_type[r.type].append((r.id, r.capacity))
 
+    # joint classes: units with the same (tag, index) are one session for several groups. The first is the reference: it
+    # carries the room demand of everybody (combined head-count); the others follow its time and take no room of their own.
+    joint_ref: dict = {}
+    seen_joint: dict = {}
+    for u in units:
+        cj = prob.courses[u.course_id].joint
+        if cj:
+            ref = seen_joint.setdefault((cj, u.index), u.uid)
+            joint_ref[u.uid] = ref
     M = _Model()
     m = cp_model.CpModel()
     x: dict = {}
@@ -190,7 +227,8 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
             for p in range(s, s + u.length):
                 tcov[(c.teacher_id, d, p)].append(v)
                 gcov[(c.group_id, d, p)].append(v)
-                hall[(c.room_type, g.need, d, p)].append(v)
+                if joint_ref.get(u.uid, u.uid) == u.uid:   # a joint follower sits in the reference's room
+                    hall[(c.room_type, prob.joint_size(c), d, p)].append(v)
             tday[(c.teacher_id, d)].append((u.length, v))
             gday[(c.group_id, d)].append((u.length, v))
             if soft:
@@ -206,6 +244,16 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
         for lits in cov.values():
             if len(lits) > 1:
                 m.add_at_most_one(lits)
+    for uid, ref in joint_ref.items():   # a joint class: the same start for every group (a time one of them cannot take is closed for all)
+        if uid == ref:
+            continue
+        mine = {(d, s): x[(uid, k)] for k, (d, s) in enumerate(opts[uid].times) if (uid, k) in x}
+        theirs = {(d, s): x[(ref, k)] for k, (d, s) in enumerate(opts[ref].times) if (ref, k) in x}
+        for t in set(mine) | set(theirs):
+            if t in mine and t in theirs:
+                m.add(mine[t] == theirs[t])
+            else:
+                m.add((mine.get(t) or theirs[t]) == 0)
 
     per_slot = defaultdict(dict)
     for (rt, need, d, p), lits in hall.items():

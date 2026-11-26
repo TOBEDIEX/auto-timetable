@@ -36,9 +36,12 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         placed_by_course[c.id] += pl.length
         if not (0 <= pl.day < cfg.days) or not cfg.can_start_block(pl.start, pl.length):
             bad_block.append(f"{c.id} ({c.subject}) วาง {lab(pl.day, pl.start)} ยาว {pl.length} คาบ ข้ามพักหรือเกินวัน")
-        if r.type != c.room_type or r.capacity < g.size:   # the real head-count, not the one autofix relaxed
+        need = prob.joint_size(c) if c.joint else g.size   # a joint class needs room for all of its groups together
+        if c.joint:
+            need = sum(prob.groups[x.group_id].size for x in {y.group_id: y for y in prob.courses.values() if y.joint == c.joint}.values() if x.group_id in prob.groups)
+        if r.type != c.room_type or r.capacity < need:   # the real head-count, not the one autofix relaxed
             note = " (ระบบผ่อนให้เพราะไม่มีห้องใหญ่พอ)" if g.relax_to and r.capacity >= g.need else ""
-            bad_room.append(f"{c.id} ใช้ห้อง {r.name} ({r.type}, จุ {r.capacity}) แต่ต้องการ {c.room_type} สำหรับ {g.size} คน{note}")
+            bad_room.append(f"{c.id} ใช้ห้อง {r.name} ({r.type}, จุ {r.capacity}) แต่ต้องการ {c.room_type} สำหรับ {need} คน{note}")
         t_day[(t.id, pl.day)] += pl.length
         g_day[(g.id, pl.day)] += pl.length
         t_week[t.id] += pl.length
@@ -64,6 +67,8 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
     def overlaps(use, names, who):
         out = []
         for (k, d, p), cs in use.items():
+            if len(cs) > 1 and who == "ห้อง" and len({prob.courses[x].joint for x in cs}) == 1 and prob.courses[cs[0]].joint:
+                continue   # one joint class: several groups sharing a room at the same time is the point of it
             if len(cs) > 1:
                 out.append(f"{who} {names.get(k, k)} ซ้อนกัน {lab(d, p)}: {', '.join(cs)}")
         return out
@@ -109,7 +114,15 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
     elif unknown_use:
         room_fit["partial"] = True
         room_fit["label"] = f"ห้องจุพอ: ตรวจได้ {len(used) - unknown_use} จาก {len(used)} บล็อก (อีก {unknown_use} บล็อกอยู่ห้องที่ไม่ทราบความจุ)"
-    bad_min, bad_every, bad_adv = [], [], []
+    bad_min, bad_every, bad_adv, bad_joint = [], [], [], []
+    at = defaultdict(set)
+    for pl in placements:
+        cj = prob.courses[pl.course_id].joint if pl.course_id in prob.courses else ""
+        if cj:
+            at[(cj, pl.index)].add((pl.day, pl.start))
+    for (tag, idx), times in at.items():
+        if len(times) > 1:
+            bad_joint.append(f"วิชาเรียนรวม {tag.split(':', 1)[-1]} ช่วงที่ {idx + 1} ถูกจัดไว้ {len(times)} เวลา ทั้งที่ต้องเรียนพร้อมกันทุกกลุ่ม")
     days_of = defaultdict(set)
     for pl in placements:
         c = prob.courses.get(pl.course_id)
@@ -136,6 +149,7 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         chk("min_hours", "ครูสอนไม่น้อยกว่าขั้นต่ำชั่วโมงที่กำหนด", bad_min) if any(t.min_per_week for t in prob.teachers.values()) else None,
         chk("every_day", "ครูที่ต้องสอนทุกวันมีคาบสอนครบทุกวัน", bad_every) if any(t.every_day for t in prob.teachers.values()) else None,
         chk("advisor", "วิชาที่ต้องสอนโดยครูที่ปรึกษาเป็นไปตามนั้น", bad_adv) if any(c.advisor_only for c in prob.courses.values()) else None,
+        chk("joint", "วิชาเรียนรวมเรียนพร้อมกันทุกกลุ่ม", bad_joint) if any(c.joint for c in prob.courses.values()) else None,
         chk("block", "คาบติดกันไม่ข้ามพัก/ไม่เกินวัน", bad_block),
         chk("coverage", "วางครบทุกคาบของทุกวิชา" + (" (รวมรายการที่ข้ามตอนอ่านไฟล์)" if prob.skipped else ""),
             missing + bad_ref + [f"ข้ามตอนอ่านไฟล์: {x}" for x in prob.skipped]),

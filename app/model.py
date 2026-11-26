@@ -132,6 +132,7 @@ class Course:
     pin: Optional[tuple] = None  # (day, start): a session of this course must start here (locked by the admin)
     forbid: set = field(default_factory=set)  # {(day, period)} this course must not use
     advisor_only: bool = False  # only an advisor of the group may teach it (a condition)
+    joint: str = ""  # same tag = a joint class: these courses (one per group) meet at the same time, in one shared room
 
 
 @dataclass
@@ -187,9 +188,16 @@ class Problem:
                 out.append(Unit(len(out), c.id, i, ln))
         return out
 
+    def joint_size(self, course: Course) -> int:
+        """Head-count of a course; a joint class needs a room for all of its groups together."""
+        if not course.joint:
+            g = self.groups.get(course.group_id)
+            return g.need if g else 0
+        ids = {c.group_id for c in self.courses.values() if c.joint == course.joint and c.group_id in self.groups}
+        return sum(self.groups[i].need for i in ids)
+
     def compatible_rooms(self, course: Course) -> list[Room]:
-        g = self.groups.get(course.group_id)
-        size = g.need if g else 0
+        size = self.joint_size(course)
         return [r for r in self.rooms.values() if r.type == course.room_type and r.capacity >= size]
 
     def summary(self) -> dict:
@@ -225,7 +233,7 @@ class Problem:
             "courses": [{"id": c.id, "subject": c.subject, "group_id": c.group_id, "teacher_id": c.teacher_id,
                          "periods": c.periods, "room_type": c.room_type, "block": c.block, "code": c.code,
                          "candidates": list(c.candidates), "auto_teacher": c.auto_teacher,
-                         "pin": list(c.pin) if c.pin else None, "forbid": slots(c.forbid), "advisor_only": c.advisor_only} for c in self.courses.values()],
+                         "pin": list(c.pin) if c.pin else None, "forbid": slots(c.forbid), "advisor_only": c.advisor_only, "joint": c.joint} for c in self.courses.values()],
             "students": [{"id": s.id, "name": s.name, "group_id": s.group_id} for s in self.students.values()],
             "weights_hint": self.weights_hint, "notes": self.notes, "skipped": self.skipped,
         }
@@ -253,7 +261,7 @@ class Problem:
             p.courses[x["id"]] = Course(x["id"], x["subject"], x["group_id"], x["teacher_id"], x["periods"],
                                         x.get("room_type", "ทั่วไป"), x.get("block", 1), 0, x.get("code", ""),
                                         list(x.get("candidates", [])), x.get("auto_teacher", False),
-                                        tuple(x["pin"]) if x.get("pin") else None, sl(x.get("forbid")), bool(x.get("advisor_only")))
+                                        tuple(x["pin"]) if x.get("pin") else None, sl(x.get("forbid")), bool(x.get("advisor_only")), x.get("joint", ""))
         for s in d.get("students", []):
             p.students[s["id"]] = Student(s["id"], s["name"], s["group_id"])
         p.weights_hint = dict(d.get("weights_hint", {}))

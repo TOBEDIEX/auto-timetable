@@ -138,6 +138,25 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
         if log:
             log(kind, text)
 
+    # ---- TEACHERS: conditions added after the upload (hours, minimums, unavailable times, advisors) change who can teach what,
+    # so the choice among eligible teachers is made again now (it keeps the current teacher unless something forces a change)
+    if any(c.candidates and (not c.teacher_id or c.auto_teacher) for c in prob.courses.values()):
+        from .assign import assign_teachers
+        before = {c.id: c.teacher_id for c in prob.courses.values()}
+        st = assign_teachers(prob, seed=int(seed) % 1000, time_limit=min(10.0, max(3.0, time_limit / 4)))
+        moved = sum(1 for c in prob.courses.values() if before.get(c.id) != c.teacher_id)
+        if moved or st.get("overloaded"):
+            run.trace.append({"step": "plan", "text": f"เลือกครูผู้สอนใหม่ตามเงื่อนไขปัจจุบัน: เปลี่ยนครู {moved} วิชา" + (f" (ครู {st['overloaded']} คนยังเกินเพดาน)" if st.get("overloaded") else ""), "t": round(time.time() - t0, 1)})
+            if log:
+                log("plan", run.trace[-1]["text"])
+
+    if method != "cpsat" and any(c.joint for c in prob.courses.values()):
+        run.trace.append({"step": "plan", "text": "มีวิชาเรียนรวมหลายกลุ่ม ซึ่ง greedy/GA ยังไม่รองรับ จึงใช้ CP-SAT แทน", "t": round(time.time() - t0, 1)})
+        if log:
+            log("plan", run.trace[-1]["text"])
+        method = "cpsat"
+        run.method = "cpsat"
+
     # ---- PLAN
     pf = preflight(prob)
     step("plan", f"วิเคราะห์โจทย์: {pf['units']} บล็อกคาบ, ตัวเลือกเฉลี่ย {pf['avg_options']} ช่องต่อบล็อก")

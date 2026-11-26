@@ -102,7 +102,24 @@ def assign_teachers(prob: Problem, seed: int = 0, time_limit: float = 20.0) -> d
             per_teacher[tid].append((c, v, lens))
         m.add_exactly_one(vs)
 
-    over_terms, util_vars, under_terms = [], [], []
+    # a joint class meets all its groups at the same moment: two of its courses can never share a teacher
+    by_joint = defaultdict(list)
+    for c in prob.courses.values():
+        if c.joint:
+            by_joint[c.joint].append(c)
+    free_ids = {c.id for c in free}
+    for tag, cs in by_joint.items():
+        for tid in prob.teachers:
+            terms = [w[(c.id, tid)] if c.id in free_ids and (c.id, tid) in w else 1 for c in cs
+                     if (c.id in free_ids and (c.id, tid) in w) or (c.id not in free_ids and c.teacher_id == tid)]
+            if len(terms) > 1:
+                m.add(sum(terms) <= 1)
+
+    over_terms, util_vars, under_terms, change_terms = [], [], [], []
+    for c in free:   # stability: keep the teacher the course already has unless a cap or minimum says otherwise
+        cur = w.get((c.id, c.teacher_id))
+        if cur is not None:
+            change_terms.append(1 - cur)
     for tid, items in per_teacher.items():
         cap, blocks = caps[tid]
         cap_eff = max(1, cap)
@@ -127,7 +144,7 @@ def assign_teachers(prob: Problem, seed: int = 0, time_limit: float = 20.0) -> d
     peak = m.new_int_var(0, 5000, "peak")
     for u in util_vars:
         m.add(peak >= u)
-    m.minimize(100000 * sum(over_terms) + 20000 * sum(under_terms) + 1000 * peak + sum(util_vars))
+    m.minimize(100000 * sum(over_terms) + 20000 * sum(under_terms) + 400 * sum(change_terms) + 1000 * peak + sum(util_vars))
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = max(3.0, float(time_limit))
