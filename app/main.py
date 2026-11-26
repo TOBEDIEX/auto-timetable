@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import archives, assistant, editing, filecheck, loader, official, sample, security, views
+from . import sources
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -28,6 +29,7 @@ BASE = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("TT_DATA_DIR", BASE.parent / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 STATE_FILE = DATA_DIR / "state.json"
+SOURCE_DIR = DATA_DIR / "sources"
 
 USERS = {
     "admin": {"password": os.environ.get("TT_ADMIN_PASSWORD", "admin1234"), "role": "admin"},
@@ -65,6 +67,8 @@ class State:
         self.file_report: list = []  # step 2: what each uploaded file is
         self.findings: list = []     # steps 2-3: cross-file problems and feasibility
         self.conditions: list[dict] = []  # conditions the admin added by chat; each can be undone
+        self.sources: list = []      # [(file name, bytes)] as uploaded (zips expanded): what step 2 can show and edit
+        self.edited: set = set()     # names of files the admin changed in step 2
 
     def current_run(self) -> Optional[RunResult]:
         return self.runs.get(self.current) if self.current else None
@@ -111,6 +115,7 @@ def load_state():
             run.metrics = compute_metrics(S.problem, pls, S.weights)
             S.runs[run.id] = run
             S.current = run.id
+        S.sources, S.edited = sources.load(SOURCE_DIR)
     except Exception as e:  # corrupt state must never stop the server
         print("state load failed:", e)
 
@@ -230,6 +235,8 @@ async def commit(_: dict = Depends(admin)):
         S.current = None
         S.undo.clear()
         S.conditions, S.file_report, S.findings = [], [], []
+        S.sources, S.edited = [], set()
+    sources.clear(SOURCE_DIR)
     save_state()
     return {"ok": True, "summary": S.problem.summary()}
 
@@ -449,7 +456,8 @@ def _job_choice(method: str, quality: str) -> tuple[str, str]:
 
 
 def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", quality: str = "normal", start: bool = True,
-           files: Optional[list] = None, findings: Optional[list] = None, ack: bool = False) -> dict:
+           files: Optional[list] = None, findings: Optional[list] = None, ack: bool = False,
+           raw: Optional[list] = None, edited: Optional[set] = None) -> dict:
     _supersede_running_jobs()   # also when no new job starts (start=False): an old result must never land on the new data
     with S.lock:
         S.problem = prob
@@ -462,13 +470,33 @@ def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", qual
         S.conditions = []
         S.file_report = files or []
         S.findings = findings or []
+        S.sources, S.edited = list(raw or []), set(edited or ())
+        for e in S.file_report:   # a file the admin changed says so in the report
+            if e.get("idx") is not None and e["file"].split(" › ")[0] in S.edited:
+                e["edited"] = True
         S.pending = None
+    if raw:
+        sources.save(SOURCE_DIR, raw, S.edited)
+    else:
+        sources.clear(SOURCE_DIR)
     save_state()
     # start=False: the data is loaded and the admin may add conditions first; the timetable is generated on request
     needs_ack = bool(start and not ack and _blocking())   # the same rule as /api/generate, for an import that starts straight away
     job_id = _start_job(method, 42, auto_time_limit(prob, quality), False, replace=True, quick=(quality == "fast")) if (start and not needs_ack) else None
     return {"job_id": job_id, "needs_ack": needs_ack, "summary": prob.summary(), "fixes": S.fix_log, "files": S.file_report,
             "findings": S.findings, "merge": filecheck.merge_summary(prob, S.file_report)}
+
+
+def _ingest(data: list, zip_notes: list) -> tuple:
+    """Files -> (problem, issues, file report, cross-file findings). Raises 422 with a Thai message and changes nothing."""
+    gone = official.missing_files(data)
+    if gone:
+        raise HTTPException(422, "ชุดไฟล์กรรมการไม่ครบ: ขาด " + ", ".join(gone) + " (ระบบไม่เดาข้อมูลแทน) กรุณาเพิ่มไฟล์แล้วอัปโหลดใหม่")
+    prob, issues = loader.auto_load(data)
+    if not prob.courses:
+        raise HTTPException(422, "อ่านรายวิชาจากไฟล์นี้ไม่ได้เลย (ไม่พบตารางที่มีรหัสวิชา/ครู/กลุ่ม/จำนวนคาบ) ลองส่งไฟล์ที่มีรายวิชา")
+    report = filecheck.check_files(data) + [{"file": zn, "kind": "ไฟล์ zip", "rows": 0, "status": "warn", "notes": [msg], "size": 0, "idx": None, "sheet": ""} for zn, msg in zip_notes]
+    return prob, issues, report, filecheck.crosscheck(data, prob)
 
 
 @app.post("/api/auto/import")
@@ -482,15 +510,50 @@ async def auto_import(files: list[UploadFile] = File(...), method: str = Form("c
         data, zip_notes = archives.expand(data)  # a .zip is treated as the files inside it
     except archives.ArchiveError as e:
         raise HTTPException(422, str(e))
-    gone = official.missing_files(data)
-    if gone:
-        raise HTTPException(422, "ชุดไฟล์กรรมการไม่ครบ: ขาด " + ", ".join(gone) + " (ระบบไม่เดาข้อมูลแทน) กรุณาเพิ่มไฟล์แล้วอัปโหลดใหม่")
-    prob, issues = loader.auto_load(data)
-    if not prob.courses:
-        raise HTTPException(422, "อ่านรายวิชาจากไฟล์นี้ไม่ได้เลย (ไม่พบตารางที่มีรหัสวิชา/ครู/กลุ่ม/จำนวนคาบ) ลองส่งไฟล์ที่มีรายวิชา")
+    prob, issues, report, found = _ingest(data, zip_notes)
     method, quality = _job_choice(method, quality)
-    report = filecheck.check_files(data) + [{"file": zn, "kind": "ไฟล์ zip", "rows": 0, "status": "warn", "notes": [msg], "size": 0} for zn, msg in zip_notes]
-    return _adopt(prob, issues, ", ".join(n for n, _ in data), method, quality, start, report, filecheck.crosscheck(data, prob), ack)
+    return _adopt(prob, issues, ", ".join(n for n, _ in data), method, quality, start, report, found, ack, raw=data)
+
+
+def _source(idx: int):
+    if not (0 <= idx < len(S.sources)):
+        raise HTTPException(404, "ไม่พบไฟล์นี้ (ไฟล์ต้นฉบับอาจหายหลังรีสตาร์ตระบบ กรุณาอัปโหลดใหม่)")
+    return S.sources[idx]
+
+
+@app.get("/api/files/{idx}/table")
+async def file_table(idx: int, sheet: str = "", offset: int = 0, limit: int = 200, _: dict = Depends(admin)):
+    """A page of the whole table of one uploaded file (every row, not just the preview)."""
+    name, data = _source(idx)
+    try:
+        return sources.page(name, data, sheet, offset, limit)
+    except sources.SourceError as e:
+        raise HTTPException(422, str(e))
+    except Exception:
+        raise HTTPException(422, "อ่านไฟล์นี้ไม่ได้")
+
+
+@app.put("/api/files/{idx}/table")
+async def file_edit(idx: int, request: Request, _: dict = Depends(admin)):
+    """Change cells / delete rows / add rows of one uploaded file, then read all the files again from scratch.
+    Conditions and any timetable belong to the old data, so they are cleared (the page asks first). On any problem
+    the old data stays exactly as it was."""
+    body = await request.json()
+    if _job_running():
+        raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จ (หรือกดยกเลิก) ก่อนแก้ไฟล์")
+    name, data = _source(idx)
+    if body.get("version") != sources.version(data):
+        raise HTTPException(409, "ไฟล์เปลี่ยนไปแล้วตั้งแต่เปิดดู กรุณาเปิดใหม่")
+    try:
+        new = sources.apply_edits(name, data, body.get("sheet") or "", body)
+    except sources.SourceError as e:
+        raise HTTPException(422, str(e))
+    files = list(S.sources)
+    files[idx] = (name, new)
+    prob, issues, report, found = _ingest(files, [])
+    out = _adopt(prob, issues, ", ".join(n for n, _ in files), start=False, files=report, findings=found,
+                 raw=files, edited=set(S.edited) | {name})
+    return {**out, "edited_file": name}
 
 
 @app.get("/api/auto/sample/{size}")
@@ -500,7 +563,8 @@ async def auto_sample(size: str, method: str = "cpsat", quality: str = "normal",
     prob, issues = loader.auto_load(sample.sample_files(size))
     method, quality = _job_choice(method, quality)
     sfiles = sample.sample_files(size)
-    return _adopt(prob, issues, f"ตัวอย่าง {size}", method, quality, start, filecheck.check_files(sfiles), filecheck.crosscheck(sfiles, prob))
+    return _adopt(prob, issues, f"ตัวอย่าง {size}", method, quality, start, filecheck.check_files(sfiles), filecheck.crosscheck(sfiles, prob),
+                  raw=sfiles)
 
 
 @app.get("/api/prep")
@@ -508,6 +572,10 @@ async def prep(_: dict = Depends(admin)):
     """Steps 2 and 3 of the flow: what each file is, and what they became once merged."""
     if not S.problem:
         raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    for e in S.file_report:   # an edit button only where the original file is really still here
+        i = e.get("idx")
+        e["editable"] = bool(i is not None and 0 <= i < len(S.sources) and S.sources[i][0] == e["file"].split(" › ")[0]
+                             and sources.editable(S.sources[i][0]))
     return {"files": S.file_report, "findings": S.findings or filecheck.feasibility(S.problem),
             "merge": filecheck.merge_summary(S.problem, S.file_report), "fixes": S.fix_log,
             "summary": S.problem.summary()}

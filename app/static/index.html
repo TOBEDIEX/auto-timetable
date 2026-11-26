@@ -69,12 +69,33 @@
       <label class="gskip"><input type="checkbox" id="gskip"> ไม่ต้องแสดงคู่มือนี้ตอนเข้าเว็บอีก (เปิดดูได้จากปุ่ม ? ด้านบน)</label>
     </div>
   </dialog>
+  <dialog id="filedlg" aria-labelledby="fd_title">
+    <div class="fdbox">
+      <div class="fdhead">
+        <b id="fd_title"></b>
+        <select id="fd_sheet" aria-label="เลือกชีต" hidden></select>
+        <button class="btn sm primary" id="fd_mode" type="button" hidden></button>
+        <button class="btn sm out" id="fd_close" type="button" aria-label="ปิด">✕ ปิด</button>
+      </div>
+      <p class="fdhint" id="fd_hint"></p>
+      <div class="fdscroll" id="fd_scroll"><table id="fd_table"></table></div>
+      <div class="fdfoot">
+        <button class="btn sm out" id="fd_prev" type="button">◀ ก่อนหน้า</button>
+        <span id="fd_range" class="muted"></span>
+        <button class="btn sm out" id="fd_next" type="button">ถัดไป ▶</button>
+        <span class="spacer"></span>
+        <button class="btn sm out" id="fd_addrow" type="button" hidden>＋ เพิ่มแถว</button>
+        <span id="fd_status" class="muted"></span>
+        <button class="btn sm out" id="fd_discard" type="button" hidden>ทิ้งการแก้ไข</button>
+        <button class="btn primary" id="fd_save" type="button" hidden>บันทึก แล้วอ่านไฟล์ใหม่</button>
+      </div>
+    </div>
+  </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
 
   <main>
-    <ol class="stepper admin-only" id="stepper" aria-label="ขั้นตอนการใช้งาน">
-      <li data-n="1"><i>1</i><span>อัปโหลด</span></li><li data-n="2"><i>2</i><span>ตรวจสอบ</span></li><li data-n="3"><i>3</i><span>รวมไฟล์</span></li>
-      <li data-n="4"><i>4</i><span>ใส่เงื่อนไข</span></li><li data-n="5"><i>5</i><span>ดูตาราง</span></li><li data-n="6"><i>6</i><span>ส่งออก</span></li>
+    <ol class="stepper admin-only" id="stepper" aria-label="ขั้นตอนการใช้งาน (กดย้อนกลับได้ ไปข้างหน้าได้เมื่อมีผลลัพธ์แล้ว)">
+      <li data-n="1"><button type="button" aria-label="ขั้นที่ 1 อัปโหลด"><i>1</i><span>อัปโหลด</span></button></li><li data-n="2"><button type="button" aria-label="ขั้นที่ 2 ตรวจสอบ"><i>2</i><span>ตรวจสอบ</span></button></li><li data-n="3"><button type="button" aria-label="ขั้นที่ 3 รวมไฟล์"><i>3</i><span>รวมไฟล์</span></button></li><li data-n="4"><button type="button" aria-label="ขั้นที่ 4 ใส่เงื่อนไข"><i>4</i><span>ใส่เงื่อนไข</span></button></li><li data-n="5"><button type="button" aria-label="ขั้นที่ 5 ดูตาราง"><i>5</i><span>ดูตาราง</span></button></li><li data-n="6"><button type="button" aria-label="ขั้นที่ 6 ส่งออก"><i>6</i><span>ส่งออก</span></button></li>
     </ol>
     <!-- ============ ภาพรวม ============ -->
     <section id="overview" class="page">
@@ -365,6 +386,8 @@
       <div class="card" id="manual-4"><div class="cardhead">4. ลำดับ 6 ขั้นตอน</div><div class="cardbody">
         <ol>
           <li><b>อัปโหลดไฟล์</b> เลือกวิธีจัดตาราง แล้วเลือกไฟล์ (หรือใช้ข้อมูลตัวอย่าง)</li>
+          <li><b>แถบ 6 ขั้นด้านบนกดได้</b> กดย้อนกลับไปขั้นก่อนหน้าได้เสมอ ส่วนขั้นที่ยังไม่มีผลลัพธ์ (เช่น ดูตารางก่อนจัด) จะเป็นสีจางเส้นประและกดไม่ได้</li>
+          <li><b>ขั้นตรวจสอบ</b> กด ดูตัวอย่าง หรือ ดูทั้งหมด เพื่อดูทุกแถวของไฟล์ กด แก้ไข เพื่อแก้ช่องใดก็ได้ (รวมถึงหัวตาราง) ลบหรือเพิ่มแถว แล้วระบบจะอ่านไฟล์ทั้งหมดใหม่ (เงื่อนไขและตารางเดิมจะถูกล้าง) แก้ได้เฉพาะไฟล์ข้อมูลที่อัปโหลด ตารางสอนที่จัดแล้วแก้เองไม่ได้</li>
           <li><b>ตรวจสอบไฟล์</b> ระบบบอกว่าแต่ละไฟล์คืออะไร มีกี่แถว มีปัญหาตรงไหน และแก้อะไรให้เองบ้าง</li>
           <li><b>รวมไฟล์</b> ระบบรวมทุกไฟล์เป็นชุดข้อมูลเดียว แสดงจำนวนกลุ่ม รายวิชา ครู ห้อง ให้ตรวจก่อน</li>
           <li><b>ใส่เงื่อนไข</b> พิมพ์เงื่อนไขพิเศษเป็นข้อความ (ไม่ใส่ก็ได้) แล้วกด เริ่มจัดตาราง</li>
@@ -445,5 +468,6 @@
   </main>
 </div>
 <script src="/static/app.js"></script>
+<script src="/static/files.js"></script>
 </body>
 </html>

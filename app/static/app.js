@@ -90,7 +90,8 @@ function route() {
   $$("#nav a").forEach((a) => (a.dataset.t === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   $("#pagetitle").textContent = PAGES[id]; $("#nav").classList.remove("open"); $("#burger").setAttribute("aria-expanded", "false");
   document.title = PAGES[id] + " · ตารางสอนอัตโนมัติ";
-  $("#stepper").style.display = id === "manual" ? "none" : "";   // the six steps belong to the working pages, not the manual
+  $("#stepper").style.display = id === "manual" ? "none" : "";
+  if (me && me.role === "admin") syncStepLocks();   // the six steps belong to the working pages, not the manual
   if (id === "overview") loadOverview(); else if (id === "schedule") loadSchedule();
   else if (h.startsWith("manual-")) { const el = document.getElementById(h); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }
   else window.scrollTo(0, 0);
@@ -354,6 +355,7 @@ $("#printbtn").addEventListener("click", () => window.print());
 $$("#subnav button").forEach((b) => b.addEventListener("click", () => {
   $$("#subnav button").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
   ["grid", "report", "find", "settings"].forEach((s) => { const el = $("#sec-" + s); if (el) el.hidden = s !== b.dataset.s; });
+  if (window.hasSchedule === true) setStepper(b.dataset.s === "settings" ? 4 : 5);   // the conditions tab is step 4, the others are viewing
 }));
 
 async function loadEntities() {
@@ -375,6 +377,12 @@ function completeness(rep) {
   return { full: m.placed_periods >= m.demand_periods && (!cov || cov.ok) && !skipped, skipped };
 }
 async function loadSchedule() {
+  await loadScheduleInner();
+  await syncStepLocks();
+  if (pendingStep) { const n = pendingStep; pendingStep = 0; applyStep(n); }
+}
+async function loadScheduleInner() {
+  document.body.classList.remove("reviewing");
   let rep;
   try { rep = await api("/api/report"); } catch {
     let st = null; try { st = await api("/api/status"); } catch { /* ignore */ }
@@ -382,6 +390,7 @@ async function loadSchedule() {
     $("#noschedule").hidden = false; $("#schedbody").hidden = true; return;
   }
   const wasSetup = document.body.classList.contains("presched"); if (wasSetup) setSetupMode(false);
+  hidePrep();
   try { $("#xofficial").hidden = !(await api("/api/status")).official; } catch { /* ignore */ }
   $("#noschedule").hidden = true; $("#schedbody").hidden = false;
   const m = rep.metrics, v = rep.verification;
@@ -547,18 +556,72 @@ let setupStep = 2;
 function setStepper(n) {
   $$("#stepper li").forEach((li) => { const k = +li.dataset.n; li.classList.toggle("done", k < n); li.classList.toggle("on", k === n); li.setAttribute("aria-current", k === n ? "step" : "false"); });
 }
+function hidePrep() { $("#sec-prep-check").hidden = true; $("#sec-prep-merge").hidden = true; document.body.classList.remove("reviewing"); }
 function showPrep(step) {
   setupStep = step;
-  $("#sec-prep-check").hidden = step !== 2; $("#sec-prep-merge").hidden = step !== 3; $("#sec-settings").hidden = step !== 4;
+  const hasS = window.hasSchedule === true;   // a timetable exists: steps 2-3 are a read-back, step 4 is the conditions tab
+  if (hasS && step >= 4) { applyStep(step); return; }
+  document.body.classList.toggle("reviewing", hasS);
+  $("#sec-prep-check").hidden = step !== 2; $("#sec-prep-merge").hidden = step !== 3;
+  if (!hasS) $("#sec-settings").hidden = step !== 4;
   setStepper(step); window.scrollTo({ top: 0 });
+}
+
+/* ---------- the six steps are buttons: back is always allowed, forward only where a real result exists ---------- */
+const stepInfo = { loaded: false, hasSchedule: false };
+let pendingStep = 0;
+function stepLocked(n) { return (n >= 2 && n <= 4 && !stepInfo.loaded) || (n >= 5 && !stepInfo.hasSchedule); }
+function paintStepLocks() {
+  $$("#stepper li").forEach((li) => {
+    const n = +li.dataset.n, lock = stepLocked(n), b = li.querySelector("button");
+    li.classList.toggle("locked", lock); b.setAttribute("aria-disabled", String(lock));
+    b.title = lock ? (n >= 5 ? "ยังไม่มีตาราง ต้องกด เริ่มจัดตาราง ก่อน" : "ยังไม่มีข้อมูล ต้องอัปโหลดไฟล์ก่อน") : "กดเพื่อไปขั้นนี้";
+  });
+}
+async function syncStepLocks() {
+  try { const o = await api("/api/overview"); stepInfo.loaded = !!o.loaded; stepInfo.hasSchedule = !!o.has_schedule; } catch { return; }
+  paintStepLocks();
+}
+function applyStep(n) {   // on the schedule page
+  const hasS = window.hasSchedule === true;
+  if (n === 2 || n === 3) { showPrep(n); loadPrep(); return; }
+  if (n === 4) { if (hasS) { hidePrep(); goTab("settings"); setStepper(4); } else showPrep(4); return; }
+  if (!hasS) return;
+  hidePrep(); $("#exportmenu").open = false; goTab("grid"); setStepper(5);
+  if (n === 6) { $("#exportmenu").open = true; $("#exportmenu").scrollIntoView({ behavior: "smooth", block: "center" }); }
+}
+function goStep(n) {
+  if (n === 1) { location.hash = "#overview"; return; }
+  if (location.hash.slice(1) !== "schedule") { pendingStep = n; location.hash = "#schedule"; return; }
+  applyStep(n);
+}
+$$("#stepper li button").forEach((b) => b.addEventListener("click", async () => {
+  const n = +b.closest("li").dataset.n;
+  await syncStepLocks();
+  if (stepLocked(n)) { toast(n >= 5 ? "ยังไปขั้นนี้ไม่ได้ เพราะยังไม่มีตาราง กด เริ่มจัดตาราง ในขั้นที่ 4 ก่อน" : "ยังไปขั้นนี้ไม่ได้ เพราะยังไม่มีข้อมูล อัปโหลดไฟล์ในขั้นที่ 1 ก่อน", 5000); return; }
+  goStep(n);
+}));
+async function afterFileEdit() {   // the files were read again: old conditions and timetable are gone
+  setupStep = 2; await loadConditions(); await loadSchedule(); await syncStepLocks();
 }
 const FILE_ICON = { ok: "✓", warn: "!", error: "✕" };
 async function loadPrep() {
   let d; try { d = await api("/api/prep"); } catch { return; }
   const bad = d.files.filter((f) => f.status === "error").length, warn = d.files.filter((f) => f.status === "warn" || f.notes.length).length;
   $("#chk_lead").textContent = `ตรวจ ${d.files.length} ไฟล์/ชีต: ` + (bad ? `อ่านไม่ได้ ${bad} (ระบบข้ามไฟล์เหล่านั้น) · ` : "") + (warn ? `มีข้อสังเกต ${warn}` : "อ่านได้ครบ ไม่พบปัญหา");
-  const preview = (f) => f.preview && f.preview.rows.length ? `<details class="pv"><summary>ดูตัวอย่างข้อมูล ${f.preview.rows.length} แถวแรก</summary><div class="tablewrap"><table><tr>${f.preview.headers.map((x) => `<th>${esc(x)}</th>`).join("")}</tr>${f.preview.rows.map((r) => `<tr>${r.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</table></div></details>` : "";
-  $("#chk_files").innerHTML = d.files.map((f) => `<div class="filerow"><span class="st ${f.status}" aria-label="${f.status}">${FILE_ICON[f.status]}</span><div><b>${esc(f.file)}</b><small>${esc(f.kind)}</small></div><div>${f.notes.map((n) => `<small>${esc(n)}</small>`).join("") || '<small>ปกติ</small>'}</div><span class="n">${f.rows.toLocaleString()} แถว</span>${preview(f) ? `<div class="pvwrap">${preview(f)}</div>` : ""}</div>`).join("");
+  const FILE_BTN = (f, k) => `<button class="btn sm out" type="button" data-act="${k}" data-idx="${f.idx}" data-sheet="${esc(f.sheet || "")}">${{ pv: "👁 ดูตัวอย่าง", all: "📄 ดูทั้งหมด", edit: "✎ แก้ไข" }[k]}</button>`;
+  const rowHtml = (f) => {
+    const has = f.idx !== null && f.idx !== undefined;
+    const pv = f.preview && f.preview.rows.length
+      ? `<div class="pvbox" hidden><div class="tablewrap"><table><tr>${f.preview.headers.map((x) => `<th>${esc(x)}</th>`).join("")}</tr>${f.preview.rows.map((r) => `<tr>${r.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</table></div><small class="muted">แสดง ${f.preview.rows.length} แถวแรก กด “ดูทั้งหมด” เพื่อดูทุกแถว</small></div>` : "";
+    const btns = has ? `<div class="fileacts">${pv ? FILE_BTN(f, "pv") : ""}${f.editable ? FILE_BTN(f, "all") : ""}${f.editable ? FILE_BTN(f, "edit") : ""}${f.edited ? '<span class="pill ok">แก้ไขแล้ว</span>' : ""}</div>` : "";
+    return `<div class="filerow"><span class="st ${f.status}" aria-label="${f.status}">${FILE_ICON[f.status]}</span><div><b>${esc(f.file)}</b><small>${esc(f.kind)}</small></div><div>${f.notes.map((n) => `<small>${esc(n)}</small>`).join("") || '<small>ปกติ</small>'}</div><span class="n">${f.rows.toLocaleString()} แถว</span>${btns || pv ? `<div class="pvwrap">${btns}${pv}</div>` : ""}</div>`;
+  };
+  $("#chk_files").innerHTML = d.files.map(rowHtml).join("");
+  $$("#chk_files [data-act]").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.act === "pv") { const box = b.closest(".pvwrap").querySelector(".pvbox"); box.hidden = !box.hidden; b.setAttribute("aria-expanded", String(!box.hidden)); return; }
+    openFile(+b.dataset.idx, b.dataset.sheet, b.dataset.act === "edit");
+  }));
   const LV = { error: ["error", "✕", "จัดไม่ได้"], warn: ["warn", "!", "ระบบจัดการให้"], info: ["ok", "i", "ข้อมูล"], ok: ["ok", "✓", ""] };
   const fnd = (stage) => (d.findings || []).filter((x) => x.stage === stage).map((x) => { const [c, ic] = LV[x.level] || LV.info; return `<div class="finding ${c}"><span class="st ${c}">${ic}</span><div><b>${esc(x.file)}</b> ${esc(x.message)}${x.fix ? `<small>${esc(x.fix)}</small>` : ""}</div></div>`; }).join("");
   const n2 = (d.findings || []).filter((x) => x.stage === 2).length;
@@ -596,8 +659,9 @@ function setSetupMode(on) {
 
 /* ---------- conditions: accept -> re-schedule automatically -> show what changed ---------- */
 let busyRegen = false;
+function condCount() { return window._conds || 0; }
 function renderConditions(list) {
-  const n = list.length;
+  const n = list.length; window._conds = n;
   const cc = $("#condcount"); cc.hidden = !n; cc.textContent = n;
   $("#condlist").innerHTML = n ? list.map((c) => `<div class="condrow"><span>${esc(c.text)}</span><button class="btn sm" type="button" data-cid="${esc(c.id)}">ยกเลิกเงื่อนไขนี้</button></div>`).join("")
     : '<p class="muted" style="margin:0">ยังไม่มีเงื่อนไขที่ตั้งเพิ่ม ถ้าตั้งแล้วจะขึ้นที่นี่ และยกเลิกได้</p>';
