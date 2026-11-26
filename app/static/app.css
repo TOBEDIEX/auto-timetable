@@ -574,3 +574,8 @@ details.why mark.k-verb{background:var(--h3b)}
 details.why mark.k-unused{background:transparent;border:1px dashed var(--ink2);color:var(--ink2)}
 h5.tiph{color:var(--gold-ink)}
 details.why{white-space:normal}
+
+.rubrow{display:grid;grid-template-columns:34px 1fr auto;gap:6px 12px;align-items:start;padding:10px 0;border-bottom:1px solid var(--line2);font-size:16px}
+.rubrow:last-child{border-bottom:0}.rubrow .rn{width:30px;height:30px;border-radius:50%;background:var(--mist);display:grid;place-items:center;font:700 14px var(--display)}
+.rubrow small{display:block;color:var(--ink2);font-size:14px;line-height:1.5;margin-top:3px}.rubrow b{font-weight:600}
+@media (max-width:640px){.rubrow{grid-template-columns:30px 1fr}.rubrow .pill{grid-column:2;justify-self:start}}

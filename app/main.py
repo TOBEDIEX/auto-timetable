@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import archives, assistant, editing, filecheck, loader, official, sample, security, views
-from . import explain, sources
+from . import explain, rubric, sources
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -883,12 +883,22 @@ async def search(q: str = "", _: dict = Depends(user)):
     return out
 
 
+def _rubric(r) -> dict:
+    """The competition score sheet checked on this timetable (never allowed to break the report)."""
+    try:
+        items = rubric.evaluate(S.problem, list(r.placements), r.verification, r.metrics)
+        return {"items": items, "summary": rubric.summary(items)}
+    except Exception:
+        return {"items": [], "summary": None}
+
+
 @app.get("/api/report")
 async def report(_: dict = Depends(user)):
     r = _need_run()
     return {"run": {"id": r.id, "method": r.method, "seed": r.seed, "seconds": r.seconds, "params": r.params},
             "verification": r.verification, "metrics": r.metrics, "comparison": r.comparison,
             "unplaced": r.unplaced, "trace": r.trace,
+            "rubric": _rubric(r),
             "perf": {"seconds": r.seconds, "blocks": len(r.placements), "runs": S.stats["runs"], "errors": S.stats["errors"],
                      "recent_seconds": S.stats["seconds"]}}
 

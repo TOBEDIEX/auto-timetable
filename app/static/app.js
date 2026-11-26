@@ -417,7 +417,7 @@ async function loadScheduleInner() {
   $("#teachload").innerHTML = `<table><tr><th>ครู</th><th>คาบ/สัปดาห์</th><th>วันที่สอน</th><th>คาบ/วัน</th></tr>` +
     m.teachers.slice(0, 200).map((t) => `<tr><td>${esc(t.name)}</td><td class="mono">${t.periods}</td><td class="mono">${t.days}</td><td class="mono">${t.avg_per_day}</td></tr>`).join("") + "</table>";
   renderCompare(rep.comparison);
-  renderTests(rep);
+  renderTests(rep); renderRubric(rep.rubric);
   await loadEntities(); await loadGrid(); doSearch();
   if (wasSetup) goTab("grid");
   setStepper($("#exportmenu").open ? 6 : 5);   // looking at a finished timetable
@@ -487,6 +487,18 @@ async function loadLlm() {
   } catch { /* ignore */ }
 }
 /* ---------- the four checks the competition asks for ---------- */
+const RUB = { ok: ["ok", "ไม่ละเมิด"], violate: ["bad", "ละเมิด"], na: ["warn", "ตรวจไม่ได้"] };
+function renderRubric(rb) {
+  const box = $("#rubric"), sum = $("#rub_sum");
+  if (!rb || !rb.items || !rb.items.length) { $("#rubricpanel").hidden = true; return; }
+  $("#rubricpanel").hidden = false;
+  const s = rb.summary;
+  sum.textContent = `ไม่ละเมิด ${s.ok} ข้อ · ละเมิดที่เลี่ยงได้ ${s.violated} ข้อ · ละเมิดที่เลี่ยงไม่ได้ (พิสูจน์แล้ว) ${s.unavoidable} ข้อ · ตรวจไม่ได้เพราะข้อมูลไม่มี ${s.na} ข้อ จากทั้งหมด ${s.total} ข้อ`;
+  box.innerHTML = rb.items.map((i) => {
+    const [c, t] = i.status === "violate" && i.unavoidable ? ["warn", "ละเมิด (เลี่ยงไม่ได้)"] : RUB[i.status];
+    return `<div class="rubrow"><span class="rn">${i.n}</span><div><b>${esc(i.text)}</b>${i.soft ? ' <small class="muted">(ถ้าเป็นไปได้)</small>' : ""}<small>${esc(i.detail)}</small>${i.reading ? `<small class="muted">${esc(i.reading)}</small>` : ""}</div><span class="pill ${c}">${t}</span></div>`;
+  }).join("");
+}
 function renderTests(rep) {
   const v = rep.verification, m = rep.metrics, p = rep.perf || {};
   const hard = v.checks.filter((c) => c.key !== "coverage" && !c.na && !c.partial);   // checks that cannot be fully made are not counted as passed
