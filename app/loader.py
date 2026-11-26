@@ -551,7 +551,7 @@ def auto_load(files: list[tuple[str, bytes]]):
         st = assign_teachers(prob, seed=0)
         if st["free"]:
             issues.append(Issue("fix", "teach.csv", 0,
-                                f"เลือกครูให้ {st['assigned']}/{st['free']} รายวิชาจาก teach.csv ภาระสูงสุด {st['max_util']}% ของเวลาที่ว่าง",
+                                f"เลือกครูให้ {st['assigned']}/{st['free']} รายวิชาจาก teach.csv ครูที่แน่นที่สุดใช้เวลาว่างไป {st['max_util']}%",
                                 "", "teacher_assigned"))
         return prob, issues
     raw, cfg, read_issues = read_files(files)

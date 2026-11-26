@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import time
 from collections import defaultdict
 from typing import Optional
@@ -53,13 +54,44 @@ B_MIN_SECONDS = 8.0  # soft-polish budget once everything is placed: at least th
 B_FACTOR = 1.5       # ... or this many times the time phase A took
 
 
+_tl = threading.local()
+
+
+def set_notify(fn) -> None:
+    """The caller (the agent) hands over a function that turns solver events into plain-language progress lines.
+    Set per worker thread, so two jobs never talk into each other."""
+    _tl.fn = fn
+
+
+def _say(kind: str, **kw) -> None:
+    fn = getattr(_tl, "fn", None)
+    if fn is not None:
+        try:
+            fn(kind, kw)
+        except Exception:
+            pass
+
+
 class _Progress(cp_model.CpSolverSolutionCallback):
-    def __init__(self, t0, cancel, sink, tag):
+    def __init__(self, t0, cancel, sink, tag, total=0):
         super().__init__()
-        self.t0, self.cancel, self.sink, self.tag = t0, cancel, sink, tag
+        self.t0, self.cancel, self.sink, self.tag, self.total = t0, cancel, sink, tag, total
+        self.fn = getattr(_tl, "fn", None)     # created in the worker thread; the callback itself runs in solver threads
+        self.last, self.better = 0.0, 0
 
     def on_solution_callback(self):
         self.sink.append((round(time.time() - self.t0, 2), self.tag, self.objective_value))
+        self.better += 1
+        now = time.time()
+        if self.fn is not None and now - self.last >= (1.5 if self.tag == "A" else 2.5):
+            self.last = now
+            try:
+                if self.tag == "A":
+                    self.fn("placed", {"placed": max(0, int(round(-self.objective_value / BIG))), "total": self.total})
+                else:
+                    self.fn("polish", {"rounds": self.better})
+            except Exception:
+                pass
         if self.cancel is not None and self.cancel.is_set():
             self.stop_search()
 
@@ -378,7 +410,7 @@ def _run(M, time_s, seed, workers, cancel, t0, progress, tag):
     solver.parameters.random_seed = int(seed)
     solver.parameters.num_workers = workers
     solver.parameters.log_search_progress = False
-    status = solver.solve(M.m, _Progress(t0, cancel, progress, tag))
+    status = solver.solve(M.m, _Progress(t0, cancel, progress, tag, getattr(M, "total_len", 0)))
     return solver, status
 
 
@@ -428,12 +460,14 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
             if key in A.x:
                 A.m.add_hint(A.x[key], val)
     budget_a = max(3.0, (0.7 if len(units) > 500 else 0.4) * float(time_limit) - (time.time() - started))
+    _say("phaseA", units=len(units))
     solverA, stA = _run(A, budget_a, seed, workers, cancel, t0, progress, "A")
     a_vals, a_len = None, 0
     if stA in ok:
         a_vals = {k: solverA.value(v) for k, v in A.x.items()}
         a_len = int(round(solverA.value(A.placed_len))) if A.total_len else 0
     notes.append(f"A={solverA.status_name(stA)} {a_len}/{A.total_len} ({time.time() - started:.1f}s)")
+    _say("phaseA_done", placed=a_len, total=A.total_len, seconds=round(time.time() - started, 1))
 
     chosen, status_name, soft_ok = None, solverA.status_name(stA), False
     run_b = stA in ok and not (cancel is not None and cancel.is_set()) and time.time() - started < float(time_limit) - 2
@@ -447,6 +481,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
             # everything is placed already: polishing the soft terms gets a budget proportional to the
             # time it took to place, instead of burning the whole limit
             remaining = min(remaining, max(B_MIN_SECONDS, B_FACTOR * (time.time() - started)))
+        _say("phaseB", seconds=round(remaining))
         solverB, stB = _run(B, remaining, seed, workers, cancel, t0, progress, "B")
         notes.append(f"B={solverB.status_name(stB)} ({time.time() - started:.1f}s)")
         if stB in ok:
@@ -650,6 +685,7 @@ def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights:
         statuses.append(st)
         notes += [f"[{bi + 1}/{len(groups)}] " + n for n in nts] if batched else nts
         if timed:
+            _say("rooms", n=len(timed))
             assign, failed = assign_rooms(prob, timed, workers, seed, busy0=fixed.r_busy, prefer=prefer_room, kept_times=keep_map)
             unp = list(unp) + failed
             if failed:

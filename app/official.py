@@ -381,8 +381,8 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
                 if c.joint == tag:
                     c.joint = ""
     note("register_loaded", f"อ่านการลงทะเบียน {len(prob.courses)} รายการ รวม {sum(c.periods for c in prob.courses.values())} คาบ "
-                            f"(คาบของวิชา = theory + practice)", fn)
-    note("block_assumed", "ข้อมูลไม่ระบุคาบติดกัน: สอนเป็นบล็อกไม่เกิน 4 คาบติดกัน (เช่น 5 คาบ = 4+1) ซึ่งทำให้เลิกเร็วที่สุดตามที่วัด", fn)
+                            f"(จำนวนคาบของวิชา = ชั่วโมงทฤษฎี + ชั่วโมงปฏิบัติ)", fn)
+    note("block_assumed", "ไฟล์ไม่ได้บอกว่าต้องเรียนติดกันกี่คาบ: ให้เรียนติดกันครั้งละไม่เกิน 4 คาบ (เช่น 5 คาบ เป็น 4 + 1) เพราะวัดแล้วทำให้เลิกเร็วที่สุด", fn)
     if no_teacher:
         note("subject_no_teacher", f"{len(no_teacher)} วิชาไม่มีครูใน teach.csv: จัดไม่ได้ (ห้ามให้ครูนอกรายการสอน) "
                                    f"ตัวอย่าง {', '.join(sorted(no_teacher)[:3])}", fn)

@@ -91,6 +91,21 @@
       </div>
     </div>
   </dialog>
+  <dialog id="loadmodal" aria-labelledby="lm_title">
+    <div class="lmbox">
+      <div class="lmspin" aria-hidden="true"></div>
+      <h3 id="lm_title">กำลังอ่านไฟล์ของคุณ</h3>
+      <p class="lm_sub" id="lm_sub">รอสักครู่ ระบบกำลังทำงานอยู่ ห้ามปิดหน้านี้</p>
+      <div class="bar2 live"><i style="width:100%"></i></div>
+      <ol class="lmsteps" id="lm_steps">
+        <li>อ่านไฟล์ที่เลือก</li>
+        <li>ดูว่าแต่ละไฟล์คือข้อมูลอะไร (ครู วิชา กลุ่มเรียน ห้อง)</li>
+        <li>จับคู่ข้อมูลระหว่างไฟล์ เช่น วิชานี้ใครสอนได้ กลุ่มไหนเรียนวิชาอะไร</li>
+        <li>ตรวจความผิดปกติ และเตรียมให้พร้อมสำหรับขั้นตรวจสอบ</li>
+      </ol>
+      <p class="lm_note" id="lm_note"></p>
+    </div>
+  </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
 
   <main>
@@ -111,12 +126,6 @@
                 <label class="mcard"><input type="radio" name="method" value="ga"><span><b>Genetic Algorithm</b><small>สุ่มและคัดเลือกตารางที่ดี</small></span></label>
                 <label class="mcard"><input type="radio" name="method" value="greedy"><span><b>Greedy</b><small>เร็ว วิธีพื้นฐาน</small></span></label>
                 <label class="mcard"><input type="radio" name="method" value="compare"><span><b>เทียบทุกวิธี</b><small>ใช้ตอนนำเสนอ ช้ากว่า</small></span></label>
-              </div>
-              <div class="quality" id="qualityopt" role="radiogroup" aria-label="ความละเอียด">
-                <span>ความละเอียด</span>
-                <label><input type="radio" name="quality" value="fast">เร็ว</label>
-                <label><input type="radio" name="quality" value="normal" checked>ปกติ</label>
-                <label><input type="radio" name="quality" value="best">ละเอียด</label>
               </div>
             </fieldset>
             <div class="hero-actions">
@@ -144,8 +153,9 @@
           <li data-s="act"><i></i>จัดตาราง</li>
           <li data-s="check"><i></i>ตรวจสอบ</li>
         </ol>
+        <p class="nowline" id="nowline" aria-live="polite"></p>
         <div class="bar2"><i id="jbar" style="width:0"></i></div>
-        <details class="trace-wrap"><summary>ดูรายละเอียดการทำงาน</summary><ol class="trace" id="trace"></ol></details>
+        <details class="trace-wrap"><summary>ดูว่าระบบกำลังทำอะไรอยู่ทีละขั้น</summary><ol class="trace" id="trace"></ol></details>
       </div>
 
       <section class="howto" id="howto">
@@ -287,12 +297,14 @@
             <h3><span class="stepno">3</span><span id="step3title">จัดตารางใหม่เอง</span></h3>
             <p class="lead" id="step3lead">เมื่อยืนยันเงื่อนไข ระบบจัดตารางใหม่ให้อัตโนมัติอยู่แล้ว ปุ่มนี้ใช้เมื่ออยากให้ลองจัดอีกรอบ</p>
             <div class="row"><button class="btn primary lg" id="go" type="button">จัดตารางใหม่</button><button class="btn lg" id="cancel" type="button" disabled>ยกเลิก</button></div>
-            <div class="bar2" style="margin-top:14px"><i id="jbar2" style="width:0"></i></div>
-            <ol class="trace" id="trace2"></ol>
+            <div class="runbox" id="runbox2" hidden>
+              <p class="nowline" id="nowline2" aria-live="polite"></p>
+              <div class="bar2"><i id="jbar2" style="width:0"></i></div>
+              <details class="trace-wrap" open><summary>ดูว่าระบบกำลังทำอะไรอยู่ทีละขั้น</summary><ol class="trace" id="trace2"></ol></details>
+            </div>
             <details class="more"><summary>ตัวเลือกขั้นสูง (ไม่ต้องแตะก็ได้)</summary>
               <div class="two" style="margin-top:12px">
-                <div class="field"><label for="quality">ความละเอียด (ยิ่งนาน ตารางยิ่งโปร่งและเลิกเร็วขึ้น)</label>
-                  <select id="quality"><option value="fast">เร็ว (เวลา ½ เท่า)</option><option value="normal" selected>ปกติ</option><option value="best">ละเอียด (เวลา 3 เท่า)</option></select></div>
+                <input type="hidden" id="quality" value="normal">
                 <div class="field"><label for="alg">วิธีจัด</label>
                   <select id="alg"><option value="cpsat">CP-SAT (แนะนำ)</option><option value="compare">เทียบทุกวิธี (greedy, GA, CP-SAT)</option><option value="ga">Genetic Algorithm</option><option value="greedy">Greedy (baseline)</option></select></div>
                 <div class="field"><label for="seed">Seed (เลขเดิมได้ผลเดิม)</label><input id="seed" type="number" value="42"></div>

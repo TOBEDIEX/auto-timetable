@@ -6,6 +6,7 @@ every decision is written to a trace the user can read.
 """
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from collections import defaultdict
@@ -146,12 +147,12 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
         st = assign_teachers(prob, seed=int(seed) % 1000, time_limit=min(10.0, max(3.0, time_limit / 4)))
         moved = sum(1 for c in prob.courses.values() if before.get(c.id) != c.teacher_id)
         if moved or st.get("overloaded"):
-            run.trace.append({"step": "plan", "text": f"เลือกครูผู้สอนใหม่ตามเงื่อนไขปัจจุบัน: เปลี่ยนครู {moved} วิชา" + (f" (ครู {st['overloaded']} คนยังเกินเพดาน)" if st.get("overloaded") else ""), "t": round(time.time() - t0, 1)})
+            run.trace.append({"step": "plan", "text": f"เงื่อนไขที่เพิ่มเข้ามาทำให้ต้องเลือกครูสอนใหม่: เปลี่ยนครูผู้สอน {moved} วิชา" + (f" (ครู {st['overloaded']} คนยังสอนเกินที่กำหนด)" if st.get("overloaded") else ""), "t": round(time.time() - t0, 1)})
             if log:
                 log("plan", run.trace[-1]["text"])
 
     if method != "cpsat" and any(c.joint for c in prob.courses.values()):
-        run.trace.append({"step": "plan", "text": "มีวิชาเรียนรวมหลายกลุ่ม ซึ่ง greedy/GA ยังไม่รองรับ จึงใช้ CP-SAT แทน", "t": round(time.time() - t0, 1)})
+        run.trace.append({"step": "plan", "text": "มีวิชาที่หลายกลุ่มเรียนรวมกัน วิธีที่เลือกไว้จัดแบบนี้ไม่ได้ ระบบจึงเปลี่ยนไปใช้วิธีที่แม่นกว่าให้เอง", "t": round(time.time() - t0, 1)})
         if log:
             log("plan", run.trace[-1]["text"])
         method = "cpsat"
@@ -159,48 +160,96 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
 
     # ---- PLAN
     pf = preflight(prob)
-    step("plan", f"วิเคราะห์โจทย์: {pf['units']} บล็อกคาบ, ตัวเลือกเฉลี่ย {pf['avg_options']} ช่องต่อบล็อก")
+    step("plan", f"อ่านข้อมูลครบแล้ว: ต้องหาที่ลงให้ {pf['units']} ช่วงเรียน (จาก {len(prob.courses)} วิชา {len(prob.groups)} กลุ่มเรียน ครู {len(prob.teachers)} คน ห้อง {len(prob.rooms)} ห้อง) "
+                 f"แต่ละช่วงมีที่ลงได้เฉลี่ย {pf['avg_options']} แบบ")
     if pf["busiest_teachers"]:
-        txt = ", ".join(f"{n} {p}%" for n, p in pf["busiest_teachers"])
-        step("plan", f"คอขวดฝั่งครู (โหลดต่อเวลาว่าง): {txt}")
+        txt = ", ".join(f"{n} (ใช้เวลาว่างไป {p}%)" for n, p in pf["busiest_teachers"])
+        step("plan", f"คนที่ตารางแน่นที่สุดคือ {txt} คนกลุ่มนี้จัดยากที่สุด ระบบจะดูแลก่อน")
     if pf["room_pressure"]:
-        step("plan", "ความแน่นของห้อง: " + ", ".join(f"{rt} {p}%" for rt, p in pf["room_pressure"]))
+        step("plan", "เทียบจำนวนคาบกับห้องที่มี: " + ", ".join(f"{rt} จะถูกใช้ราว {p}% ของเวลาทั้งสัปดาห์" for rt, p in pf["room_pressure"]) + (" (แน่นมาก จัดยาก)" if any(p >= 85 for _, p in pf["room_pressure"]) else ""))
     if pf.get("late_forced"):
-        step("plan", f"ห้องแน่นจนบางคาบสุดท้ายของวันต้องถูกใช้: เลิกดึก (หลัง 16:00) เลี่ยงไม่ได้อย่างน้อย {pf['late_forced']} วัน-กลุ่ม "
-                     "ตารางจะเลิกดึกหลายวันแม้จัดดีที่สุด ต้องเพิ่มห้องหรือลดคาบถึงจะเลิกเร็วขึ้น")
+        step("plan", f"ห้องไม่พอทำให้อย่างน้อย {pf['late_forced']} วันของกลุ่มเรียนต้องเรียนหลัง 16:00 เลี่ยงไม่ได้ "
+                     "ถ้าอยากให้เลิกเร็วขึ้นต้องเพิ่มห้องหรือลดจำนวนคาบ")
     if pf["no_options"]:
-        step("plan", f"พบ {len(pf['no_options'])} บล็อกที่ไม่มีช่องลงได้เลย จะรายงานแยกให้")
+        step("plan", f"มี {len(pf['no_options'])} ช่วงเรียนที่หาเวลาลงไม่ได้เลย (เช่น ครูหรือกลุ่มเรียนไม่ว่างตลอดสัปดาห์) ระบบจะบอกสาเหตุให้ทีหลัง")
     step("plan", {
-        "cpsat": "แผน: จัดแบบ greedy เป็นจุดตั้งต้น แล้วให้ CP-SAT หาคำตอบที่ดีกว่าภายใต้ข้อจำกัดบังคับ",
-        "ga": "แผน: ใช้ Genetic Algorithm เริ่มจากผล greedy แล้วพัฒนาต่อ",
-        "greedy": "แผน: จัดแบบ greedy (วิธีพื้นฐาน)",
-        "compare": "แผน: รันทั้ง 3 วิธี (greedy, GA, CP-SAT) แล้วเทียบตัวเลข ใช้ผล CP-SAT เป็นตารางหลัก",
+        "cpsat": "วิธีทำ: จัดแบบเร็ว ๆ ให้มีตารางตั้งต้นก่อน แล้วค่อย ๆ ปรับให้ดีขึ้นโดยไม่ให้ครู ห้อง หรือกลุ่มเรียนชนกันเลย",
+        "ga": "วิธีทำ: ลองจัดหลายแบบ แล้วคัดแบบที่ดีที่สุดมาปรับต่อไปเรื่อย ๆ",
+        "greedy": "วิธีทำ: จัดแบบเร็ว ไล่วางช่วงเรียนที่จัดยากที่สุดก่อน",
+        "compare": "วิธีทำ: ลองจัดทั้ง 3 วิธี แล้วเทียบผลให้ดู ใช้ผลของวิธีที่แม่นที่สุดเป็นตารางหลัก",
     }.get(method, ""))
+
+    # ---- live narration: the solver reports what it is doing, a heartbeat keeps the page talking while nothing new happens
+    phase = {"now": "place", "last": time.time()}
+
+    def narrate(kind: str, kw: dict):
+        phase["last"] = time.time()
+        if kind == "phaseA":
+            phase["now"] = "place"
+            step("act", f"กำลังหาที่ลงให้ครบทั้ง {kw['units']} ช่วงเรียน โดยไม่ให้ใครชนกัน (เป็นขั้นที่ใช้เวลามากที่สุด)")
+        elif kind == "placed":
+            step("act", f"ตอนนี้วางได้แล้ว {kw['placed']} จาก {kw['total']} คาบ")
+        elif kind == "phaseA_done":
+            full = kw["placed"] >= kw["total"]
+            step("act", ("วางได้ครบทุกคาบแล้ว" if full else f"วางได้ {kw['placed']} จาก {kw['total']} คาบ") + f" ใช้เวลา {kw['seconds']} วินาที")
+        elif kind == "phaseB":
+            phase["now"] = "polish"
+            step("act", f"ต่อไปจัดให้ตารางเรียบร้อยขึ้น: ลดคาบว่างคั่นกลางวันของนักเรียนและครู ไม่ให้เลิกดึก และกระจายคาบให้พอดีในแต่ละวัน (ให้เวลาอีกไม่เกิน {kw['seconds']} วินาที)")
+        elif kind == "polish":
+            step("act", f"ปรับแล้วดีขึ้นอีก (ครั้งที่ {kw['rounds']}) ยังหาทางที่ดีกว่านี้ต่อ")
+        elif kind == "rooms":
+            phase["now"] = "rooms"
+            step("act", f"กำลังจัดห้องให้ทั้ง {kw['n']} ช่วงเรียน ให้ห้องจุพอและตรงชนิด")
+
+    HEART = {"place": ["กำลังลองสลับเวลาของช่วงเรียนต่าง ๆ เพื่อหาเวลาที่ครู ห้อง และกลุ่มเรียนว่างตรงกัน",
+                       "กำลังตรวจว่าไม่มีครูคนไหนต้องสอนสองที่พร้อมกัน",
+                       "กำลังตรวจว่าไม่มีห้องไหนถูกใช้ซ้อนกัน"],
+             "polish": ["กำลังลองย้ายคาบเพื่อให้เรียนติดกันมากขึ้นและมีคาบว่างน้อยลง",
+                        "กำลังเทียบตารางที่ได้กับตารางที่ดีที่สุดที่เจอมาแล้ว",
+                        "กำลังดูว่าวันไหนเรียนหนักเกินไป จะได้กระจายให้พอดี"],
+             "rooms": ["กำลังหาห้องให้แต่ละช่วงเรียน ให้นักเรียนอยู่ห้องเดิมให้มากที่สุด"]}
+    hb_stop = threading.Event()
+
+    def heartbeat():
+        n = 0
+        while not hb_stop.wait(2.0):
+            if time.time() - t0 > time_limit * 5 + 60:
+                break   # safety: a run that died must not leave a talking thread behind
+            if time.time() - phase["last"] >= 3.0 and not (cancel is not None and cancel.is_set()):
+                lines = HEART.get(phase["now"], HEART["place"])
+                step("act", f"ยังทำงานอยู่ (ผ่านไป {round(time.time() - t0)} วินาที) {lines[n % len(lines)]}")
+                n += 1
+                phase["last"] = time.time()
+
+    from .solvers import cpsat as _cp
+    _cp.set_notify(narrate)
+    threading.Thread(target=heartbeat, daemon=True).start()
 
     # ---- ACT
     results: dict[str, SolveResult] = {}
     cancelled = lambda: cancel is not None and cancel.is_set()
 
     def act_greedy():
-        step("act", "รัน greedy (เรียงบล็อกที่ตัวเลือกน้อยที่สุดก่อน)")
+        step("act", "ขั้นแรก: ไล่วางช่วงเรียนที่จัดยากที่สุดก่อน (ช่วงที่มีที่ลงน้อยที่สุด) ให้ได้ตารางตั้งต้นอย่างเร็ว")
         r = solve_greedy(prob, seed, cancel)
         results["greedy"] = r
-        step("act", f"greedy เสร็จ: วางได้ {sum(p.length for p in r.placements)} คาบ ใน {r.seconds:.1f} วิ")
+        step("act", f"ได้ตารางตั้งต้นแล้ว: วางได้ {sum(p.length for p in r.placements)} คาบ ใช้เวลา {r.seconds:.1f} วินาที")
         return r
 
     def act_ga():
         tl = min(time_limit, 15) if method == "compare" else time_limit
-        step("act", f"รัน Genetic Algorithm {tl:.0f} วินาที (seed {seed})")
+        step("act", f"ลองจัดหลายแบบแล้วคัดแบบที่ดีที่สุด ให้เวลา {tl:.0f} วินาที")
         r = solve_ga(prob, seed, tl, weights, cancel=cancel)
         results["ga"] = r
-        step("act", f"GA เสร็จ: {r.notes[0] if r.notes else ''}")
+        step("act", f"ลองจัดหลายแบบเสร็จแล้ว: {r.notes[0] if r.notes else ''}")
         return r
 
     def act_cpsat(hint):
-        step("act", f"รัน CP-SAT สูงสุด {time_limit:.0f} วินาที (seed {seed}{', 1 เธรดเพื่อทำซ้ำได้' if deterministic else ''})")
+        step("act", f"ขั้นต่อไป: ปรับตารางให้ดีขึ้นและไม่ให้ใครชนกัน ให้เวลาไม่เกิน {time_limit:.0f} วินาที")
         r = solve_cpsat(prob, seed, time_limit, weights, deterministic, hint, cancel, quick=quick, keep=keep)
         results["cpsat"] = r
-        step("act", f"CP-SAT: สถานะ {r.status}, วาง {sum(p.length for p in r.placements)} คาบ ใน {r.seconds:.1f} วิ")
+        good = {"OPTIMAL": "ได้ผลดีที่สุดเท่าที่เป็นไปได้", "FEASIBLE": "ได้ผลที่ใช้ได้ (ถ้าให้เวลามากกว่านี้อาจดีขึ้นอีก)"}.get(r.status, "")
+        step("act", f"ปรับตารางเสร็จแล้ว: วางได้ {sum(p.length for p in r.placements)} คาบ ใช้เวลา {r.seconds:.1f} วินาที" + (f" · {good}" if good else ""))
         return r
 
     primary: Optional[SolveResult] = None
@@ -209,39 +258,42 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
         primary = g
     big = pf["units"] > 4000
     if method == "compare" and big:
-        step("plan", f"ข้อมูลใหญ่ ({pf['units']} บล็อก): ข้าม Genetic Algorithm ในโหมดเทียบ เพราะช้าเกินไป ใช้ greedy เทียบกับ CP-SAT")
+        step("plan", f"ข้อมูลใหญ่ ({pf['units']} ช่วงเรียน): ข้ามวิธีลองจัดหลายแบบในโหมดเทียบ เพราะช้าเกินไป ใช้วิธีจัดเร็วเทียบกับวิธีแม่นแทน")
     elif method in ("ga", "compare") and not cancelled():
         primary = act_ga()
     if method in ("cpsat", "compare") and not cancelled():
         if keep:
-            step("plan", "เปลี่ยนแค่เงื่อนไข: เริ่มจากตารางเดิมและพยายามย้ายบล็อกให้น้อยที่สุด")
+            step("plan", "เปลี่ยนแค่เงื่อนไขเล็กน้อย: เริ่มจากตารางเดิม แล้วย้ายเฉพาะช่วงเรียนที่จำเป็น เพื่อให้ตารางเปลี่ยนน้อยที่สุด")
         primary = act_cpsat(keep if keep else results["greedy"].placements)
 
     # ---- CHECK
+    hb_stop.set()
+    _cp.set_notify(None)
     if primary is None:
         run.status = "cancelled"
         return run
     v = verify(prob, primary.placements)
-    step("check", f"ตรวจด้วยตัวตรวจอิสระ: conflict {v['conflicts']} จุด, วางไม่ครบ {v['unplaced_courses']} วิชา")
+    step("check", "ตรวจทุกคาบอีกรอบด้วยตัวตรวจที่แยกต่างหากจากตัวจัด: " + ("ไม่พบครู ห้อง หรือกลุ่มเรียนชนกัน" if not v["conflicts"] else f"พบคาบชนกัน {v['conflicts']} จุด")
+         + (f" · วิชาที่ยังวางไม่ครบ {v['unplaced_courses']} วิชา" if v["unplaced_courses"] else ""))
     if (primary.unplaced or v["unplaced_courses"]) and primary.method == "cpsat" and not primary.placement_optimal and primary.status not in ("OPTIMAL", "BATCHED", "BATCHED_PARTIAL") \
             and not cancelled() and time.time() - t0 < time_limit * 3:
-        step("act", "ยังวางไม่ครบ: ลองรอบสองด้วยเวลาเพิ่มอีก 50% โดยใช้ผลรอบแรกเป็นจุดเริ่มต้น")
+        step("act", "ยังวางไม่ครบ จึงลองอีกรอบ ให้เวลาเพิ่มอีกครึ่งหนึ่ง โดยเริ่มจากผลรอบแรก")
         tl_bak = time_limit
         r2 = solve_cpsat(prob, seed + 1, tl_bak * 1.5, weights, deterministic, primary.placements, cancel, quick=quick, keep=keep)
         if sum(p.length for p in r2.placements) >= sum(p.length for p in primary.placements):
             primary = r2
             results["cpsat"] = r2
             v = verify(prob, primary.placements)
-            step("check", f"รอบสอง: conflict {v['conflicts']}, วางไม่ครบ {v['unplaced_courses']} วิชา")
+            step("check", f"ผลรอบสอง: คาบชนกัน {v['conflicts']} จุด, วิชาที่ยังวางไม่ครบ {v['unplaced_courses']} วิชา")
 
     run.placements = primary.placements
     run.verification = v
     run.metrics = compute_metrics(prob, primary.placements, weights)
     run.unplaced = diagnose(prob, primary.placements, primary.unplaced) if primary.unplaced else []
     if run.unplaced:
-        step("check", f"มี {len(run.unplaced)} บล็อกที่วางไม่ได้ พร้อมเหตุผลในผลลัพธ์")
+        step("check", f"มี {len(run.unplaced)} ช่วงเรียนที่ยังหาที่ลงไม่ได้ สาเหตุของแต่ละช่วงอยู่ในหน้าผลลัพธ์")
     else:
-        step("check", "วางครบทุกบล็อก ผ่านเงื่อนไขบังคับทั้งหมด" if v["ok"] else "วางครบแต่ยังมีเงื่อนไขไม่ผ่าน ดูรายละเอียดที่แผงตรวจสอบ")
+        step("check", "วางครบทุกช่วงเรียนและผ่านเงื่อนไขบังคับทั้งหมด เสร็จเรียบร้อย" if v["ok"] else "วางครบทุกช่วงเรียนแล้ว แต่ยังมีเงื่อนไขบางข้อไม่ผ่าน ดูรายละเอียดในหน้าสรุปผล")
     run.comparison = [_evaluate(prob, results[k], weights) for k in ("greedy", "ga", "cpsat") if k in results]
     run.seconds = round(time.time() - t0, 2)
     run.status = "done" if not cancelled() else "cancelled"

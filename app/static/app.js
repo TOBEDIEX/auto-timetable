@@ -188,32 +188,68 @@ async function loadOverview() {
   renderFixes(o.fixes);
   loadHeat();
 }
+/* What the system did with the file, in everyday words and in three colours:
+   read  (blue)   it read something: nothing for you to do
+   guess (yellow) the file did not say, so it assumed something: tell it if that is wrong
+   fixed (orange) it changed or skipped something so the timetable could be made: worth a look */
+const FIX_PLAIN = {
+  grid: ["read", "อ่านตารางเวลาแล้ว"], register_loaded: ["read", "อ่านรายวิชาที่แต่ละกลุ่มเรียนแล้ว"], plan_loaded: ["read", "อ่านแผนการเรียนแล้ว"],
+  enroll_ok: ["read", "ตรวจรายชื่อนักเรียนกับแผนการเรียนแล้ว ตรงกัน"], weights_loaded: ["read", "ใช้ค่าที่ไฟล์กำหนดไว้"], unavail_loaded: ["read", "อ่านเวลาที่ครูหรือห้องไม่ว่างแล้ว"],
+  rooms_capacity: ["read", "อ่านความจุห้องแล้ว จึงจัดกลุ่มลงเฉพาะห้องที่จุพอ"], advisors_read: ["read", "อ่านครูที่ปรึกษาของแต่ละกลุ่มแล้ว"],
+  teacher_columns: ["read", "อ่านข้อมูลเพิ่มของครูแล้ว (ตำแหน่ง แผนก ชั่วโมงสอน เวลาที่ไม่สะดวก)"], subject_columns: ["read", "อ่านข้อมูลเพิ่มของวิชาแล้ว (ชนิดห้อง เรียนรวม เวลาที่ล็อก)"],
+  teacher_assigned: ["read", "เลือกครูให้แต่ละวิชาจากรายชื่อครูที่สอนวิชานั้นได้แล้ว"],
+  block_assumed: ["guess", "ไฟล์ไม่ได้บอกว่าวิชาไหนต้องเรียนติดกันกี่คาบ ระบบจึงให้เรียนติดกันครั้งละไม่เกิน 4 คาบ (เช่น 5 คาบ จะเป็น 4 + 1)"],
+  rooms_no_capacity: ["guess", "ไฟล์ห้องไม่บอกความจุและชนิดห้อง ระบบจึงให้ทุกห้องใช้ได้กับทุกวิชา (จึงตรวจไม่ได้ว่าห้องจุพอไหม)"],
+  teacher_choice: ["guess", "บางวิชามีครูสอนได้หลายคน ระบบเลือกให้แล้ว"], rooms_generated: ["guess", "ไม่มีข้อมูลห้อง ระบบสร้างห้องสมมติให้พอกับจำนวนคาบ"],
+  room_type_remap: ["guess", "วิชาที่ต้องการห้องชนิดที่ไม่มี ระบบให้ไปใช้ห้องชนิดที่มีอยู่แทน"], derived_table: ["guess", "ไฟล์ไม่มีรายชื่อครู/กลุ่ม ระบบสร้างรายชื่อจากรายวิชาให้"],
+  guess_sheet: ["guess", "ระบบเดาว่าชีตนี้คือรายวิชา"], unknown_sheet: ["guess", "มีชีตที่ระบบไม่รู้จัก"],
+  capacity_relaxed: ["fixed", "กลุ่มเรียนที่คนมากกว่าห้องที่ใหญ่ที่สุด ระบบให้ใช้ห้องใหญ่ที่สุด"], block_clamped: ["fixed", "ช่วงเรียนที่ติดกันยาวเกินเวลาที่มี ระบบลดความยาวลงให้พอดี"],
+  avail_cleared: ["fixed", "ครูหรือห้องที่ไม่ว่างทุกคาบ ระบบยกเลิกข้อห้ามนั้น ไม่งั้นจัดไม่ได้เลย"], cap_raised: ["fixed", "ครูที่สอนวันละไม่พอกับจำนวนคาบ ระบบเพิ่มจำนวนคาบสูงสุดต่อวันให้"],
+  overload: ["fixed", "ครูมีคาบมากกว่าเวลาที่มี ระบบจัดให้เท่าที่ลงได้"], dup_id: ["fixed", "มีรหัสซ้ำ ระบบใช้แถวแรกและไม่ใช้แถวที่ซ้ำ"],
+  group_unknown: ["fixed", "มีแถวที่กลุ่มเรียนไม่อยู่ในไฟล์กลุ่ม ระบบข้ามแถวเหล่านั้น (ไม่สร้างกลุ่มเอง)"], subject_no_periods: ["fixed", "วิชาที่ไม่มีจำนวนคาบ ระบบข้ามไป"],
+  subject_no_teacher: ["fixed", "วิชาที่ไม่มีครูสอนได้เลย จัดไม่ได้ ต้องเพิ่มครูให้วิชานี้"], unreadable_file: ["fixed", "ไฟล์ที่อ่านไม่ได้ ระบบข้ามไป"],
+  enroll_differs: ["fixed", "นักเรียนบางคนเรียนต่างจากแผนของกลุ่ม"],
+};
+const FIX_TONE = {
+  read: { icon: "✓", title: "ระบบอ่านข้อมูลได้ดังนี้", sub: "ไม่ต้องทำอะไร" },
+  guess: { icon: "💡", title: "ไฟล์ไม่ได้บอก ระบบเลยสมมติให้", sub: "ถ้าไม่ตรงกับที่ต้องการ ให้บอกผ่านแชทในขั้นใส่เงื่อนไข หรือแก้ไฟล์" },
+  fixed: { icon: "🔧", title: "ระบบปรับหรือข้ามข้อมูลบางอย่างให้", sub: "ควรเปิดดูว่าถูกต้องไหม" },
+};
+function fixesHtml(f) {
+  const by = { read: [], guess: [], fixed: [] };
+  f.groups.forEach((g) => { const [tone, title] = FIX_PLAIN[g.kind] || ["fixed", FIX_LABEL[g.kind] || g.kind]; by[tone].push({ g, title }); });
+  const chip = (t) => `<span class="fxchip ${t}">${FIX_TONE[t].icon} ${by[t].length}</span>`;
+  const card = (t) => by[t].length ? `<section class="fxcard ${t}"><h4><span class="fxic">${FIX_TONE[t].icon}</span>${FIX_TONE[t].title} <small>${FIX_TONE[t].sub}</small></h4>${by[t].map(({ g, title }) =>
+    `<div class="fxitem"><b>${esc(title)}${g.count > 1 ? ` <em>(${g.count} รายการ)</em>` : ""}</b>${g.examples.length ? `<small>${g.count > 1 ? "เช่น" : "รายละเอียด:"} ${g.examples.map(esc).join(" · ")}</small>` : ""}</div>`).join("")}</section>` : "";
+  return { chips: ["read", "guess", "fixed"].filter((t) => by[t].length).map(chip).join(""), body: card("fixed") + card("guess") + card("read") };
+}
 function renderFixes(f) {
   const card = $("#fixcard");
   if (!f || !f.total) { card.hidden = true; return; }
   card.hidden = false; $("#fixcount").textContent = f.total + " อย่าง";
-  $("#fixlist").innerHTML = f.groups.map((g) => `<div class="fixrow"><span class="n">${g.count > 1 ? g.count : "·"}</span><div>${esc(FIX_LABEL[g.kind] || g.kind)}<small>${g.examples.map(esc).join(" · ")}</small></div></div>`).join("");
+  const x = fixesHtml(f); $("#fixlist").innerHTML = `<div class="fxchips">${x.chips}</div>${x.body}`;
 }
 
 /* upload: one step, then watch the job */
 /* the method and quality are picked on this page, before the file goes in (remembered between visits) */
 function chosen() {
   const v = (n) => (document.querySelector(`#setup input[name="${n}"]:checked`) || {}).value;
-  return { method: v("method") || "cpsat", quality: v("quality") || "normal" };
+  return { method: v("method") || "cpsat", quality: "normal" };   // how long to work is decided by the system
 }
 function restoreChoice() {
   try {
     const c = JSON.parse(localStorage.getItem("tt_choice") || "{}");
-    for (const n of ["method", "quality"]) { const el = document.querySelector(`#setup input[name="${n}"][value="${c[n]}"]`); if (el) el.checked = true; }
+    for (const n of ["method"]) { const el = document.querySelector(`#setup input[name="${n}"][value="${c[n]}"]`); if (el) el.checked = true; }
   } catch { /* storage may be blocked */ }
 }
-function syncAdvanced() { const c = chosen(); $("#alg").value = c.method; $("#quality").value = c.quality; }  // "จัดตารางใหม่เอง" starts from the same choice
+function syncAdvanced() { const c = chosen(); $("#alg").value = c.method; }  // "จัดตารางใหม่เอง" starts from the same choice
 $$("#setup input").forEach((i) => i.addEventListener("change", () => { syncAdvanced(); try { localStorage.setItem("tt_choice", JSON.stringify(chosen())); } catch { /* ignore */ } }));
 restoreChoice(); syncAdvanced();
 function sendFiles(files) {
   const fd = new FormData(); [...files].forEach((f) => fd.append("files", f));
   const c = chosen(); fd.append("method", c.method); fd.append("quality", c.quality); fd.append("start", "false");
-  startLoad(api("/api/auto/import", { method: "POST", body: fd }));
+  const names = [...files].map((f) => f.name);
+  startLoad(api("/api/auto/import", { method: "POST", body: fd }), `${names.length} ไฟล์: ${names.slice(0, 3).join(", ")}${names.length > 3 ? " …" : ""}`);
 }
 function startWatch(promise) {
   $("#howto").hidden = true; $("#tiles").hidden = false;
@@ -222,7 +258,7 @@ function startWatch(promise) {
   promise.then((r) => {
     renderFixes(r.fixes);
     ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = r.summary[k] ?? "–"));
-    watchJob(r.job_id, { bar: "#jbar", trace: "#trace", steps: true, done: async () => { toast("จัดตารางเสร็จแล้ว"); await loadOverview(); loadHeat("settle"); setTimeout(() => { location.hash = "#schedule"; }, 1900); } });
+    watchJob(r.job_id, { bar: "#jbar", trace: "#trace", now: "#nowline", steps: true, done: async () => { toast("จัดตารางเสร็จแล้ว"); await loadOverview(); loadHeat("settle"); setTimeout(() => { location.hash = "#schedule"; }, 1900); } });
   }).catch((e) => { $("#job").hidden = true; $("#herogrid").classList.remove("busy"); toast(e.message, 8000); });
 }
 $("#files").addEventListener("change", (e) => { if (e.target.files.length) sendFiles(e.target.files); e.target.value = ""; });
@@ -231,29 +267,58 @@ const drop = $("#drop");
 ["dragover", "dragenter"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
 drop.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) sendFiles(e.dataTransfer.files); });
-$$("[data-sample]").forEach((b) => b.addEventListener("click", () => { const c = chosen(); startLoad(api(`/api/auto/sample/${b.dataset.sample}?method=${c.method}&quality=${c.quality}&start=false`)); }));
+$$("[data-sample]").forEach((b) => b.addEventListener("click", () => { const c = chosen(); startLoad(api(`/api/auto/sample/${b.dataset.sample}?method=${c.method}&quality=${c.quality}&start=false`), "ข้อมูลตัวอย่าง"); }));
+
+/* a clear "please wait" while the file is read: a pop-up that says what is going on, with a bar that never stops moving */
+let lmTimer = null;
+function showLoading(note) {
+  const dlg = $("#loadmodal"), items = $$("#lm_steps li");
+  $("#lm_note").textContent = note || "";
+  let i = 0;
+  const paint = () => items.forEach((li, k) => { li.classList.toggle("done", k < i); li.classList.toggle("on", k === i); });
+  paint(); clearInterval(lmTimer);
+  lmTimer = setInterval(() => { if (i < items.length - 1) { i++; paint(); } else $("#lm_sub").textContent = "ใกล้เสร็จแล้ว ไฟล์ใหญ่ใช้เวลาครู่หนึ่ง ระบบยังทำงานอยู่ ไม่ได้ค้าง"; }, 1300);
+  if (!dlg.open) dlg.showModal();
+}
+function hideLoading() { clearInterval(lmTimer); const dlg = $("#loadmodal"); if (dlg.open) dlg.close(); $("#lm_sub").textContent = "รอสักครู่ ระบบกำลังทำงานอยู่ ห้ามปิดหน้านี้"; }
+$("#loadmodal").addEventListener("cancel", (e) => e.preventDefault());   // it closes by itself when the reading is finished
 
 /* the file is read first; the timetable is generated only after the admin had the chance to add conditions */
-function startLoad(promise) {
+function startLoad(promise, note) {
+  showLoading(note || "");
   $("#howto").hidden = true; $("#tiles").hidden = false; $("#job").hidden = false; setBar("#jbar", 8); setSteps([], "starting");
   $("#trace").innerHTML = '<li class="muted">กำลังอ่านไฟล์และปรับข้อมูล…</li>'; $("#herogrid").classList.add("busy");
   promise.then(async (r) => {
+    hideLoading();
     renderFixes(r.fixes);
     ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = r.summary[k] ?? "–"));
     $("#job").hidden = true; $("#herogrid").classList.remove("busy");
     await loadOverview(); await loadConditions(); loadLlm();   // the example sentences are built from this file's names
     setupStep = 2; toast("อ่านไฟล์แล้ว ตรวจผลที่หน้านี้ แล้วกดถัดไป", 6000);
     location.hash = "#schedule"; route();
-  }).catch((e) => { $("#job").hidden = true; $("#herogrid").classList.remove("busy"); toast(e.message, 8000); });
+  }).catch((e) => { hideLoading(); $("#job").hidden = true; $("#herogrid").classList.remove("busy"); toast(e.message, 8000); });
 }
 
 /* ---------- job polling (shared by overview and advanced) ---------- */
-const STEP = { plan: "วางแผน", act: "ลงมือ", check: "ตรวจ" };
+const STEP = { plan: "เตรียมการ", act: "กำลังจัด", check: "ตรวจ" };
 const STEP_ORDER = ["read", "plan", "act", "check"];
 function setBar(sel_, pct) { $(sel_).style.width = pct + "%"; }
+/* The bar never stands still: its width creeps forward with the elapsed time (it can never reach the end by itself) and the
+   stripes keep sliding for as long as the job runs, so a long solve never looks like a frozen page. */
+function liveBar(sel_, j, on) {
+  const el = $(sel_), wrap = el.parentElement;
+  wrap.classList.toggle("live", on);
+  if (!on) { el.style.width = "100%"; return; }
+  const lim = Math.max(5, j.limit * (j.method === "compare" ? 2 : 1.1));
+  el.style.width = (6 + 89 * (1 - Math.exp(-j.elapsed / (lim * 0.55)))).toFixed(1) + "%";
+}
+function nowText(j) {
+  const last = j.trace && j.trace.length ? j.trace[j.trace.length - 1] : null;
+  return (last ? last.text : "เริ่มทำงานแล้ว กำลังอ่านข้อมูล…") + `  ·  ผ่านไป ${Math.round(j.elapsed || 0)} วินาที`;
+}
 function renderTrace(sel_, t) {
   const el = $(sel_);
-  el.innerHTML = t.length ? t.map((x) => `<li><span class="k">${STEP[x.step] || x.step}</span>${esc(x.text)} <span class="t">${x.t}s</span></li>`).join("") : '<li class="muted">รอเริ่ม…</li>';
+  el.innerHTML = t.length ? t.map((x) => `<li><span class="k k-${esc(x.step)}">${STEP[x.step] || x.step}</span>${esc(x.text)} <span class="t">${x.t}s</span></li>`).join("") : '<li class="muted">รอเริ่ม…</li>';
   el.scrollTop = el.scrollHeight;
 }
 function setSteps(trace, status) {
@@ -271,7 +336,8 @@ function watchJob(id, ui) {
       const j = await api("/api/jobs/" + id);
       renderTrace(ui.trace, j.trace);
       if (ui.steps) setSteps(j.trace, j.status === "running" ? "running" : (j.status === "done" || j.run_id ? "done" : "running"));
-      setBar(ui.bar, j.status === "running" ? Math.min(95, 100 * j.elapsed / (j.method === "compare" ? j.limit * 2 : j.limit * 1.1)) : 100);
+      liveBar(ui.bar, j, j.status === "running");
+      if (ui.now) { $(ui.now).textContent = j.status === "running" ? nowText(j) : "เสร็จแล้ว"; $(ui.now).classList.toggle("running", j.status === "running"); }
       if (j.status === "running") { pollTimer = setTimeout(tick, 800); return; }
       $("#go").disabled = false; $("#cancel").disabled = true;
       const g = $("#herogrid"); if (g) g.classList.remove("busy");
@@ -462,7 +528,7 @@ $("#go").addEventListener("click", async () => {
       if (!/^พบปัญหา/.test(e.message) || !confirm(e.message + "\n\nจัดต่อโดยข้ามรายการที่ผิดใช่ไหม?")) throw e;
       r = await api("/api/generate", { json: { ...body, ack: true } });
     }
-    renderTrace("#trace2", []); watchJob(r.job_id, { bar: "#jbar2", trace: "#trace2", done: () => { toast("จัดตารางเสร็จแล้ว"); loadSchedule(); } });
+    $("#runbox2").hidden = false; renderTrace("#trace2", []); watchJob(r.job_id, { bar: "#jbar2", trace: "#trace2", now: "#nowline2", done: () => { toast("จัดตารางเสร็จแล้ว"); loadSchedule(); } });
   } catch (e) { toast(e.message, 8000); }
 });
 $("#cancel").addEventListener("click", async () => { if (curJob) { try { await api(`/api/jobs/${curJob}/cancel`, { method: "POST" }); toast("กำลังยกเลิก…"); } catch (e) { toast(e.message); } } });
@@ -639,14 +705,15 @@ async function loadPrep() {
   const LV = { error: ["error", "✕", "จัดไม่ได้"], warn: ["warn", "!", "ระบบจัดการให้"], info: ["ok", "i", "ข้อมูล"], ok: ["ok", "✓", ""] };
   const fnd = (stage) => (d.findings || []).filter((x) => x.stage === stage).map((x) => { const [c, ic] = LV[x.level] || LV.info; return `<div class="finding ${c}"><span class="st ${c}">${ic}</span><div><b>${esc(x.file)}</b> ${esc(x.message)}${x.fix ? `<small>${esc(x.fix)}</small>` : ""}</div></div>`; }).join("");
   const n2 = (d.findings || []).filter((x) => x.stage === 2).length;
-  $("#chk_findings").innerHTML = n2 ? `<h4 style="margin:18px 0 6px">ความสัมพันธ์ระหว่างไฟล์ (${n2} ข้อสังเกต)</h4>${fnd(2)}` : '<p class="muted" style="margin:14px 0 0">ตรวจความสัมพันธ์ระหว่างไฟล์แล้ว (ครู วิชา กลุ่ม ห้อง) ไม่พบรหัสที่อ้างลอย ๆ หรือแถวซ้ำ</p>';
+  $("#chk_findings").innerHTML = n2 ? `<h4 style="margin:18px 0 6px">ความสัมพันธ์ระหว่างไฟล์ (${n2} ข้อสังเกต)</h4>${fnd(2)}`
+    : '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ตรวจความสัมพันธ์ระหว่างไฟล์ครบแล้ว ไม่พบปัญหา</b></div><div class="okchips"><span>✓ ครู</span><span>✓ วิชา</span><span>✓ กลุ่มเรียน</span><span>✓ ห้อง</span></div><small>ทุกรหัสที่ไฟล์หนึ่งอ้างถึงอีกไฟล์ มีอยู่จริง ไม่มีรหัสที่ลอยอยู่ลอย ๆ และไม่มีแถวซ้ำ</small></div>';
   $("#merge_findings").innerHTML = fnd(3);
   const errs = (d.findings || []).filter((x) => x.level === "error");
   const bw = $("#blockwarn");
   bw.hidden = !errs.length;
   bw.innerHTML = errs.length ? `<b>พบ ${errs.length} ปัญหาที่ทำให้จัดตารางไม่ครบ</b><small>${esc(errs[0].file)} ${esc(errs[0].message)} · ดูรายละเอียดที่ขั้นที่ 2 ถ้ากด เริ่มจัดตาราง ระบบจะถามยืนยันอีกครั้ง</small>` : "";
   const fx = d.fixes && d.fixes.total ? d.fixes : null;
-  $("#chk_fixes").innerHTML = fx ? `<details class="more" open><summary>ระบบแก้ให้เองแล้ว ${fx.total} อย่าง</summary>${fx.groups.map((g) => `<div class="fixrow"><span class="n">${g.count > 1 ? g.count : "·"}</span><div>${esc(FIX_LABEL[g.kind] || g.kind)}<small>${g.examples.map(esc).join(" · ")}</small></div></div>`).join("")}</details>` : "";
+  if (fx) { const x = fixesHtml(fx); $("#chk_fixes").innerHTML = `<h4 class="fxhead">ระบบทำอะไรกับไฟล์ของคุณบ้าง <span class="fxchips">${x.chips}</span></h4>${x.body}`; } else $("#chk_fixes").innerHTML = "";
   const c = d.merge.counts;
   $("#merge_lead").textContent = `รวมทุกไฟล์เป็นชุดข้อมูลเดียวแล้ว (${d.merge.format}) ตรวจตัวเลขด้านล่างว่าตรงกับที่คาดไว้`;
   $("#merge_counts").innerHTML = [["กลุ่มเรียน", c.groups], ["รายวิชา", c.courses], ["ครู", c.teachers], ["ห้อง", c.rooms], ["คาบเรียนรวม/สัปดาห์", c.periods_total]]
@@ -729,8 +796,8 @@ async function regenerate(reasons) {
   (async function tick() {
     try {
       const j = await api("/api/jobs/" + jobId);
-      const bar = $("#nbar"); if (bar) bar.style.width = (j.status === "running" ? Math.min(95, 100 * j.elapsed / (j.limit * 1.1)) : 100) + "%";
-      const t = $("#ntext"); if (t) t.textContent = `ผ่านไป ${Math.round(j.elapsed)} วินาที (ประมาณ ${Math.round(j.limit)} วินาทีสำหรับข้อมูลชุดนี้)`;
+      if ($("#nbar")) liveBar("#nbar", j, j.status === "running");
+      const t = $("#ntext"); if (t) t.textContent = nowText(j);
       if (j.status === "running") { setTimeout(tick, 800); return; }
       finish(j);
     } catch (e) { busyRegen = false; $("#go").disabled = false; showNotice("bad", `<b>ติดตามงานไม่ได้</b><p>${esc(e.message)}</p>`); }

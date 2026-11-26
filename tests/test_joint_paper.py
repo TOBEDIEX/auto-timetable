@@ -137,3 +137,14 @@ def test_a_joint_class_with_too_few_teachers_is_proved_impossible(prob):
             c.auto_teacher, c.teacher_id = True, ""
     errs = [f["message"] for f in filecheck.feasibility(prob) if f["level"] == "error"]
     assert any("เรียนรวม" in e and "มีครูที่สอนได้แค่ 1 คน" in e for e in errs), errs
+
+
+def test_progress_lines_are_plain_words_and_describe_each_stage(prob):
+    lines = []
+    run = run_agent(prob, "cpsat", 1, 8, log=lambda k, t: lines.append((k, t)))
+    text = " ".join(t for _k, t in lines)
+    import re
+    assert not re.search(r"CP-SAT|greedy|Genetic|seed|conflict|บล็อก|\bGA\b|preflight|workers", text, re.I), text
+    for must in ("อ่านข้อมูลครบแล้ว", "กำลังหาที่ลงให้ครบ", "ตอนนี้วางได้" if "ตอนนี้วางได้" in text else "วางได้ครบทุกคาบแล้ว", "จัดห้อง", "ตรวจทุกคาบอีกรอบ"):
+        assert must in text, (must, text)
+    assert {k for k, _t in lines} >= {"plan", "act", "check"} and run.verification["ok"]
