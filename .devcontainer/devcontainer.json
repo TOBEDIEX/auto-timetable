@@ -1,0 +1,10 @@
+{
+  "name": "Auto Timetable demo",
+  "image": "mcr.microsoft.com/devcontainers/python:3.13",
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y --no-install-recommends libarchive13 && pip install -q -r requirements.txt",
+  "forwardPorts": [8000],
+  "portsAttributes": {
+    "8000": { "label": "Auto Timetable", "onAutoForward": "notify" }
+  },
+  "customizations": { "vscode": { "extensions": ["ms-python.python"] } }
+}
