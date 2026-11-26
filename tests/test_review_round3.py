@@ -341,8 +341,10 @@ def test_rules_read_must_study_on_a_day_and_time_as_a_pin(prob):
 def test_free_time_wish_with_a_different_range_for_each_day(prob):
     t = next(iter(prob.teachers.values())).name
     acts, _ = rules_th.parse(prob, f"ถ้าเป็นไปได้ {t}ต้องการเวลาว่าง วันจันทร์ 08.00-12.00 น. และวันศุกร์ 13.00-16.00 น.")
-    got = [(a["days"][0], a["from"], a["to"]) for a in acts if a["action"] == "teacher_unavailable"]
+    got = [(a["days"][0], a["from"], a["to"]) for a in acts if a["action"] == "teacher_avoid"]   # "ถ้าเป็นไปได้" = a wish (soft), not a closed time
     assert got == [("จันทร์", 1, 4), ("ศุกร์", 6, 8)], acts
+    acts, _ = rules_th.parse(prob, f"{t}ต้องการเวลาว่าง วันจันทร์ 08.00-12.00 น. และวันศุกร์ 13.00-16.00 น.")
+    assert [(a["action"], a["days"][0], a["from"], a["to"]) for a in acts] == [("teacher_unavailable", "จันทร์", 1, 4), ("teacher_unavailable", "ศุกร์", 6, 8)]
 
 
 def test_wanting_free_time_is_not_read_as_being_free_when_the_model_closes_it(monkeypatch, prob):

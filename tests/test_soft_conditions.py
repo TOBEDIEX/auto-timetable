@@ -164,3 +164,89 @@ def test_soft_kinds_do_not_flag_wrong_when_nothing_to_do(prob):
     assert conditions.validate(prob, {"action": "teachers_even", "teacher": "T01"})[0] is None      # one teacher is nothing to even out
     one = _fixture_problem()
     assert conditions.validate(one, {"action": "subject_same_teacher"})[0] is None                  # one group: no subject is split
+
+
+# ---------------------------------------------------------------- the chat layer (rules parser = offline reader and second opinion)
+def _rules(prob, text):
+    from app import rules_th
+    acts, need, _sk = rules_th.parse_ex(prob, text)
+    return acts, need
+
+
+def test_sheet_sentences_become_wishes_not_rules(prob):
+    a, _ = _rules(prob, "ถ้าเป็นไปได้ นักเรียนไม่ควรเรียนเกิน 17.00 น.")
+    assert [(x["action"], x["time"]) for x in a] == [("soft_end", "17:00")]
+    a, _ = _rules(prob, "ถ้าเป็นไปได้ ครูเมธาต้องการเวลาว่าง วันจันทร์ 08.00-12.00 น. และวันศุกร์ 13.00-16.00 น.")
+    assert [x["action"] for x in a] == ["teacher_avoid", "teacher_avoid"] and {x["teacher"] for x in a} == {"T02"}
+    a, _ = _rules(prob, "ถ้าเป็นไปได้ ครูประจำ ควรเฉลี่ยจำนวนชั่วโมงสอนให้ใกล้เคียงกัน")
+    assert a == [{"action": "teachers_even", "who": {"role": "ครูประจำ"}}]
+    a, _ = _rules(prob, "ถ้าเป็นไปได้ ในการเรียนแต่ละวิชา ควรเป็นผู้สอนคนเดียวกัน")
+    assert [x["action"] for x in a] == ["subject_same_teacher"]
+
+
+def test_strict_wording_stays_strict(prob):
+    a, _ = _rules(prob, "ครูเมธาไม่ว่างวันจันทร์ 08.00-12.00 น.")
+    assert [x["action"] for x in a] == ["teacher_unavailable"]
+    a, _ = _rules(prob, "ปิดคาบหลัง 17:00 ทุกกลุ่ม")
+    assert [x["action"] for x in a] == ["block_time"]
+
+
+def test_wish_sentences_reach_the_data_through_the_chat_path_and_never_ask_a_hard_warning(prob):
+    from app import assistant
+    ok, rej = assistant._validate_all(prob, _rules(prob, "ถ้าเป็นไปได้ ครูเมธาต้องการเวลาว่าง วันจันทร์ 08.00-12.00 น.")[0])
+    assert ok and not rej and all(x["soft"] for x in ok)
+    assistant._feasibility_warn(prob, ok)
+    assert not any(x.get("warn") for x in ok)              # a wish can never be declared impossible
+    # a strict action chosen for wish wording is flagged and points at the wish wording
+    hard = [{"action": "teacher_unavailable", "teacher": "ครูเมธา", "days": ["จันทร์"], "from": 1, "to": 4}]
+    ok2, rej2 = assistant._validate_all(prob, hard)
+    kept = assistant._semantic_guard(prob, ok2, rej2, "ถ้าเป็นไปได้ ครูเมธาต้องการเวลาว่าง")
+    assert kept and "ถ้าเป็นไปได้" in kept[0]["warn"] and "ความต้องการ" in kept[0]["warn"]
+    soft_kept = assistant._semantic_guard(prob, ok, [], "ถ้าเป็นไปได้ ครูเมธาต้องการเวลาว่าง")
+    assert not any(x.get("warn") for x in soft_kept)       # the wish kind matches the wish wording: no warning
+
+
+def test_wish_through_the_api_apply_then_stable_regenerate():
+    """The route the page uses: confirm the condition, then regenerate with stable=true. Blocks move for the wish,
+    most stay, nothing becomes a hard failure and no wish shows up among the hard checks."""
+    import tempfile
+    import time
+    os.environ.setdefault("TT_DATA_DIR", tempfile.mkdtemp())
+    from fastapi.testclient import TestClient
+
+    from app.main import S, app
+
+    def wait(c, jid):
+        for _ in range(120):
+            j = c.get(f"/api/jobs/{jid}").json()
+            if j["status"] != "running":
+                return j
+            time.sleep(0.5)
+        raise AssertionError("job did not finish")
+
+    c = TestClient(app)
+    assert c.post("/api/login", json={"username": "admin", "password": "admin1234"}).status_code == 200
+    assert wait(c, c.get("/api/auto/sample/small").json()["job_id"])["status"] == "done"
+    run = S.current_run()
+    # the teacher with the most periods asks to avoid the first two periods of every day: real blocks sit there now
+    load = {}
+    for pl in run.placements:
+        load[S.problem.courses[pl.course_id].teacher_id] = load.get(S.problem.courses[pl.course_id].teacher_id, 0) + pl.length
+    tid = max(load, key=load.get)
+    def hits():
+        t = S.problem.teachers[tid]
+        return sum(1 for pl in S.current_run().placements if S.problem.courses[pl.course_id].teacher_id == tid for i in range(pl.length) if (pl.day, pl.start + i) in t.avoid)
+    act = {"action": "teacher_avoid", "teacher": tid, "days": ["ทุกวัน"], "from": 1, "to": 3}
+    ap = c.post("/api/assistant/apply", json={"actions": [act]}).json()
+    assert len(ap["applied"]) == 1 and "ถ้าเป็นไปได้" in ap["applied"][0]
+    before = hits()
+    assert before > 0, "the test needs a block in the avoided times"
+    j = wait(c, c.post("/api/generate", json={"method": "cpsat", "seed": 42, "time_limit": 8, "quality": "normal", "stable": True}).json()["job_id"])
+    assert j["status"] == "done" and j["changes"]["moved"] > 0                       # the old timetable was NOT simply kept
+    assert j["changes"]["moved"] <= 0.5 * j["changes"]["total"]
+    assert hits() < before
+    rep = c.get("/api/report").json()
+    assert rep["verification"]["conflicts"] == 0 and rep["verification"]["ok"]
+    assert not any("avoid" in x["key"] or "wish" in x["key"] for x in rep["verification"]["checks"])
+    item14 = next(i for i in rep["rubric"]["items"] if i["n"] == 14)
+    assert "ครู" in item14["detail"]

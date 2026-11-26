@@ -287,6 +287,11 @@ period table). Omit "from"/"to" when the whole day is meant.
             {"action":"teacher_every_day","who":{ same choices as teacher_hours }}                                (must teach on every day)
             {"action":"subject_advisor_only","subject":"..","group":"<optional>"}                              (only the class advisor may teach it)
             {"action":"subject_joint","subject":"..","groups":["<group id>",..optional]}                       (several groups attend this subject TOGETHER: same time, one shared room)
+ wishes ("ถ้าเป็นไปได้ / ควร" - the system tries but NEVER gives up a placed class or a strict rule for them):
+            {"action":"teacher_avoid","who":{ same choices as teacher_hours },"days":[..],"from":n,"to":n}      (would like to be free then)
+            {"action":"soft_end","time":"17:00"}                                                               (students should not study from this time on)
+            {"action":"teachers_even","who":{"role":"ครูประจำ"}|{"dept":".."}|{"all":true}}                    (similar weekly hours among them)
+            {"action":"subject_same_teacher","subject":"<optional: omit = every subject>"}                     (one teacher for the same subject in every group)
  teachers:  {"action":"teacher_unavailable","teacher":"<teacher id>","days":[..],"from":n,"to":n}   (a teacher on leave: days ["ทุกวัน"])
             {"action":"teacher_max_per_day","teacher":"<teacher id>","value":<int>}
             {"action":"teacher_max_per_week","teacher":"<teacher id>","value":<int>}
@@ -294,6 +299,7 @@ period table). Omit "from"/"to" when the whole day is meant.
 Wording hints: "X เป็นหัวหน้า / หัวหน้าแผนก Y" = teacher_role; "ครูที่ปรึกษา" = group_advisor; "ห้อง X คือห้องคอมพิวเตอร์ / สนาม" = room_type;
 "วิชา X ต้องเรียนห้องคอมพิวเตอร์ / ที่สนาม" = subject_type (and room_type too when the user just named which room it is);
 "ต้องสอน อย่างน้อย N / ไม่เกิน N / N–M ชั่วโมง" = teacher_hours (min / max); "ต้องสอนทุกวัน" = teacher_every_day;
+"นักเรียนไม่ควรเรียนเกิน 17.00" = soft_end; "ชั่วโมงสอนใกล้เคียงกัน" = teachers_even; "วิชาเดียวกันควรเป็นครูคนเดียวกัน" = subject_same_teacher;
 "ครูผู้สอนต้องเป็นครูที่ปรึกษา" = subject_advisor_only; "เรียนรวมกัน / เรียนพร้อมกันทุกกลุ่ม" = subject_joint. A message may tell a fact AND set a rule ("ครูสมศรีเป็นหัวหน้าแผนก สอนได้ไม่เกิน 6 ชม."):
 emit both actions, the fact first. If a rule needs a fact the user has not told yet (e.g. the head teachers), ask who first.
 Example: "ครูสมศรี เป็นหัวหน้าแผนก ให้แกสอนได้ไม่เกิน 6 ช.ม ต่อสัปดาห์" -> actions [{"action":"teacher_role","teachers":["<id of สมศรี>"],"role":"หัวหน้า"},
@@ -315,14 +321,16 @@ a group never has two subjects at the same time; a teacher never teaches two sub
 two subjects at the same time; the lunch break is never used; a subject only uses a room of its own type; a teacher only teaches subjects
 he/she is allowed to teach; days start at the first period of the timetable.
 ALREADY OPTIMISED (type "answer": the system already tries, nothing to set): finishing late, gaps in the day of students and teachers,
-keeping the periods of one subject together in a block.
+keeping the periods of one subject together in a block ("ไม่ควรฉีกคาบเรียน": answer that the system already keeps them together as far as the
+lunch break and the 17:00 wish allow; nothing to set).
+A wish that is only "if possible" / "ถ้าเป็นไปได้" / "ควร" uses the wish actions (teacher_avoid, soft_end, teachers_even, subject_same_teacher):
+say in the text that it is a wish, not a rule. Never turn a wish into teacher_unavailable / block_time (those are strict: a class that
+cannot be placed is simply dropped). Use the strict action only when the user says it must hold ("ไม่ว่าง", "ห้าม", "ต้อง", "ปิด").
 NOT SUPPORTED (reply type "answer": say plainly that this cannot be set in chat yet and name the closest supported action; NEVER turn it
-into a different action): equalising hours between teachers; the same teacher for every group of a subject.
-A wish that is only "if possible" / "ควร": if the system already optimises it (see ALREADY OPTIMISED, e.g. students should not study after
-17:00) answer that it already tries and that "ปิดคาบหลัง 17:00 ทุกกลุ่ม" would make it strict; otherwise propose the closest action and say in
-the text that every action here is a strict rule, not a preference.
+into a different action): anything not listed in the actions above.
 The lunch break (the period marked พักกลางวัน in the period table) is already free for everybody: never emit an action for it.
-"I want free time on <day> <hours>" (ต้องการเวลาว่าง) means the teacher does NOT teach then: teacher_unavailable; one action per day when the hours differ.
+"I want free time on <day> <hours>" (ต้องการเวลาว่าง): with "ถ้าเป็นไปได้" it is teacher_avoid; stated as fact ("ไม่ว่าง") it is teacher_unavailable;
+one action per day when the hours differ.
 Direction matters: "อย่างน้อย / ขั้นต่ำ / ไม่น้อยกว่า" means a MINIMUM: use teacher_hours with "min", never teacher_max_per_day / teacher_max_per_week.
 "ไม่เกิน / สูงสุด" is a MAXIMUM: "max"."""
 
@@ -437,7 +445,7 @@ def _entities_of(prob: Problem, a: dict) -> list[tuple[str, str, str]]:
 def _courses_of(prob: Problem, a: dict) -> list[tuple[str, str]]:
     """(code, subject) of the courses a SUBJECT action targets. A teacher swap lists the teacher's courses too, but the
     user named a person there, not subjects, so those are not checked."""
-    if a.get("action") == "teacher_replace":
+    if a.get("action") == "teacher_replace" or a.get("all_subjects"):   # "every subject" is not named one by one in the text
         return []
     return [(c.code or c.id, c.subject) for cid in a.get("course_ids") or [] if (c := prob.courses.get(cid)) is not None]
 
@@ -457,7 +465,8 @@ def _slot_set(prob: Problem, a: dict):
 
 
 def _target(a: dict):
-    return (a.get("action"), a.get("teacher"), a.get("from_teacher"), a.get("to_teacher"), a.get("group"), a.get("room"), tuple(a.get("course_ids") or ()))
+    return (a.get("action"), a.get("teacher"), a.get("from_teacher"), a.get("to_teacher"), a.get("group"), a.get("room"), tuple(a.get("course_ids") or ()),
+            tuple(a.get("teachers") or ()))
 
 
 def _second_opinion(prob: Problem, actions: list[dict], texts: list[str]) -> None:
@@ -479,9 +488,11 @@ def _second_opinion(prob: Problem, actions: list[dict], texts: list[str]) -> Non
         union = lambda xs: frozenset().union(*[_slot_set(prob, x) or frozenset() for x in xs])
         vals = lambda xs: {x.get("value") for x in xs}
         if union(mine) != union(theirs) or vals(mine) != vals(theirs):
-            for a in mine:
+            said = "; ".join(dict.fromkeys(t.get("text", "") for t in theirs))
+            only_mine = [a for a in mine if (_slot_set(prob, a) or frozenset()) - union(theirs)]   # slots the rule reader did not see
+            for a in (only_mine or mine):   # name the action that goes beyond what was typed; when nothing does, the reading is just narrower
                 a["warn"] = (a.get("warn", "") + ("; " if a.get("warn") else "ตรวจก่อนยืนยัน: ") +
-                             "ตัวแปลงแบบกฎอ่านข้อความนี้ต่างจากโมเดล คือ “" + theirs[0].get("text", "") + "”").strip()
+                             "ตัวแปลงแบบกฎอ่านข้อความนี้ต่างจากโมเดล คือ “" + said + "”").strip()
 
 
 MIN_WORDS = r"อย่างน้อย|ขั้นต่ำ|ไม่น้อยกว่า|ต้องไม่ต่ำกว่า|อย่างต่ำ"
@@ -509,7 +520,8 @@ def _semantic_guard(prob: Problem, actions: list[dict], rejected: list[dict], bl
     if re.search(SOFT_WORDS, blob):
         for a in kept:
             if a.get("action") in ("block_time", "teacher_unavailable", "group_unavailable", "room_unavailable", "subject_forbid", "subject_pin"):
-                note = "ข้อความบอก “ถ้าเป็นไปได้/ควร” (ไม่บังคับ) แต่ระบบตั้งเป็นข้อบังคับเด็ดขาด ถ้าเวลานี้ทำให้จัดไม่ครบ ผลจะไม่ครบ"
+                note = ("ข้อความบอก “ถ้าเป็นไปได้/ควร” (ไม่บังคับ) แต่ตั้งเป็นข้อบังคับเด็ดขาด ถ้าเวลานี้ทำให้จัดไม่ครบ ผลจะไม่ครบ"
+                        + (" · ถ้าต้องการเป็นแค่ความต้องการ ให้พิมพ์ว่า “ถ้าเป็นไปได้ ... ต้องการเวลาว่าง”" if a.get("action") == "teacher_unavailable" else ""))
                 a["warn"] = (a.get("warn", "") + "; " if a.get("warn") else "ตรวจก่อนยืนยัน: ") + note
     return kept
 
@@ -520,7 +532,8 @@ def _feasibility_warn(prob: Problem, actions: list[dict]) -> None:
     import copy
 
     from . import filecheck
-    rules = [a for a in actions if a.get("action") in conditions.NEW_KINDS or a.get("action") in ("teacher_max_per_week", "teacher_max_per_day")]
+    rules = [a for a in actions if (a.get("action") in conditions.NEW_KINDS and a.get("action") not in conditions.SOFT_KINDS)
+             or a.get("action") in ("teacher_max_per_week", "teacher_max_per_day")]   # a wish can never make the data impossible
     if not rules:
         return
     sim = copy.deepcopy(prob)
@@ -529,7 +542,7 @@ def _feasibility_warn(prob: Problem, actions: list[dict]) -> None:
     new = [f["message"] for f in filecheck.feasibility(sim) if f["level"] == "error" and f["message"] not in before]
     if new:
         for a in rules:
-            if a.get("action") in ("teacher_hours", "teacher_every_day", "subject_type", "room_type", "subject_advisor_only"):
+            if a.get("action") in ("teacher_hours", "teacher_every_day", "subject_type", "room_type", "subject_advisor_only") and not a.get("soft"):
                 a["warn"] = (a.get("warn", "") + "; " if a.get("warn") else "ตรวจก่อนยืนยัน: ") + "ทำไม่ได้แน่นอนตามข้อมูล: " + new[0][:230]
                 break
 

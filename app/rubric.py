@@ -150,24 +150,33 @@ def evaluate(prob: Problem, placements: list[Placement], verification: dict, met
     when = ", ".join(f"{_time_of(cfg, b)}–{_time_of(cfg, b + 1)}" for b in sorted(brk)) or "ไม่มีคาบพัก"
     items.append(_item(10, "violate" if in_break or not brk else "ok", f"มีคาบเรียนในช่วงพัก {len(in_break)} บล็อก" if in_break else f"พักเที่ยง {when} ทุกวัน ไม่มีคาบเรียนในช่วงนี้"))
 
-    # ---- 11/12: do not split the periods of a course
-    maxrun = 0
-    cur = 0
-    for p in range(cfg.periods):
-        cur = 0 if cfg.is_break(p) else cur + 1
-        maxrun = max(maxrun, cur)
-    split_bad, split_nec = [], 0
+    # ---- 11/12: do not split the periods of a course. The longest block is limited by the lunch break, and by the wish #9
+    # (nothing from 17:00): a course longer than the longest block that ends before 17:00 is split on purpose, not by accident.
+    def longest_run(allowed):
+        best = cur = 0
+        for p in range(cfg.periods):
+            cur = cur + 1 if (p in allowed and not cfg.is_break(p)) else 0
+            best = max(best, cur)
+        return best
+    maxrun = longest_run(set(range(cfg.periods)))
+    maxrun_early = longest_run(set(before)) or maxrun
+    split_bad, split_nec, split_for_late = [], 0, 0
     for c in prob.courses.values():
         ps = by_course.get(c.id, [])
         need = math.ceil(c.periods / maxrun) if maxrun else 1
+        need_early = math.ceil(c.periods / maxrun_early) if maxrun_early else 1
         same_day = len({p.day for p in ps}) < len(ps)
         if len(ps) > 1:
             split_nec += 1
+        if len(ps) > need and len(ps) <= need_early and not same_day:
+            split_for_late += 1   # a longer block would run past 17:00 (rubric 9): split into the fewest pieces that end in time
+            continue
         if len(ps) > need or same_day:
             split_bad.append(f"{c.subject} ({c.group_id}) แบ่ง {len(ps)} ช่วง" + (" ในวันเดียวกัน" if same_day else ""))
     items.append(_item(11, "violate" if split_bad else "ok",
                        (f"ฉีกคาบ {len(split_bad)} จาก {len(prob.courses)} วิชา: " + "; ".join(split_bad[:3])) if split_bad else
-                       f"ไม่มีวิชาไหนฉีกคาบโดยไม่จำเป็น (วิชาที่แบ่งหลายวัน {split_nec} วิชา เพราะยาวเกินช่วงต่อเนื่องสูงสุด {maxrun} คาบ หรือถูกจัดไว้คนละวัน)",
+                       f"ไม่มีวิชาไหนฉีกคาบโดยไม่จำเป็น (วิชาที่แบ่งหลายวัน {split_nec} วิชา เพราะยาวเกินช่วงต่อเนื่องสูงสุด {maxrun} คาบ หรือถูกจัดไว้คนละวัน)"
+                       + (f" · {split_for_late} วิชาแบ่งเพราะช่วงต่อเนื่องที่เลิกก่อน 17:00 ยาวสุด {maxrun_early} คาบ (ถ้าไม่แบ่งจะเรียนเลย 17:00 ซึ่งขัดข้อ 9)" if split_for_late else ""),
                        "อ่านว่า คาบของวิชาเดียวกันในวันเดียวกันต้องติดกัน และไม่แบ่งเกินความจำเป็น"))
 
     # ---- 13: teachers of the computer department teach every day
@@ -214,12 +223,14 @@ def evaluate(prob: Problem, placements: list[Placement], verification: dict, met
             items.append(_item(14, "violate" if hit else "ok", ("สอนในเวลาที่ขอว่าง: " + "; ".join(hit)) if hit else f"{t.name} ว่างตามที่ขอครบ"))
 
     # ---- 15: similar hours among the teachers who teach
-    ls = [load[t.id] for t in teachers if load[t.id] > 0]
+    regular = [t for t in teachers if "ประจำ" in (getattr(t, "role", "") or "")]   # "ครูประจำ": the teachers the data says hold that position
+    pool = regular if len(regular) >= 2 else teachers
+    ls = [load[t.id] for t in pool if load[t.id] > 0]
     if len(ls) >= 2:
         spread, mean = max(ls) - min(ls), statistics.mean(ls)
         fixed = sum(1 for c in prob.courses.values() if len(c.candidates or []) < 2)   # only a course with 2+ eligible teachers lets the engine balance
         ok = spread <= max(2, 0.2 * mean)
-        items.append(_item(15, "ok" if ok else "violate", f"ครูที่สอน {len(ls)} คน ชั่วโมงน้อยสุด {min(ls)} มากสุด {max(ls)} (ห่างกัน {spread}, เฉลี่ย {mean:.1f})"
+        items.append(_item(15, "ok" if ok else "violate", f"{'ครูประจำ' if pool is regular else 'ครูที่สอน'} {len(ls)} คน ชั่วโมงน้อยสุด {min(ls)} มากสุด {max(ls)} (ห่างกัน {spread}, เฉลี่ย {mean:.1f})"
                            + ("" if ok else f" · ปรับได้เฉพาะวิชาที่มีครูที่สอนได้ 2 คนขึ้นไป ({len(prob.courses) - fixed} จาก {len(prob.courses)} วิชา) วิชาที่เหลือข้อมูลกำหนดครูคนเดียว"),
                            "อ่านว่า ช่วงห่างไม่เกิน 20% ของค่าเฉลี่ย (อย่างน้อย 2 ชม.) นับเฉพาะครูที่ได้สอน"))
     else:

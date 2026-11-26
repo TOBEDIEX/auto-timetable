@@ -389,7 +389,8 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
             return None, "ไม่มีวิชาไหนที่เปิดสอนหลายกลุ่มเรียน จึงไม่มีอะไรให้ใช้ครูคนเดียวกัน"
         ids = sorted(c.id for c in cs if (c.code or c.subject) in multi)
         what = "ทุกวิชา" if len(multi) == len(keys) and a.get("subject") in (None, "") else f"วิชา {_course_label(prob, [c for c in cs if c.id in ids])}"
-        return {"action": kind, "course_ids": ids, "soft": True, "key": f"{kind}:{ids[0]}:{len(ids)}",
+        return {"action": kind, "course_ids": ids, "soft": True, "all_subjects": a.get("subject") in (None, "") and not a.get("course_ids") or bool(a.get("all_subjects")),
+                "key": f"{kind}:{ids[0]}:{len(ids)}",
                 "text": f"{what} ที่เปิดหลายกลุ่ม ให้ใช้ครูคนเดียวกัน (ถ้าเป็นไปได้ ไม่ใช่ข้อบังคับ)"}, ""
     if kind == "teacher_avoid":
         ts, label, err = select_teachers(prob, a.get("who") or {k: a[k] for k in ("teacher", "teachers", "role", "dept", "all") if k in a})

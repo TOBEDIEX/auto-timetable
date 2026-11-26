@@ -226,6 +226,24 @@ def parse(prob: Problem, text: str) -> tuple[list[dict], str | None]:
     return actions, need
 
 
+SOFT_RE = r"ถ้าเป็นไปได้|หากเป็นไปได้|ถ้าได้|ถ้าสะดวก|พยายาม|ควร(?!ปรึกษา)|น่าจะ"   # a wish, not a rule
+_EVEN_RE = r"(?:ชั่วโมง|ชม\.?|ภาระงาน|งานสอน)[^.]{0,14}(?:ใกล้เคียงกัน|เท่ากัน|เท่าๆ\s*กัน|พอๆ\s*กัน|เฉลี่ย)|เฉลี่ย[^.]{0,14}(?:ชั่วโมง|ชม)"
+_SAME_TEACHER_RE = r"(?:ผู้สอน|ครู)[^.]{0,12}(?:คนเดียวกัน|คนเดียว)|วิชาละ\s*(?:1|หนึ่ง)\s*(?:คน|ครู)|(?:1|หนึ่ง)\s*วิชา[^.]{0,8}(?:1|หนึ่ง)\s*(?:คน|ครู)"
+_SOFT_END_RE = r"(?:ไม่\s*ควร|ไม่|อย่า(?:ให้)?)\s*(?:ให้)?\s*(?:เรียน|มีเรียน|จัด)\s*(?:เกิน|หลัง|ตั้งแต่)|เลิกไม่เกิน|เลิกก่อน"
+
+
+def _soften(actions: list[dict], start: int, clause: str, cfg) -> None:
+    """A clause worded as a wish ("ถ้าเป็นไปได้ …") turns the strict actions it produced into the matching wish."""
+    if not re.search(SOFT_RE, clause):
+        return
+    for i in range(start, len(actions)):
+        a = actions[i]
+        if a.get("action") == "teacher_unavailable" and not re.search(KW_LEAVE, clause):
+            actions[i] = {**{k: v for k, v in a.items() if k != "action"}, "action": "teacher_avoid"}
+        elif a.get("action") == "block_time" and a.get("days") == ["ทุกวัน"] and a.get("from") and a.get("to") == cfg.periods:
+            actions[i] = {"action": "soft_end", "period": a["from"]}
+
+
 def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str]]:
     """parse() plus the clauses that looked like a request but produced nothing (so the page can say they were skipped)."""
     cfg = prob.config
@@ -235,11 +253,27 @@ def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str
     last_away = None  # a teacher who was just said to be away: "ครูสมศรีลา ให้ครูวิชัยสอนแทน"
     prev = None       # (clause, number of actions and whether `need` was set before it)
     for c in _clauses(text):
+        if prev:
+            _soften(actions, prev[1], prev[0], cfg)
         if prev and len(actions) == prev[1] and (need is None) == prev[2] and re.search(_WORTH, prev[0]):
             skipped.append(prev[0])
         prev = (c, len(actions), need is None)
         teachers, groups, rooms, subjects = find_teachers(prob, c), find_groups(prob, c), find_rooms(prob, c), find_subjects(prob, c)
         tf = _time_fields(c, cfg)
+
+        # --- wishes ("ถ้าเป็นไปได้ ..."): no class after a time, similar hours, one teacher per subject
+        if re.search(_SOFT_END_RE, c) and re.search(SOFT_RE, c) and _clock(c) and not (teachers or rooms or groups or subjects):
+            mins = _clock(c)[-1][1]
+            actions.append({"action": "soft_end", "time": f"{mins // 60:02d}:{mins % 60:02d}"})
+            continue
+        if re.search(_EVEN_RE, c) and not re.search(r"\d+\s*(?:-|–|ถึง)\s*\d+|อย่างน้อย|ไม่เกิน", c):
+            md = re.search(r"ครูแผนก\s*([ก-๙A-Za-z]+?)(?:ทุกคน|ต้อง|ทุก|ควร|$|\s)", c)
+            who = {"dept": md.group(1)} if md else {"role": "ครูประจำ"} if "ครูประจำ" in c else {"role": "หัวหน้า"} if re.search(r"หัวหน้า", c) else {"all": True}
+            actions.append({"action": "teachers_even", "who": who})
+            continue
+        if re.search(_SAME_TEACHER_RE, c) and not teachers:
+            actions.append({"action": "subject_same_teacher", **({"subject": subjects[0][0]} if subjects else {})})
+            continue
 
         # --- teacher replaced by another teacher
         m = re.search(r"สอนแทน|แทนครู|มาแทน", c)
@@ -402,6 +436,8 @@ def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str
             else:
                 need = need or "ปิดวันไหน หรือช่วงเวลาใดครับ"
             continue
+    if prev:
+        _soften(actions, prev[1], prev[0], cfg)
     if prev and len(actions) == prev[1] and (need is None) == prev[2] and re.search(_WORTH, prev[0]):
         skipped.append(prev[0])
     return actions, (need if not actions else (need if need else None)), skipped

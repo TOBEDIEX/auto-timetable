@@ -6,12 +6,18 @@ from app import assistant, sample, rules_th, explain
 from app.loader import auto_load
 from app.model import Room, Course
 
-prob = auto_load(sample.sample_files("small"))[0]
-prob.teachers["T002"].name = "ครูเมธา"
-for t in ("T001", "T004", "T006"):
-    prob.teachers[t].dept = "คอมพิวเตอร์"
-prob.rooms["S01"] = Room("S01", "สนาม", 60, "สนาม", 0)
-prob.courses["CS1"] = Course("CS1", "ลูกเสือ", "G01", "T003", 2, "สนาม", 2, 0, "SC1")
+if "--paper" in sys.argv:   # the competition's paper input (roles, departments, hour ranges, typed rooms, scouts at the field): tests/test_joint_paper.py
+    sys.argv.remove("--paper")
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tests"))
+    from test_joint_paper import paper_files
+    prob = auto_load(paper_files())[0]
+else:
+    prob = auto_load(sample.sample_files("small"))[0]
+    prob.teachers["T002"].name = "ครูเมธา"
+    for t in ("T001", "T004", "T006"):
+        prob.teachers[t].dept = "คอมพิวเตอร์"
+    prob.rooms["S01"] = Room("S01", "สนาม", 60, "สนาม", 0)
+    prob.courses["CS1"] = Course("CS1", "ลูกเสือ", "G01", "T003", 2, "สนาม", 2, 0, "SC1")
 ROWS = [
  (1, "ครูตำแหน่งหัวหน้า ต้องมีชั่วโมงสอน 18 – 24 ชั่วโมงต่อสัปดาห์"),
  (2, "ครูทุกคนต้องสอนอย่างน้อย 18 ชั่วโมง"),

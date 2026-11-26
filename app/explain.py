@@ -204,6 +204,14 @@ def _known(prob: Problem, a: dict) -> list[str]:
             c = prob.courses.get(cid)
             if c is not None:
                 out.append(f"วิชา {c.subject}: ครูที่ปรึกษาที่สอนได้ตามข้อมูล = {', '.join(prob.teachers[i].name for i in ids)}")
+    elif a.get("soft") or kind in ("teacher_avoid", "soft_end", "teachers_even", "subject_same_teacher"):
+        out.append("นี่คือ “ความต้องการ” (ถ้าเป็นไปได้) ไม่ใช่ข้อบังคับ: ระบบพยายามทำให้ แต่จะไม่ยอมให้วิชาใดจัดไม่ครบ หรือผิดกติกาข้อบังคับเพราะเรื่องนี้")
+        if kind == "teacher_avoid":
+            out.append("ผลลัพธ์จะบอกในแท็บสรุปผลว่าได้ตามขอกี่คาบ และคาบไหนที่เลี่ยงไม่ได้")
+        elif kind == "teachers_even":
+            out.append("ระบบเทียบชั่วโมงสอนระหว่างครูกลุ่มนี้ตอนเลือกว่าใครสอนวิชาไหน ชั่วโมงสูงสุด/ขั้นต่ำที่ตั้งไว้ยังมาก่อนเสมอ")
+        elif kind == "subject_same_teacher":
+            out.append("วิชาที่เรียนรวมหลายกลุ่มพร้อมกันต้องใช้ครูต่างคน (ครูสอนสองที่พร้อมกันไม่ได้) จึงเป็นข้อยกเว้นที่เลี่ยงไม่ได้")
     elif kind == "group_advisor":
         out.append("ครูที่ปรึกษาใช้กับเงื่อนไข “วิชา…ต้องสอนโดยครูที่ปรึกษา”")
     cs = [prob.courses[c] for c in a.get("course_ids") or [] if c in prob.courses]
