@@ -457,3 +457,18 @@ def test_missing_file_message_for_three_of_four_missing():
     from app import official as o
     miss = o.missing_files([(n, d) for n, d in o.sample_files() if n == "subject.csv"])
     assert set(miss) >= {"teach.csv", "register.csv", "timeslot.csv", "teacher.csv", "student_group.csv"} and "subject.csv" not in miss
+
+
+# ================================================================ example sentences come from the uploaded data
+def test_example_sentences_use_the_uploaded_names_and_times():
+    c = _client()
+    c.get("/api/auto/sample/small?start=false")
+    ex1 = c.get("/api/assistant/status").json()["examples"]
+    t0 = next(iter(S.problem.teachers.values())).name
+    assert ex1[0].startswith(t0)
+    cfg = S.problem.config
+    last = [q for q in range(cfg.periods) if not cfg.is_break(q)][-1]
+    assert any(f"หลัง {cfg.time_of(last)}" in e for e in ex1)
+    _upload(c, official.sample_files())
+    ex2 = c.get("/api/assistant/status").json()["examples"]
+    assert ex2[0].startswith(next(iter(S.problem.teachers.values())).name) and ex2[0] != ex1[0]

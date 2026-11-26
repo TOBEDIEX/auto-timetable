@@ -634,7 +634,11 @@ async def assistant_status(_: dict = Depends(user)):
         if S.problem.rooms:
             rn = next(iter(S.problem.rooms.values())).name
             ex.append(f"{rn if rn.startswith('ห้อง') else 'ห้อง ' + rn} ปิดใช้วันจันทร์")
-        ex += ["ปิดคาบหลัง 17:00 ทุกกลุ่ม", "ทำไมจัดตารางไม่ครบ"]
+        cfg = S.problem.config
+        last = [q for q in range(cfg.periods) if not cfg.is_break(q)]
+        if last:   # the clock time comes from the uploaded timeslots, not a fixed 17:00
+            ex.append(f"ปิดคาบหลัง {cfg.time_of(last[-1])} ทุกกลุ่ม")
+        ex.append("ทำไมจัดตารางไม่ครบ")
     return {"llm": assistant.llm_available(), **assistant.llm_info(), "examples": ex}
 
 

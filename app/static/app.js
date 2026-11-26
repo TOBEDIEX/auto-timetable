@@ -29,15 +29,40 @@ $("#themebtn").addEventListener("click", () => {
 
 /* ---------- login ---------- */
 function paintArt() {
-  const g = $("#artgrid"); if (!g || g.children.length) return;
-  const cols = ["var(--h0)", "var(--h1)", "var(--h2)", "var(--h3)", "var(--h4)", "var(--h5)", "var(--h6)", "var(--h7)"];
-  let seed = 7; const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
-  let html = "";
-  for (let r = 0; r < 5; r++) for (let c = 0; c < 12; c++) {
-    if (c === 4) { html += `<i style="background:repeating-linear-gradient(135deg,rgba(242,169,0,.35) 0 3px,transparent 3px 6px)"></i>`; continue; }
-    html += rnd() < 0.55 ? `<i style="background:${cols[Math.floor(rnd() * 8)]};opacity:${(0.55 + rnd() * 0.45).toFixed(2)}"></i>` : "<i></i>";
-  }
-  g.innerHTML = html;
+  const g = $("#artgrid"); if (!g) return;
+  if (g.dataset.live) { startArt(); return; }
+  const mobile = matchMedia("(max-width:1000px)").matches, cols = 12, rows = mobile ? 4 : 6;
+  g.style.setProperty("--cols", cols); g.dataset.live = "1";
+  g.innerHTML = Array.from({ length: cols * rows }, (_, i) => (i % cols === 5 ? '<i class="brk"></i>' : "<i></i>")).join("");
+  startArt();
+}
+/* The login picture plays the solver at work: blocks drop into the grid one by one, a clash flashes red and is fixed
+   at once, the counter climbs, then the finished timetable ripples away and starts over. Pure decoration. */
+let artTimer = null;
+function startArt() {
+  clearInterval(artTimer);
+  const cells = [...$("#artgrid").children].filter((c) => !c.classList.contains("brk")), n = cells.length, tick = $("#artcount");
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const clear = () => cells.forEach((c) => { c.className = ""; c.style.removeProperty("--c"); });
+  let order = [], k = 0, hold = 0;
+  const reshuffle = () => { order = cells.map((_, i) => i).sort(() => Math.random() - 0.5); k = 0; };
+  reshuffle(); clear();
+  if (reduce) { cells.forEach((c, i) => { c.className = "on"; c.style.setProperty("--c", `var(--a${i % 8})`); }); if (tick) tick.textContent = `วางครบ ${n}/${n} คาบ · ชนกัน 0`; return; }
+  artTimer = setInterval(() => {
+    if ($("#login").hidden) { clearInterval(artTimer); return; }
+    if (k >= n) {
+      if (++hold === 1) cells.forEach((c, i) => { c.style.animationDelay = `${(i % 12) * 55}ms`; c.classList.add("wave"); });
+      if (hold > 22) { hold = 0; clear(); reshuffle(); }
+      return;
+    }
+    const batch = 1 + (Math.random() < 0.35 ? 1 : 0);
+    for (let b = 0; b < batch && k < n; b++, k++) {
+      const c = cells[order[k]];
+      if (Math.random() < 0.09) { c.classList.add("clash"); setTimeout(() => { c.classList.remove("clash"); c.style.setProperty("--c", `var(--a${Math.floor(Math.random() * 8)})`); c.classList.add("on"); }, 380); }
+      else { c.style.setProperty("--c", `var(--a${Math.floor(Math.random() * 8)})`); c.classList.add("on"); }
+    }
+    if (tick) tick.textContent = `วางแล้ว ${Math.min(k, n)}/${n} คาบ · ชนกัน 0`;
+  }, 85);
 }
 function showLogin() { $("#app").hidden = true; $("#login").hidden = false; paintArt(); }
 $("#loginform").addEventListener("submit", async (e) => {
@@ -70,7 +95,7 @@ async function boot() {
   $("#whoname").textContent = me.username; $("#avatar").textContent = me.username.slice(0, 1).toUpperCase();
   $("#whorole").textContent = { admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" }[me.role] || me.role;
   $$(".admin-only").forEach((e) => { e.hidden = me.role !== "admin"; });
-  if (me.insecure && me.insecure.length) { const w = $("#warnbar"); w.textContent = "ระบบยังใช้ค่าเริ่มต้นของ " + me.insecure.join(", ") + " ถ้าเปิดให้คนอื่นเข้าได้ ให้ตั้งค่าใหม่ก่อน (ดูคู่มือ DEPLOY.md)"; w.hidden = false; }
+  if (me.insecure && me.insecure.length) { const w = $("#warnbar"); w.textContent = "ยังใช้รหัสผ่านเริ่มต้น ตั้งค่าใหม่ก่อนเปิดให้คนอื่นใช้ (ดู DEPLOY.md)"; w.title = "ยังเป็นค่าเริ่มต้น: " + me.insecure.join(", "); w.hidden = false; }
   loadRules(); loadLlm(); loadConditions();
   route();
   loadGuide();
@@ -207,7 +232,7 @@ function startLoad(promise) {
     renderFixes(r.fixes);
     ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = r.summary[k] ?? "–"));
     $("#job").hidden = true; $("#herogrid").classList.remove("busy");
-    await loadOverview(); await loadConditions();
+    await loadOverview(); await loadConditions(); loadLlm();   // the example sentences are built from this file's names
     setupStep = 2; toast("อ่านไฟล์แล้ว ตรวจผลที่หน้านี้ แล้วกดถัดไป", 6000);
     location.hash = "#schedule"; route();
   }).catch((e) => { $("#job").hidden = true; $("#herogrid").classList.remove("busy"); toast(e.message, 8000); });
