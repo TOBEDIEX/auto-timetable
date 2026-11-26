@@ -28,6 +28,7 @@ class Config:
     timeslot_ids: Optional[dict] = None  # "day,period" (0-based) -> timeslot id from the input file (for output.csv)
     day_labels: Optional[list] = None  # day names as written in the input file (e.g. Mon, Tue)
     blocked: set = field(default_factory=set)  # {(day, period)} nobody may use (closed day, cut periods)
+    soft_end: Optional[int] = None  # 0-based period: a class starting at or after it is avoided if possible (a wish, "ไม่เกิน 17:00")
 
     def time_of(self, p: int) -> str:
         if self.period_times and p < len(self.period_times):
@@ -222,7 +223,7 @@ class Problem:
                        "start": self.config.start, "minutes": self.config.minutes,
                        "group_max_per_day": self.config.group_max_per_day,
                        "timeslot_ids": self.config.timeslot_ids, "day_labels": self.config.day_labels,
-                       "blocked": slots(self.config.blocked)},
+                       "blocked": slots(self.config.blocked), "soft_end": self.config.soft_end},
             "source_format": self.source_format,
             "teachers": [{"id": t.id, "name": t.name, "max_per_day": t.max_per_day, "unavailable": slots(t.unavailable),
                           "max_per_week": t.max_per_week, "dept": t.dept, "role": t.role, "min_per_week": t.min_per_week,
@@ -248,6 +249,7 @@ class Problem:
                      day_labels=c.get("day_labels"))
         sl = lambda xs: {tuple(x) for x in xs or []}
         cfg.blocked = sl(c.get("blocked"))
+        cfg.soft_end = c.get("soft_end")
         p = cls(config=cfg)
         p.source_format = d.get("source_format", "")
         for t in d.get("teachers", []):

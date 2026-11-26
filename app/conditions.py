@@ -25,7 +25,7 @@ from .model import DAY_NAMES, DAY_SHORT, Placement, Problem
 FACT_KINDS = ("teacher_role", "group_advisor", "room_type", "subject_type")
 RULE_KINDS = ("teacher_hours", "teacher_every_day", "subject_advisor_only", "subject_joint")
 # Wishes ("ถ้าเป็นไปได้"): the solver tries to honour them but never at the price of an unplaced class or a broken hard rule.
-SOFT_KINDS = ("teacher_avoid",)
+SOFT_KINDS = ("teacher_avoid", "soft_end")
 NEW_KINDS = FACT_KINDS + RULE_KINDS + SOFT_KINDS
 KINDS = ("teacher_unavailable", "teacher_max_per_day", "teacher_max_per_week", "teacher_replace",
          "group_unavailable", "room_unavailable", "block_time",
@@ -279,8 +279,33 @@ def select_teachers(prob: Problem, who) -> tuple[list, str, str]:
     return ts, _names(ts), ""
 
 
+def _period_at_or_after(cfg, text) -> Optional[int]:
+    """'17:00' / '17.00' / '5 โมงเย็น' -> the first 0-based period that starts at or after that time."""
+    m = re.search(r"(\d{1,2})\s*(?:[:.]\s*(\d{2}))?", str(text or ""))
+    if not m:
+        return None
+    t = int(m.group(1)) * 60 + int(m.group(2) or 0)
+    for p in range(cfg.periods):
+        h, mi = (int(x) for x in cfg.time_of(p).split(":")[:2])
+        if h * 60 + mi >= t and not cfg.is_break(p):
+            return p
+    return None
+
+
 def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
     kind, cfg = a.get("action"), prob.config
+    if kind == "soft_end":
+        if a.get("time") in (None, "") and a.get("period") is not None:
+            p, err = _int(a.get("period"), 1, cfg.periods, "คาบ")
+            if err:
+                return None, err
+            p0 = p - 1
+        else:
+            p0 = _period_at_or_after(cfg, a.get("time"))
+        if p0 is None:
+            return None, f"อ่านเวลา '{a.get('time')}' ไม่ได้ หรือไม่มีคาบที่เริ่มหลังเวลานั้น"
+        return {"action": kind, "period": p0 + 1, "soft": True, "key": "soft_end",
+                "text": f"พยายามไม่ให้มีคาบเริ่มตั้งแต่ {cfg.time_of(p0)} เป็นต้นไป (ถ้าเป็นไปได้ ไม่ใช่ข้อบังคับ)"}, ""
     if kind == "teacher_role":
         ts, err = _teachers_of(prob, a)
         role = str(a.get("role") or "").strip()[:40]
@@ -350,7 +375,7 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         if err:
             return None, err
         ids = sorted(t.id for t in ts)
-        return {"action": kind, "teachers": ids, "who_label": label, "slots": s, "soft": True,
+        return {"action": kind, "teachers": ids, "who_label": label, "slots": s, "soft": True, "key": f"{kind}:{','.join(ids)}:{s}",
                 "text": f"{label} อยากเลี่ยง {describe_slots(slots, cfg)} (ถ้าเป็นไปได้ ไม่ใช่ข้อบังคับ)"}, ""
     if kind == "teacher_every_day":
         ts, label, err = select_teachers(prob, a.get("who") or {k: a[k] for k in ("teacher", "teachers", "role", "dept", "all") if k in a})
@@ -444,6 +469,11 @@ def _apply_new(prob: Problem, c: dict, rec: dict) -> Optional[dict]:
             return None
         for i in c["course_ids"]:
             prob.courses[i].joint = c["tag"]
+    elif kind == "soft_end":
+        if cfg.soft_end == c["period"] - 1:
+            return None
+        rec["changes"] = [[cfg.soft_end]]
+        cfg.soft_end = c["period"] - 1
     elif kind == "teacher_avoid":
         slots, _ = parse_slots(c["slots"], cfg)
         rec["changes"] = [[i, [list(x) for x in sorted(slots - prob.teachers[i].avoid)]] for i in c["teachers"]]
@@ -486,6 +516,8 @@ def _revert_new(prob: Problem, rec: dict) -> None:
             prob.courses[ch[0]].joint = ch[1]
         elif kind == "teacher_every_day" and ch[0] in prob.teachers:
             prob.teachers[ch[0]].every_day = ch[1]
+        elif kind == "soft_end":
+            prob.config.soft_end = ch[0]
         elif kind == "teacher_avoid" and ch[0] in prob.teachers:
             prob.teachers[ch[0]].avoid -= {tuple(x) for x in ch[1]}
         elif kind == "subject_advisor_only" and ch[0] in prob.courses:
@@ -506,6 +538,8 @@ def _impact_new(prob: Problem, placements: list[Placement], a: dict) -> list[Pla
             if (a["max"] is not None and n > a["max"]) or (a["min"] is not None and n < a["min"]):
                 out += by_t.get(i, [])
         return out
+    if kind == "soft_end":
+        return [pl for pl in placements if pl.start + pl.length > a["period"] - 1]
     if kind == "teacher_avoid":
         slots, _ = parse_slots(a["slots"], prob.config)
         return [pl for i in a["teachers"] for pl in by_t.get(i, []) if any(x in slots for x in pl.slots())]
