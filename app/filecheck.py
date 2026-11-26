@@ -9,7 +9,7 @@ import io
 import json
 from collections import Counter, defaultdict
 
-from . import loader, official
+from . import loader, official, severity
 
 ROLE_TH = {"teachers": "ข้อมูลครู", "rooms": "ข้อมูลห้อง", "groups": "ข้อมูลกลุ่มเรียน",
            "courses": "รายวิชา / แผนการเรียน", "students": "รายชื่อนักเรียน"}
@@ -159,8 +159,10 @@ def merge_summary(prob, files_report: list[dict]) -> dict:
 
 
 # ---------------------------------------------------------------- cross-file checks (step 2) and feasibility (step 3)
-def _finding(level, stage, file, message, fix=""):
-    return {"level": level, "stage": stage, "file": file, "message": message, "fix": fix}
+def _finding(level, stage, file, message, fix="", code="", share=0.0, source="file"):
+    """A cross-file finding with its weight (see severity.py): the weight decides whether it passes, needs a go-ahead, or stops everything."""
+    f = {"level": level, "stage": stage, "file": file, "message": message, "fix": fix}
+    return severity.mark(f, code, share, source) if code else f
 
 
 def _ids(found, key, col):
@@ -191,40 +193,46 @@ def crosscheck(files: list[tuple[str, bytes]], prob) -> list[dict]:
             if ia is None or ib is None:
                 return
             seen, dup, bad_a, bad_b = set(), 0, set(), set()
+            n_rows = n_bad_a = n_bad_b = 0
             for r in rows:
                 if max(ia, ib) >= len(r):
                     continue
                 a, b = str(r[ia]).strip(), str(r[ib]).strip()
                 if not a or not b:
                     continue
+                n_rows += 1
                 if (a, b) in seen:
                     dup += 1
                 seen.add((a, b))
                 if a_ids is not None and a not in a_ids:
                     bad_a.add(a)
+                    n_bad_a += 1
                 if b_ids is not None and b not in b_ids:
                     bad_b.add(b)
+                    n_bad_b += 1
             if dup:
-                out.append(_finding("warn", 2, fn, f"มีแถวซ้ำ {dup} แถว (คู่ {a_col}+{b_col} เดียวกัน)", "นับเป็นรายการเดียว"))
+                out.append(_finding("warn", 2, fn, f"มีแถวซ้ำ {dup} แถว (คู่ {a_col}+{b_col} เดียวกัน)", "นับเป็นรายการเดียว", code="dup_rows"))
             if bad_a:
                 if key == "register":   # an unknown class is not invented: the row is dropped and the timetable is incomplete
                     out.append(_finding("error", 2, fn, f"{a_col} ไม่มีใน {a_label}: {_sample(bad_a)}",
-                                        "แถวเหล่านี้ถูกข้าม ทำให้ผลไม่ครบ แก้รหัสกลุ่มใน register.csv ให้ตรง หรือเพิ่มกลุ่มนี้ใน student_group.csv (ถ้ารหัสถูกแล้ว)"))
+                                        "แถวเหล่านี้ถูกข้าม ทำให้ผลไม่ครบ แก้รหัสกลุ่มใน register.csv ให้ตรง หรือเพิ่มกลุ่มนี้ใน student_group.csv (ถ้ารหัสถูกแล้ว)",
+                                        code="register_unknown_group", share=n_bad_a / max(1, n_rows)))
                 else:
-                    out.append(_finding("warn", 2, fn, f"{a_col} ไม่มีใน {a_label}: {_sample(bad_a)}", "แถวเหล่านี้ถูกข้าม"))
+                    out.append(_finding("warn", 2, fn, f"{a_col} ไม่มีใน {a_label}: {_sample(bad_a)}", "แถวเหล่านี้ถูกข้าม", code="link_unknown_ref", share=n_bad_a / max(1, n_rows)))
             if bad_b:
                 if key == "register":   # the registration is dropped, so those periods can never appear in the timetable
                     out.append(_finding("error", 2, fn, f"{b_col} ไม่มีใน {b_label}: {_sample(bad_b)}",
-                                        "แถวเหล่านี้ถูกข้าม ทำให้ผลไม่ครบ แก้รหัสวิชาใน register.csv ให้ตรง หรือเพิ่มวิชานี้ใน subject.csv (ถ้ารหัสถูกแล้ว) แล้วค่อยตรวจครูที่สอนได้ใน teach.csv"))
+                                        "แถวเหล่านี้ถูกข้าม ทำให้ผลไม่ครบ แก้รหัสวิชาใน register.csv ให้ตรง หรือเพิ่มวิชานี้ใน subject.csv (ถ้ารหัสถูกแล้ว) แล้วค่อยตรวจครูที่สอนได้ใน teach.csv",
+                                        code="register_unknown_subject", share=n_bad_b / max(1, n_rows)))
                 else:
-                    out.append(_finding("warn", 2, fn, f"{b_col} ไม่มีใน {b_label}: {_sample(bad_b)}", "แถวเหล่านี้ถูกข้าม"))
+                    out.append(_finding("warn", 2, fn, f"{b_col} ไม่มีใน {b_label}: {_sample(bad_b)}", "แถวเหล่านี้ถูกข้าม", code="link_unknown_ref", share=n_bad_b / max(1, n_rows)))
 
         link("register", "group_id", groups, "student_group.csv", "subject_id", subjects, "subject.csv")
         link("teach", "teacher_id", teachers, "teacher.csv", "subject_id", subjects, "subject.csv")
 
         if "room" not in found:
             out.append(_finding("warn", 2, "room.csv", "ไม่มีไฟล์ room.csv (ข้อมูลห้อง) ในชุดนี้",
-                                "ระบบสร้างห้องสมมติให้เอง (ไม่ตรวจความจุ ตรวจไม่ได้ว่าห้องพอ) ถ้ามีไฟล์ห้องจริง ให้เพิ่มแล้วอัปโหลดใหม่"))
+                                "ระบบสร้างห้องสมมติให้เอง (ไม่ตรวจความจุ ตรวจไม่ได้ว่าห้องพอ) ถ้ามีไฟล์ห้องจริง ให้เพิ่มแล้วอัปโหลดใหม่", code="room_file_missing"))
         # subjects that are registered but nobody may teach. A subject that does not exist in subject.csv is a different
         # problem (its register row is already reported above), so it is not blamed on teach.csv here.
         h, rows, _ = found["register"]
@@ -248,19 +256,20 @@ def crosscheck(files: list[tuple[str, bytes]], prob) -> list[dict]:
             bad = {x: wrong_teacher[x] for x in names if x in wrong_teacher}
             why = ("; ".join(f"{x}: รหัสครู {', '.join(sorted(v))} ไม่มีใน teacher.csv" for x, v in list(bad.items())[:3])) if bad else ""
             out.append(_finding("error", 2, "teach.csv", f"{len(orphan)} วิชาที่มีกลุ่มลงทะเบียน แต่ไม่มีครูที่สอนได้: {_sample(orphan)}" + (f" ({why})" if why else ""),
-                                ("แก้รหัสครูใน teach.csv ให้ตรงกับ teacher.csv" if bad else "เพิ่มแถวใน teach.csv") + " ไม่งั้นวิชาเหล่านี้จัดไม่ได้"))
+                                ("แก้รหัสครูใน teach.csv ให้ตรงกับ teacher.csv" if bad else "เพิ่มแถวใน teach.csv") + " ไม่งั้นวิชาเหล่านี้จัดไม่ได้",
+                                code="subject_no_teacher", share=len(orphan) / max(1, len(registered))))
         idle_t = (teachers or set()) - {str(r[official._col(h, 'teacher_id')]).strip() for r in rows if official._col(h, 'teacher_id') is not None and official._col(h, 'teacher_id') < len(r)}
         if idle_t:
-            out.append(_finding("info", 2, "teach.csv", f"{len(idle_t)} คนไม่มีวิชาที่สอนได้ (ไม่ถูกใช้): {_sample(idle_t)}"))
+            out.append(_finding("info", 2, "teach.csv", f"{len(idle_t)} คนไม่มีวิชาที่สอนได้ (ไม่ถูกใช้): {_sample(idle_t)}", code="idle_teachers"))
         h, rows, _ = found["student_group"]
         i_g, i_n = official._col(h, "group_id"), official._col(h, "student_count")
         no_reg = (groups or set()) - registered_groups(found)
         if no_reg:
-            out.append(_finding("warn", 2, "register.csv", f"{len(no_reg)} กลุ่มไม่มีวิชาลงทะเบียนเลย: {_sample(no_reg)}", "กลุ่มเหล่านี้ไม่มีตาราง"))
+            out.append(_finding("warn", 2, "register.csv", f"{len(no_reg)} กลุ่มไม่มีวิชาลงทะเบียนเลย: {_sample(no_reg)}", "กลุ่มเหล่านี้ไม่มีตาราง", code="group_no_registration", share=len(no_reg) / max(1, len(groups or ()))))
         if i_n is not None:
             bad = [str(r[i_g]).strip() for r in rows if i_g is not None and i_g < len(r) and (i_n >= len(r) or not str(r[i_n]).strip().isdigit() or int(str(r[i_n]).strip()) <= 0)]
             if bad:
-                out.append(_finding("warn", 2, "student_group.csv", f"จำนวนผู้เรียนไม่ใช่ตัวเลขบวก {len(bad)} กลุ่ม: {_sample(bad)}", "ใช้ค่ามาตรฐาน 30 คน"))
+                out.append(_finding("warn", 2, "student_group.csv", f"จำนวนผู้เรียนไม่ใช่ตัวเลขบวก {len(bad)} กลุ่ม: {_sample(bad)}", "ใช้ค่ามาตรฐาน 30 คน", code="bad_student_count"))
         h, rows, _ = found["subject"]
         i_id, i_t, i_p = (official._col(h, k) for k in ("subject_id", "theory", "practice"))
         zero = set()
@@ -275,14 +284,14 @@ def crosscheck(files: list[tuple[str, bytes]], prob) -> list[dict]:
                 zero.add(str(r[i_id]).strip())
         zero &= registered
         if zero:
-            out.append(_finding("warn", 2, "subject.csv", f"{len(zero)} วิชาที่มีกลุ่มลงทะเบียนแต่ theory+practice เป็น 0 หรือไม่ใช่ตัวเลข: {_sample(zero)}", "วิชาเหล่านี้ถูกข้าม"))
+            out.append(_finding("warn", 2, "subject.csv", f"{len(zero)} วิชาที่มีกลุ่มลงทะเบียนแต่ theory+practice เป็น 0 หรือไม่ใช่ตัวเลข: {_sample(zero)}", "วิชาเหล่านี้ถูกข้าม", code="subject_zero_hours", share=len(zero) / max(1, len(registered))))
         h, rows, _ = found["timeslot"]
         i_d, i_p = official._col(h, "day"), official._col(h, "period")
         if i_d is not None and i_p is not None:
             keys = [(str(r[i_d]).strip(), str(r[i_p]).strip()) for r in rows if max(i_d, i_p) < len(r)]
             dups = len(keys) - len(set(keys))
             if dups:
-                out.append(_finding("warn", 2, "timeslot.csv", f"มีช่องเวลาซ้ำ {dups} แถว (วันและคาบเดียวกัน)", "ใช้แถวแรก"))
+                out.append(_finding("warn", 2, "timeslot.csv", f"มีช่องเวลาซ้ำ {dups} แถว (วันและคาบเดียวกัน)", "ใช้แถวแรก", code="timeslot_dup"))
 
     # feasibility on the merged data (any format): can this ever fit?
     out += feasibility(prob)
@@ -391,7 +400,7 @@ def _rule_feasibility(prob, tload) -> list[dict]:
         need = sum(t.min_per_week for t in mins)
         if need > demand:
             out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"ชั่วโมงสอนขั้นต่ำรวมของครู {len(mins)} คน ({need} คาบ) มากกว่าคาบเรียนทั้งหมดในข้อมูล ({demand} คาบ) ทำให้ครบทุกคนไม่ได้ ตารางแบบไหนก็ทำไม่ได้",
-                                "ลดขั้นต่ำ หรือลดจำนวนครูที่ถูกกำหนด หรือเพิ่มวิชา/กลุ่มเรียน"))
+                                "ลดขั้นต่ำ หรือลดจำนวนครูที่ถูกกำหนด หรือเพิ่มวิชา/กลุ่มเรียน", code="condition_infeasible", source="condition"))
         short = []
         for t in mins:
             cap = _capacity(cfg, min(t.max_per_day, cfg.usable_periods), t.unavailable, t.max_per_week)
@@ -400,7 +409,7 @@ def _rule_feasibility(prob, tload) -> list[dict]:
                 short.append(f"{t.name} ต้อง ≥ {t.min_per_week} แต่ได้สูงสุด {most} (" + ("เวลาว่างของครู" if cap < _max_possible_load(prob, t) else "วิชาที่สอนได้ตามข้อมูล") + "จำกัด)")
         if short:
             out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"{len(short)} ครูได้ชั่วโมงสอนไม่ถึงขั้นต่ำแน่นอน: " + "; ".join(short[:3]),
-                                "ลดขั้นต่ำ เปิดสิทธิ์ให้ครูสอนวิชาเพิ่มใน teach.csv หรือขยายเวลาของครู"))
+                                "ลดขั้นต่ำ เปิดสิทธิ์ให้ครูสอนวิชาเพิ่มใน teach.csv หรือขยายเวลาของครู", code="condition_infeasible", source="condition"))
     for t in prob.teachers.values():
         if not t.every_day:
             continue
@@ -409,7 +418,7 @@ def _rule_feasibility(prob, tload) -> list[dict]:
         if free_days < cfg.days or sessions < cfg.days:
             out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"ครู {t.name} ต้องสอนทุกวัน ({cfg.days} วัน) แต่" + (f"มีเวลาว่างแค่ {free_days} วัน" if free_days < cfg.days
                                 else f"สอนได้สูงสุด {sessions} ช่วงเรียนต่อสัปดาห์ (หนึ่งช่วงแบ่งข้ามวันไม่ได้) น้อยกว่า {cfg.days} วัน"),
-                                "ขยายเวลาว่างของครู เพิ่มวิชาที่ครูสอนได้ หรือแบ่งวิชาเป็นช่วงสั้นลง"))
+                                "ขยายเวลาว่างของครู เพิ่มวิชาที่ครูสอนได้ หรือแบ่งวิชาเป็นช่วงสั้นลง", code="condition_infeasible", source="condition"))
     by_joint = defaultdict(list)
     for c in prob.courses.values():
         if c.joint:
@@ -418,13 +427,13 @@ def _rule_feasibility(prob, tload) -> list[dict]:
         fixed = [c.teacher_id for c in cs if c.teacher_id and not (c.candidates and c.auto_teacher)]
         pool = {t for c in cs for t in (c.candidates if c.candidates else [c.teacher_id]) if t}
         if len(set(fixed)) < len(fixed):
-            out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"วิชาเรียนรวม {cs[0].subject}: ครูคนเดียวกันถูกกำหนดสอนมากกว่าหนึ่งกลุ่ม แต่ทุกกลุ่มเรียนพร้อมกัน ต้องเป็นครูคนละคน", "แก้ครูผู้สอนในข้อมูลให้ต่างกันทุกกลุ่ม"))
+            out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"วิชาเรียนรวม {cs[0].subject}: ครูคนเดียวกันถูกกำหนดสอนมากกว่าหนึ่งกลุ่ม แต่ทุกกลุ่มเรียนพร้อมกัน ต้องเป็นครูคนละคน", "แก้ครูผู้สอนในข้อมูลให้ต่างกันทุกกลุ่ม", code="joint_teachers", source="condition"))
         elif len(pool) < len(cs):
-            out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"วิชาเรียนรวม {cs[0].subject} มี {len(cs)} กลุ่ม แต่มีครูที่สอนได้แค่ {len(pool)} คน (ต้องคนละคนเพราะทุกกลุ่มเรียนพร้อมกัน)", "เพิ่มครูที่สอนวิชานี้ได้ใน teach.csv"))
+            out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"วิชาเรียนรวม {cs[0].subject} มี {len(cs)} กลุ่ม แต่มีครูที่สอนได้แค่ {len(pool)} คน (ต้องคนละคนเพราะทุกกลุ่มเรียนพร้อมกัน)", "เพิ่มครูที่สอนวิชานี้ได้ใน teach.csv", code="joint_teachers", source="condition"))
     missing = sorted({c.room_type for c in prob.courses.values() if not prob.compatible_rooms(c)})
     if missing:
         out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"วิชาที่ต้องใช้ห้องชนิด {', '.join(missing[:3])} แต่ไม่มีห้องชนิดนี้ที่จุกลุ่มเรียนได้ในข้อมูล",
-                            "บอกว่าห้องไหนเป็นห้องชนิดนี้ (เช่น ห้อง 6204 เป็นห้องคอมพิวเตอร์) หรือเปลี่ยนชนิดห้องของวิชา"))
+                            "บอกว่าห้องไหนเป็นห้องชนิดนี้ (เช่น ห้อง 6204 เป็นห้องคอมพิวเตอร์) หรือเปลี่ยนชนิดห้องของวิชา", code="room_type_missing", source="condition"))
     return out
 
 
@@ -447,7 +456,8 @@ def feasibility(prob) -> list[dict]:
     if gcap:
         name, (n, cap) = max(gcap.items(), key=lambda kv: kv[1][0] - kv[1][1])
         out.append(_finding("error", 3, "รวมไฟล์", f"{len(gcap)} กลุ่มมีคาบเรียนมากกว่าที่ช่วงเวลาเปิดให้เรียนได้: {name} มี {n} คาบ แต่เรียนได้สูงสุด {cap} คาบ",
-                            "จัดครบไม่ได้แน่นอน ต้องลดคาบของวิชาในกลุ่มนั้น หรือเปิดเวลาเพิ่ม"))
+                            "จัดครบไม่ได้แน่นอน ต้องลดคาบของวิชาในกลุ่มนั้น หรือเปิดเวลาเพิ่ม",
+                            code="capacity_group", share=sum(n - cap for n, cap in gcap.values()) / max(1, sum(c.periods for c in prob.courses.values()))))
     tcap = {}
     for tid, n in tload.items():
         t = prob.teachers.get(tid)
@@ -474,7 +484,8 @@ def feasibility(prob) -> list[dict]:
     if tcap:
         name, (n, cap) = max(tcap.items(), key=lambda kv: kv[1][0] - kv[1][1])
         out.append(_finding("error", 3, "รวมไฟล์", f"{len(tcap)} ครูถูกกำหนดสอนมากกว่าเวลาที่สอนได้จริง: {name} สอน {n} คาบ แต่สอนได้สูงสุด {cap} คาบ (หลังหักเวลาไม่ว่างและเพดานต่อวัน)",
-                            "จัดครบไม่ได้แน่นอน ต้องย้ายวิชาไปครูคนอื่น หรือขยายเวลาของครู"))
+                            "จัดครบไม่ได้แน่นอน ต้องย้ายวิชาไปครูคนอื่น หรือขยายเวลาของครู",
+                            code="capacity_teacher", share=sum(n - cap for n, cap in tcap.values()) / max(1, sum(c.periods for c in prob.courses.values()))))
     out += _rule_feasibility(prob, tload)
     if not out:
         out.append(_finding("ok", 3, "รวมไฟล์", "ตรวจเบื้องต้นแล้ว ไม่พบกลุ่มหรือครูที่คาบเกินเวลาที่สอนได้ (ผ่านเงื่อนไขขั้นต่ำ ตัวจัดตารางจะตัดสินว่าลงครบหรือไม่)"))

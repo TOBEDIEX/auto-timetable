@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import archives, assistant, editing, filecheck, loader, official, sample, security, views
-from . import explain, rubric, sources
+from . import explain, rubric, severity, sources
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -303,6 +303,7 @@ async def rules(_: dict = Depends(user)):
 
 @app.put("/api/rules")
 async def set_rules(request: Request, _: dict = Depends(admin)):
+    _refuse_if_stopped("แก้น้ำหนักกติกา")
     body = await request.json()
     for k, _i, _t in SOFT_RULES:
         if k in body:
@@ -334,6 +335,7 @@ async def generate(request: Request, _: dict = Depends(admin)):
     method = body.get("method", "cpsat")
     if method not in ("greedy", "ga", "cpsat", "compare"):
         raise HTTPException(400, "วิธีไม่ถูกต้อง")
+    _refuse_if_stopped("จัดตาราง")   # fatal: no timetable, and no "go on anyway"
     blocking = _blocking()
     if S.current_run() is None and blocking and not body.get("ack"):   # first timetable only: a deliberate "go on anyway"
         raise HTTPException(409, f"พบปัญหา {len(blocking)} ข้อที่ทำให้จัดไม่ครบ เช่น: {blocking[0]['message']} "
@@ -360,12 +362,26 @@ def _diff_runs(prev, new) -> Optional[dict]:
     return {"moved": sum(1 for k in now if k not in old), "total": len(now)}
 
 
+def _gate() -> dict:
+    """The one decision on how serious the problems in the files are (weights: severity.py). Computed from what was saved with
+    the data, so it survives a restart and is the same for every endpoint that must refuse."""
+    if S.problem is None:
+        return {"tier": "ok", "stop": False, "needs_ack": False, "score": 0, "total": 0, "fatal": 0, "serious": 0, "minor": 0, "why": "",
+                "can_remove_conditions": True, "items": []}
+    return severity.assess(S.findings, S.file_report, S.problem)
+
+
 def _blocking() -> list:
-    """Problems that will make the first timetable incomplete. Read from what was saved with the data, so it survives a restart."""
-    out = [f for f in S.findings if f["level"] == "error"]
-    if S.problem is not None and not out and S.problem.skipped:
-        out = [{"message": S.problem.skipped[0]}]
-    return out
+    """Serious problems (they make the first timetable incomplete) that need a deliberate go-ahead; minor ones pass."""
+    g = _gate()
+    return [i for i in g["items"] if i["tier"] in ("serious", "fatal") and i.get("level") != "info"]
+
+
+def _refuse_if_stopped(what: str, removing: bool = False) -> None:
+    """A fatal problem in the files stops generating, adding / removing conditions and moving blocks (423). Fixing the files stays open."""
+    g = _gate()
+    if g["stop"] and not (removing and g["can_remove_conditions"]):
+        raise HTTPException(423, severity.stop_message(g, what))
 
 
 def _refresh_findings() -> None:
@@ -483,9 +499,10 @@ def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", qual
         sources.clear(SOURCE_DIR)
     save_state()
     # start=False: the data is loaded and the admin may add conditions first; the timetable is generated on request
-    needs_ack = bool(start and not ack and _blocking())   # the same rule as /api/generate, for an import that starts straight away
-    job_id = _start_job(method, 42, auto_time_limit(prob, quality), False, replace=True, quick=(quality == "fast")) if (start and not needs_ack) else None
-    return {"job_id": job_id, "needs_ack": needs_ack, "summary": prob.summary(), "fixes": S.fix_log, "files": S.file_report,
+    gate = _gate()
+    needs_ack = bool(start and not ack and not gate["stop"] and _blocking())   # the same rules as /api/generate, for an import that starts straight away
+    job_id = _start_job(method, 42, auto_time_limit(prob, quality), False, replace=True, quick=(quality == "fast")) if (start and not needs_ack and not gate["stop"]) else None
+    return {"job_id": job_id, "needs_ack": needs_ack, "stopped": bool(gate["stop"]), "gate": gate, "summary": prob.summary(), "fixes": S.fix_log, "files": S.file_report,
             "findings": S.findings, "merge": filecheck.merge_summary(prob, S.file_report)}
 
 
@@ -623,7 +640,7 @@ async def prep(_: dict = Depends(admin)):
         i = e.get("idx")
         e["editable"] = bool(i is not None and 0 <= i < len(S.sources) and S.sources[i][0] == e["file"].split(" › ")[0]
                              and sources.editable(S.sources[i][0]))
-    return {"files": S.file_report, "findings": S.findings or filecheck.feasibility(S.problem),
+    return {"files": S.file_report, "gate": _gate(), "findings": S.findings or filecheck.feasibility(S.problem),
             "merge": filecheck.merge_summary(S.problem, S.file_report), "fixes": S.fix_log,
             "summary": S.problem.summary()}
 
@@ -653,7 +670,7 @@ async def overview(_: dict = Depends(user)):
     demand = sum(c.periods for c in p.courses.values())
     placed = sum(pl.length for pl in r.placements) if r else 0
     return {
-        "loaded": True, "summary": p.summary(), "demand": demand, "placed": placed,
+        "loaded": True, "gate": _gate(), "summary": p.summary(), "demand": demand, "placed": placed,
         "pct": round(100 * placed / demand) if demand else 0,
         "has_schedule": r is not None, "official": p.source_format == "official",
         "run": {"id": r.id, "method": r.method, "seconds": r.seconds, "conflicts": r.verification.get("conflicts"),
@@ -710,6 +727,7 @@ async def edit_options(course_id: str, index: int, _: dict = Depends(admin)):
 
 @app.post("/api/edit/move")
 async def edit_move(request: Request, _: dict = Depends(admin)):
+    _refuse_if_stopped("ย้ายคาบ")
     body = await request.json()
     with S.lock:
         r = _need_run()
@@ -730,6 +748,7 @@ async def edit_move(request: Request, _: dict = Depends(admin)):
 
 @app.post("/api/edit/undo")
 async def edit_undo(_: dict = Depends(admin)):
+    _refuse_if_stopped("ย้อนกลับการย้ายคาบ")
     with S.lock:
         r = _need_run()
         if not S.undo:
@@ -794,6 +813,7 @@ async def assistant_chat(request: Request, _: dict = Depends(admin)):
 async def assistant_apply(request: Request, _: dict = Depends(admin)):
     if not S.problem:
         raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    _refuse_if_stopped("เพิ่มหรือแก้เงื่อนไข")
     body = await request.json()
     if _job_running():
         raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จ (หรือกดยกเลิก) ก่อนเพิ่มเงื่อนไข")
@@ -818,6 +838,7 @@ async def conditions_list(_: dict = Depends(user)):
 async def condition_remove(cid: str, _: dict = Depends(admin)):
     if not S.problem:
         raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    _refuse_if_stopped("ลบเงื่อนไข", removing=True)
     if _job_running():
         raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จ (หรือกดยกเลิก) ก่อนยกเลิกเงื่อนไข")
     with S.lock:
@@ -844,7 +865,7 @@ async def assistant_explain(_: dict = Depends(user)):
 @app.get("/api/status")
 async def status(_: dict = Depends(user)):
     r = S.current_run()
-    return {"has_problem": S.problem is not None, "has_schedule": r is not None,
+    return {"has_problem": S.problem is not None, "has_schedule": r is not None, "gate": _gate(),
             "official": bool(S.problem and S.problem.source_format == "official"),
             "summary": S.problem.summary() if S.problem else None,
             "run": {"id": r.id, "method": r.method, "seed": r.seed, "seconds": r.seconds} if r else None}

@@ -165,6 +165,7 @@ async function loadOverview() {
     if (!$("#overview").hidden) setStepper(1);   // only when this page is the one on screen: a refresh in the background must not move the bar
     loadHeat(); return;
   }
+  applyGate(o.gate);
   const s = o.summary, cfg = o.config;
   $("#s_courses").textContent = s.courses; $("#s_teachers").textContent = s.teachers; $("#s_groups").textContent = s.groups; $("#s_rooms").textContent = s.rooms;
   $("#progtext").textContent = o.has_schedule
@@ -294,7 +295,8 @@ function startLoad(promise, note) {
     ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = r.summary[k] ?? "–"));
     $("#job").hidden = true; $("#herogrid").classList.remove("busy");
     await loadOverview(); await loadConditions(); loadLlm();   // the example sentences are built from this file's names
-    setupStep = 2; toast("อ่านไฟล์แล้ว ตรวจผลที่หน้านี้ แล้วกดถัดไป", 6000);
+    setupStep = 2; applyGate(r.gate);
+    toast(r.stopped ? "อ่านไฟล์แล้ว แต่พบปัญหาร้ายแรง ระบบหยุดไว้ก่อน ดูที่ขั้นที่ 2 แล้วแก้ไฟล์" : "อ่านไฟล์แล้ว ตรวจผลที่หน้านี้ แล้วกดถัดไป", 6000);
     location.hash = "#schedule"; route();
   }).catch((e) => { hideLoading(); $("#job").hidden = true; $("#herogrid").classList.remove("busy"); toast(e.message, 8000); });
 }
@@ -646,18 +648,38 @@ function showPrep(step) {
 }
 
 /* ---------- the six steps are buttons: back is always allowed, forward only where a real result exists ---------- */
-const stepInfo = { loaded: false, hasSchedule: false };
+const stepInfo = { loaded: false, hasSchedule: false, stop: false };
+const TIER = { fatal: ["t-fatal", "ร้ายแรง · หยุด"], serious: ["t-serious", "ต้องยืนยัน"], minor: ["t-minor", "ปล่อยผ่าน"] };
+const wtChip = (x) => (x.weight !== undefined && x.weight !== null && TIER[x.tier] ? `<span class="wt ${TIER[x.tier][0]}" title="น้ำหนักความรุนแรง ${x.weight}/100: ต่ำกว่า 40 ปล่อยผ่าน, 40-79 ต้องยืนยัน, 80 ขึ้นไปหยุดทั้งระบบ">${TIER[x.tier][1]} · ${x.weight}</span>` : "");
+/* A fatal problem in the files stops generating and every change of conditions (the server refuses too: 423). The way out stays open. */
+function applyGate(g) {
+  g = g || {}; stepInfo.stop = !!g.stop; window._gate = g;
+  const bar = $("#gatebar");
+  bar.hidden = !g.stop;
+  bar.innerHTML = g.stop ? `<b>⛔ หยุดการทำงาน: ${esc(g.why || "ข้อมูลมีปัญหาร้ายแรง")}</b><small>ยังกดจัดตาราง เพิ่ม หรือแก้เงื่อนไขไม่ได้ ไปที่ขั้นที่ 2 แล้วกด “แก้ไข” ที่ไฟล์ หรืออัปโหลดไฟล์ใหม่ ระบบจะปลดล็อกให้เองเมื่อแก้แล้ว</small>` : "";
+  const lockGo = !!g.stop;
+  const go = $("#go"); if (go) go.disabled = lockGo || !$("#cancel").disabled;   // a running job (cancel is enabled) keeps it off too
+  $$("[data-apply]").forEach((b) => { b.disabled = lockGo; b.title = lockGo ? "ยังเพิ่มเงื่อนไขไม่ได้ ข้อมูลมีปัญหาร้ายแรง" : ""; });
+  $$("#condlist [data-cid]").forEach((b) => { const off = lockGo && !g.can_remove_conditions; b.disabled = off; b.title = off ? "ลบเงื่อนไขไม่ได้ ข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ก่อน" : ""; });
+  paintStepLocks();
+}
+function gateSummary(g) {
+  if (!g || (!g.fatal && !g.serious && !g.minor)) return "";
+  const chip = (k, n) => (n ? `<span class="wt ${TIER[k][0]}">${TIER[k][1]} ${n}</span>` : "");
+  return `<div class="gatesum"><b>ความรุนแรงที่พบ:</b> ${chip("fatal", g.fatal)}${chip("serious", g.serious)}${chip("minor", g.minor)}<small class="muted">ปล่อยผ่าน = ไม่ถามอะไร · ต้องยืนยัน = ผลจะไม่ครบ ถามก่อนจัด · ร้ายแรง = หยุดจนกว่าจะแก้ไฟล์</small></div>`;
+}
 let pendingStep = 0;
-function stepLocked(n) { return (n >= 2 && n <= 4 && !stepInfo.loaded) || (n >= 5 && !stepInfo.hasSchedule); }
+function stepLocked(n) { return (n >= 2 && n <= 4 && !stepInfo.loaded) || (n >= 5 && !stepInfo.hasSchedule) || (n >= 4 && stepInfo.stop); }
 function paintStepLocks() {
   $$("#stepper li").forEach((li) => {
     const n = +li.dataset.n, lock = stepLocked(n), b = li.querySelector("button");
     li.classList.toggle("locked", lock); b.setAttribute("aria-disabled", String(lock));
-    b.title = lock ? (n >= 5 ? "ยังไม่มีตาราง ต้องกด เริ่มจัดตาราง ก่อน" : "ยังไม่มีข้อมูล ต้องอัปโหลดไฟล์ก่อน") : "กดเพื่อไปขั้นนี้";
+    li.classList.toggle("stopped", lock && stepInfo.stop && n >= 4);
+    b.title = lock ? (stepInfo.stop && n >= 4 ? "หยุดอยู่: ข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ในขั้นที่ 2 ก่อน" : n >= 5 ? "ยังไม่มีตาราง ต้องกด เริ่มจัดตาราง ก่อน" : "ยังไม่มีข้อมูล ต้องอัปโหลดไฟล์ก่อน") : "กดเพื่อไปขั้นนี้";
   });
 }
 async function syncStepLocks() {
-  try { const o = await api("/api/overview"); stepInfo.loaded = !!o.loaded; stepInfo.hasSchedule = !!o.has_schedule; } catch { return; }
+  try { const o = await api("/api/overview"); stepInfo.loaded = !!o.loaded; stepInfo.hasSchedule = !!o.has_schedule; stepInfo.stop = !!(o.gate && o.gate.stop); applyGate(o.gate); } catch { return; }
   paintStepLocks();
 }
 function applyStep(n) {   // on the schedule page
@@ -676,7 +698,7 @@ function goStep(n) {
 $$("#stepper li button").forEach((b) => b.addEventListener("click", async () => {
   const n = +b.closest("li").dataset.n;
   await syncStepLocks();
-  if (stepLocked(n)) { toast(n >= 5 ? "ยังไปขั้นนี้ไม่ได้ เพราะยังไม่มีตาราง กด เริ่มจัดตาราง ในขั้นที่ 4 ก่อน" : "ยังไปขั้นนี้ไม่ได้ เพราะยังไม่มีข้อมูล อัปโหลดไฟล์ในขั้นที่ 1 ก่อน", 5000); return; }
+  if (stepLocked(n)) { toast(stepInfo.stop && n >= 4 ? "หยุดอยู่ เพราะข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ในขั้นที่ 2 ก่อน (กด “แก้ไข” ที่ไฟล์ หรืออัปโหลดใหม่)" : n >= 5 ? "ยังไปขั้นนี้ไม่ได้ เพราะยังไม่มีตาราง กด เริ่มจัดตาราง ในขั้นที่ 4 ก่อน" : "ยังไปขั้นนี้ไม่ได้ เพราะยังไม่มีข้อมูล อัปโหลดไฟล์ในขั้นที่ 1 ก่อน", 5000); return; }
   goStep(n);
 }));
 async function afterFileEdit() {   // the files were read again: old conditions and timetable are gone
@@ -703,14 +725,16 @@ async function loadPrep() {
     openFile(+b.dataset.idx, b.dataset.sheet, b.dataset.act === "edit");
   }));
   const LV = { error: ["error", "✕", "จัดไม่ได้"], warn: ["warn", "!", "ระบบจัดการให้"], info: ["ok", "i", "ข้อมูล"], ok: ["ok", "✓", ""] };
-  const fnd = (stage) => (d.findings || []).filter((x) => x.stage === stage).map((x) => { const [c, ic] = LV[x.level] || LV.info; return `<div class="finding ${c}"><span class="st ${c}">${ic}</span><div><b>${esc(x.file)}</b> ${esc(x.message)}${x.fix ? `<small>${esc(x.fix)}</small>` : ""}</div></div>`; }).join("");
+  applyGate(d.gate);
+  $("#chk_gate").innerHTML = gateSummary(d.gate);
+  const fnd = (stage) => (d.findings || []).filter((x) => x.stage === stage).map((x) => { const [c, ic] = LV[x.level] || LV.info; return `<div class="finding ${c}"><span class="st ${c}">${ic}</span><div><b>${esc(x.file)}</b>${wtChip(x)} ${esc(x.message)}${x.fix ? `<small>${esc(x.fix)}</small>` : ""}</div></div>`; }).join("");
   const n2 = (d.findings || []).filter((x) => x.stage === 2).length;
   $("#chk_findings").innerHTML = n2 ? `<h4 style="margin:18px 0 6px">ความสัมพันธ์ระหว่างไฟล์ (${n2} ข้อสังเกต)</h4>${fnd(2)}`
     : '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ตรวจความสัมพันธ์ระหว่างไฟล์ครบแล้ว ไม่พบปัญหา</b></div><div class="okchips"><span>✓ ครู</span><span>✓ วิชา</span><span>✓ กลุ่มเรียน</span><span>✓ ห้อง</span></div><small>ทุกรหัสที่ไฟล์หนึ่งอ้างถึงอีกไฟล์ มีอยู่จริง ไม่มีรหัสที่ลอยอยู่ลอย ๆ และไม่มีแถวซ้ำ</small></div>';
   $("#merge_findings").innerHTML = fnd(3);
-  const errs = (d.findings || []).filter((x) => x.level === "error");
+  const errs = ((d.gate && d.gate.items) || []).filter((x) => x.tier === "serious" || x.tier === "fatal");
   const bw = $("#blockwarn");
-  bw.hidden = !errs.length;
+  bw.hidden = !errs.length || !!(d.gate && d.gate.stop);   // a stop has its own red bar at the top
   bw.innerHTML = errs.length ? `<b>พบ ${errs.length} ปัญหาที่ทำให้จัดตารางไม่ครบ</b><small>${esc(errs[0].file)} ${esc(errs[0].message)} · ดูรายละเอียดที่ขั้นที่ 2 ถ้ากด เริ่มจัดตาราง ระบบจะถามยืนยันอีกครั้ง</small>` : "";
   const fx = d.fixes && d.fixes.total ? d.fixes : null;
   if (fx) { const x = fixesHtml(fx); $("#chk_fixes").innerHTML = `<h4 class="fxhead">ระบบทำอะไรกับไฟล์ของคุณบ้าง <span class="fxchips">${x.chips}</span></h4>${x.body}`; } else $("#chk_fixes").innerHTML = "";
@@ -720,7 +744,11 @@ async function loadPrep() {
     .map(([k, v]) => `<div class="test ok"><span>${k}</span><b>${Number(v).toLocaleString()}</b></div>`).join("");
   $("#merge_note").textContent = `ตารางเวลา ${c.days} วัน วันละ ${c.periods_per_day} คาบ · ข้อมูลที่ใช้: ${d.merge.tables.join(", ")}`;
 }
-$$("#sec-prep-check [data-next], #sec-prep-merge [data-next]").forEach((b) => b.addEventListener("click", () => showPrep(Math.min(4, setupStep + 1))));
+$$("#sec-prep-check [data-next], #sec-prep-merge [data-next]").forEach((b) => b.addEventListener("click", () => {
+  const to = Math.min(4, setupStep + 1);
+  if (stepInfo.stop && to >= 4) { toast("หยุดอยู่ เพราะข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ก่อน (กด “แก้ไข” ที่ไฟล์ หรืออัปโหลดใหม่)", 6000); return; }
+  showPrep(to);
+}));
 $$("#sec-prep-merge [data-back]").forEach((b) => b.addEventListener("click", () => showPrep(2)));
 $("#prep_back4").addEventListener("click", () => showPrep(3));
 $("#exportmenu").addEventListener("toggle", (e) => { if (window.hasSchedule !== false) setStepper(e.target.open ? 6 : 5); });
@@ -746,6 +774,7 @@ function renderConditions(list) {
   const cc = $("#condcount"); cc.hidden = !n; cc.textContent = n;
   $("#condlist").innerHTML = n ? list.map((c) => `<div class="condrow"><span>${esc(c.text)}</span><button class="btn sm" type="button" data-cid="${esc(c.id)}">ยกเลิกเงื่อนไขนี้</button></div>`).join("")
     : '<p class="muted" style="margin:0">ยังไม่มีเงื่อนไขที่ตั้งเพิ่ม ถ้าตั้งแล้วจะขึ้นที่นี่ และยกเลิกได้</p>';
+  if (window._gate && window._gate.stop) $$("#condlist [data-cid]").forEach((b) => { const off = !window._gate.can_remove_conditions; b.disabled = off; b.title = off ? "ลบเงื่อนไขไม่ได้ ข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ก่อน" : ""; });
   $$("#condlist [data-cid]").forEach((b) => b.addEventListener("click", async () => {
     if (busyRegen) { toast("กำลังจัดตารางอยู่ รอสักครู่"); return; }
     if (!confirm("ยกเลิกเงื่อนไขนี้ แล้วจัดตารางใหม่ใช่ไหม?")) return;
@@ -846,6 +875,7 @@ async function aiSend() {
       ? `<div class="acts"><b>ผมจะตั้งเงื่อนไขนี้:</b>${r.actions.map((a, i) => `<label class="${a.warn ? "flagged" : ""}"><input type="checkbox" data-i="${i}" ${a.warn ? "" : "checked"}> ${esc(a.text)}${a.warn ? `<small class="warnline">⚠ ${esc(a.warn)} ติ๊กเองถ้าถูกต้อง</small>` : ""}</label>`).join("")}${im}<button class="btn primary lg" type="button" data-apply>${window.hasSchedule === false ? "ยืนยันเงื่อนไขนี้" : "ยืนยัน แล้วจัดตารางใหม่"}</button><small>ไม่ถูกต้อง? พิมพ์บอกใหม่ได้เลย ยังไม่มีอะไรเปลี่ยนจนกว่าจะกดยืนยัน</small></div>` : "";
     const b = aiBubble("bot" + (r.type === "ask" ? " ask" : ""), esc(r.text) + acts + rej + renderWhy(r.explain) + (r.mode !== "llm" ? `<div class="muted" style="font-size:13px;margin-top:4px">${esc(r.mode)}</div>` : ""));
     const ap = b.querySelector("[data-apply]");
+    if (ap && window._gate && window._gate.stop) { ap.disabled = true; ap.title = "ยังเพิ่มเงื่อนไขไม่ได้ ข้อมูลมีปัญหาร้ายแรง"; }
     if (ap) ap.addEventListener("click", async () => {
       const chosen = [...b.querySelectorAll("input[type=checkbox]")].filter((c) => c.checked).map((c) => r.actions[+c.dataset.i]);
       if (!chosen.length) { toast("ติ๊กเลือกอย่างน้อยหนึ่งรายการ"); return; }

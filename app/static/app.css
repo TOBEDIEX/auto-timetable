@@ -443,6 +443,12 @@ details.more summary{cursor:pointer;min-height:46px;display:flex;align-items:cen
 .finding:last-child{border-bottom:0}
 .finding .st{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font:700 15px var(--display)}
 .finding .st.ok{background:var(--ok-soft);color:var(--ok)}.finding .st.warn{background:var(--gold-soft);color:var(--gold-ink)}.finding .st.error{background:var(--bad-soft);color:var(--bad)}
+.gatebar{margin:0 0 14px;padding:12px 16px;border-radius:var(--r-sm);border:2px solid var(--bad);background:var(--bad-soft);font-size:16px;line-height:1.5}
+.gatebar b{display:block;font-size:17px}.gatebar small{display:block;color:var(--ink2);font-size:14px}
+.gatesum{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 12px;font-size:15px}
+.wt{display:inline-block;margin-left:8px;padding:1px 9px;border-radius:99px;font:600 12px var(--display);white-space:nowrap;vertical-align:middle}
+.wt.t-fatal{background:var(--bad);color:#fff}.wt.t-serious{background:var(--gold-soft);color:var(--gold-ink);border:1px solid var(--gold)}.wt.t-minor{background:var(--ok-soft);color:var(--ok)}
+.stepper li.locked.stopped button{border-color:var(--bad)}
 .finding small{display:block;color:var(--ink2);font-size:14px;line-height:1.45}
 .filerow .pvwrap{grid-column:1/-1}
 .pv summary{cursor:pointer;color:var(--ink2);font-size:14.5px;min-height:34px;display:flex;align-items:center}

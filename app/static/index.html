@@ -109,6 +109,7 @@
   <div id="toast" class="toast" role="status" hidden></div>
 
   <main>
+    <div class="gatebar admin-only" id="gatebar" role="alert" hidden></div>
     <ol class="stepper admin-only" id="stepper" aria-label="ขั้นตอนการใช้งาน (กดย้อนกลับได้ ไปข้างหน้าได้เมื่อมีผลลัพธ์แล้ว)">
       <li data-n="1"><button type="button" aria-label="ขั้นที่ 1 อัปโหลด"><i>1</i><span>อัปโหลด</span></button></li><li data-n="2"><button type="button" aria-label="ขั้นที่ 2 ตรวจสอบ"><i>2</i><span>ตรวจสอบ</span></button></li><li data-n="3"><button type="button" aria-label="ขั้นที่ 3 รวมไฟล์"><i>3</i><span>รวมไฟล์</span></button></li><li data-n="4"><button type="button" aria-label="ขั้นที่ 4 ใส่เงื่อนไข"><i>4</i><span>ใส่เงื่อนไข</span></button></li><li data-n="5"><button type="button" aria-label="ขั้นที่ 5 ดูตาราง"><i>5</i><span>ดูตาราง</span></button></li><li data-n="6"><button type="button" aria-label="ขั้นที่ 6 ส่งออก"><i>6</i><span>ส่งออก</span></button></li>
     </ol>
@@ -204,6 +205,7 @@
           <section class="panel step">
             <h3><span class="stepno">2</span>ตรวจสอบไฟล์ที่อัปโหลด</h3>
             <p class="lead" id="chk_lead"></p>
+            <div id="chk_gate"></div>
             <div id="chk_files"></div>
             <div id="chk_findings"></div>
             <div id="chk_fixes"></div>
