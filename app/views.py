@@ -6,6 +6,7 @@ import io
 import os
 from collections import defaultdict
 
+from . import thaiwrap
 from .model import DAY_NAMES, DAY_SHORT, Placement, Problem
 
 VIEWS = ("group", "teacher", "room")
@@ -151,13 +152,14 @@ def to_pdf(prob, placements, view: str = "group", ent_id: str | None = None) -> 
     from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
     fdir = os.path.join(os.path.dirname(__file__), "fonts")
-    if "Sarabun" not in pdfmetrics.getRegisteredFontNames():
-        pdfmetrics.registerFont(TTFont("Sarabun", os.path.join(fdir, "Sarabun-Regular.ttf")))
-        pdfmetrics.registerFont(TTFont("Sarabun-Bold", os.path.join(fdir, "Sarabun-Bold.ttf")))
+    for name, fn in (("Sarabun", "Sarabun-Regular.ttf"), ("Sarabun-Bold", "Sarabun-Bold.ttf")):
+        if name not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont(name, os.path.join(fdir, fn)))
     h = ParagraphStyle("h", fontName="Sarabun-Bold", fontSize=15, leading=20)
     cs = ParagraphStyle("c", fontName="Sarabun", fontSize=6.5, leading=8, alignment=1)
     hs = ParagraphStyle("hh", fontName="Sarabun-Bold", fontSize=8, leading=10, alignment=1)
 
+    col_w = (landscape(A4)[0] - 48 - 52) / prob.config.periods
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=24, rightMargin=24, topMargin=24, bottomMargin=24)
     ents = [e for e in entities(prob, view) if ent_id in (None, "", e["id"])]
@@ -183,8 +185,8 @@ def to_pdf(prob, placements, view: str = "group", ent_id: str | None = None) -> 
                     style.append(("VALIGN", (1 + p, 1 + d), (1 + p, 1 + d), "MIDDLE"))
                     p += 1
                 elif info:
-                    t = _text_for(view, info).replace("\n", "<br/>")
-                    row.append(Paragraph(t, cs))
+                    cell_w = col_w * info["length"] - 8   # the cell's width minus its padding: lines are broken here, between words
+                    row.append(Paragraph(thaiwrap.paragraph_text(_text_for(view, info), cell_w, "Sarabun", 6.5), cs))
                     if info["length"] > 1:
                         style.append(("SPAN", (1 + p, 1 + d), (p + info["length"], 1 + d)))
                         row.extend([""] * (info["length"] - 1))
@@ -194,7 +196,7 @@ def to_pdf(prob, placements, view: str = "group", ent_id: str | None = None) -> 
                     row.append("")
                     p += 1
             data.append(row)
-        colw = [52] + [(landscape(A4)[0] - 48 - 52) / prob.config.periods] * prob.config.periods
+        colw = [52] + [col_w] * prob.config.periods
         tb = Table(data, colWidths=colw, rowHeights=[28] + [56] * prob.config.days)
         tb.setStyle(TableStyle(style))
         story.append(tb)
