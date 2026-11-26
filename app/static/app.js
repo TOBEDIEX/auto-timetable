@@ -57,6 +57,7 @@ function route() {
   $$("#nav a").forEach((a) => (a.dataset.t === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   $("#pagetitle").textContent = PAGES[id]; $("#nav").classList.remove("open"); $("#burger").setAttribute("aria-expanded", "false");
   document.title = PAGES[id] + " · ตารางสอนอัตโนมัติ";
+  $("#stepper").style.display = id === "manual" ? "none" : "";   // the six steps belong to the working pages, not the manual
   if (id === "overview") loadOverview(); else if (id === "schedule") loadSchedule();
   else if (h.startsWith("manual-")) { const el = document.getElementById(h); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }
   else window.scrollTo(0, 0);
@@ -135,7 +136,7 @@ async function loadOverview() {
     ? `${o.placed.toLocaleString()} จาก ${o.demand.toLocaleString()} คาบ`
     : `ข้อมูล ${o.demand.toLocaleString()} คาบ ยังไม่ได้จัดตาราง`;
   setRing(o.pct);
-  setStepper(o.has_schedule ? 5 : setupStep);
+  setStepper(1);   // the home page is where a run starts, whatever an earlier session left behind
   const r = o.run;
   if (o.has_schedule && r) {
     const clean = r.ok && !r.unplaced;
@@ -369,6 +370,7 @@ async function loadSchedule() {
   renderTests(rep);
   await loadEntities(); await loadGrid(); doSearch();
   if (wasSetup) goTab("grid");
+  setStepper($("#exportmenu").open ? 6 : 5);   // looking at a finished timetable
 }
 $$("#vm button").forEach((b) => b.addEventListener("click", async () => {
   view = b.dataset.v; $$("#vm button").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false")); entId = ""; await loadEntities(); await loadGrid();
