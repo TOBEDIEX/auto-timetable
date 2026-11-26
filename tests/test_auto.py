@@ -55,7 +55,11 @@ def test_overloaded_and_oversized_data_still_runs_and_reports():
     kinds = {i.kind for i in issues}
     assert "capacity_relaxed" in kinds and "overload" in kinds
     run = run_agent(prob, "cpsat", 1, 5)
-    assert run.verification["conflicts"] == 0           # never an invalid timetable
+    checks = {c["key"]: c for c in run.verification["checks"]}
+    assert all(checks[k]["ok"] for k in ("teacher", "group", "room"))      # no clashes
+    # the groups are bigger than the only room: the lenient importer still places them, and the independent verifier
+    # reports that honestly instead of passing (it checks the real head-count, not the relaxed one)
+    assert not checks["room_fit"]["ok"] and any("ผ่อนให้" in d for d in checks["room_fit"]["details"])
     assert run.unplaced                                  # honest about what did not fit
     assert 0 < run.metrics["placed_periods"] < run.metrics["demand_periods"]
 

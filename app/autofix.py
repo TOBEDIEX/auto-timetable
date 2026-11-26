@@ -99,6 +99,8 @@ def autofix(prob: Problem, issues: list) -> None:
     # groups bigger than every suitable room: match against the biggest room instead
     relaxed = []
     for g in prob.groups.values():
+        if prob.source_format == "official":
+            break  # the competition files state capacities themselves: a group that fits no room stays unplaced and is reported
         types = {c.room_type for c in prob.courses.values() if c.group_id == g.id}
         for t in types:
             caps = [r.capacity for r in prob.rooms.values() if r.type == t]

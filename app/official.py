@@ -155,17 +155,24 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
     if "room" in found:
         h, rows, fn = found["room"]
         i_id, i_nm = _col(h, "room_id"), _col(h, "room_name")
-        dup_r = []
+        i_cap = next((c for c in (_col(h, k) for k in ("capacity", "room_capacity", "seats", "seat", "จำนวนที่นั่ง", "ความจุ")) if c is not None), None)
+        dup_r, with_cap = [], 0
         for n, r in enumerate(rows, start=2):
             rid = _cellstr(r[i_id]) if i_id is not None and i_id < len(r) else ""
             if rid and rid not in prob.rooms:
                 nm = _cellstr(r[i_nm]) if i_nm is not None and i_nm < len(r) else rid
-                prob.rooms[rid] = Room(rid, nm or rid, 10 ** 6, "ทั่วไป", n)  # file gives no capacity/type: unconstrained
+                cap = _to_int(r[i_cap]) if i_cap is not None and i_cap < len(r) else None
+                with_cap += 1 if cap and cap > 0 else 0
+                # no capacity in the file = unconstrained (and reported as "cannot check"); a stated capacity is enforced
+                prob.rooms[rid] = Room(rid, nm or rid, cap if cap and cap > 0 else 10 ** 6, "ทั่วไป", n)
             elif rid:
                 dup_r.append(rid)
         if dup_r:
             note("dup_id", f"รหัสห้องซ้ำ {len(dup_r)} แถว นับเป็นห้องเดียว: {', '.join(sorted(set(dup_r))[:5])}", fn)
-        note("rooms_no_capacity", "ห้องในไฟล์ไม่มีความจุและประเภท: ใช้ได้ทุกห้องกับทุกวิชา (ไม่ตรวจความจุ)", fn)
+        if with_cap:
+            note("rooms_capacity", f"อ่านความจุห้องจาก room.csv {with_cap}/{len(prob.rooms)} ห้อง: กลุ่มจะถูกจัดเฉพาะห้องที่จุพอ", fn)
+        else:
+            note("rooms_no_capacity", "ห้องในไฟล์ไม่มีความจุและประเภท: ใช้ได้ทุกห้องกับทุกวิชา (ตรวจความจุไม่ได้)", fn)
     h, rows, fn = found["student_group"]
     i_id, i_nm, i_n = _col(h, "group_id"), _col(h, "group_name"), _col(h, "student_count")
     for n, r in enumerate(rows, start=2):

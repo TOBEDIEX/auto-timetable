@@ -147,3 +147,55 @@ def test_verifier_reports_a_class_in_a_closed_slot():
     prob.config.blocked = {(pl.day, pl.start)}   # that slot "does not exist" in the source file
     out = verify(prob, run.placements)
     assert out["conflicts"] >= 1 and next(c for c in out["checks"] if c["key"] == "unavailable")["ok"] is False
+
+
+# ---------------------------------------------------------------- #4 room capacity: read it, never fake a pass
+def _with_room_capacity(files, cap):
+    out = []
+    for name, data in files:
+        if name == "room.csv":
+            lines = data.decode("utf-8-sig").splitlines()
+            data = ("\n".join([lines[0] + ",capacity"] + [l + f",{cap}" for l in lines[1:] if l.strip()]) + "\n").encode()
+        out.append((name, data))
+    return out
+
+
+def _room_check(run):
+    return next(c for c in run.verification["checks"] if c["key"] == "room_fit")
+
+
+def test_room_capacity_in_the_file_is_enforced_not_ignored():
+    from app.agent import run_agent
+    from app.loader import auto_load
+    prob, _ = auto_load(_with_room_capacity(official.sample_files(), 1))     # every room seats 1, groups have 14+
+    assert all(r.capacity == 1 for r in prob.rooms.values())
+    assert all(g.relax_to is None for g in prob.groups.values())           # no silent "pretend the group is smaller"
+    run = run_agent(prob, "cpsat", 1, 3)
+    assert run.metrics["placed_periods"] == 0 and run.unplaced               # nothing fits, and it says so
+    assert not run.verification["ok"]
+
+
+def test_big_enough_rooms_pass_and_unknown_capacity_is_not_reported_as_a_pass():
+    from app.agent import run_agent
+    from app.loader import auto_load
+    prob, _ = auto_load(_with_room_capacity(official.sample_files(), 60))
+    run = run_agent(prob, "cpsat", 1, 3)
+    chk = _room_check(run)
+    assert chk["ok"] and not chk.get("na") and run.verification["ok"]
+    prob2, _ = auto_load(official.sample_files())                           # room.csv has no capacity column
+    run2 = run_agent(prob2, "cpsat", 1, 3)
+    assert _room_check(run2).get("na") is True and "ตรวจไม่ได้" in _room_check(run2)["label"]
+
+
+def test_verifier_uses_the_real_group_size_even_after_autofix_relaxed_it():
+    from app.agent import run_agent
+    from app.loader import auto_load
+    prob = auto_load(sample.sample_files("small"))[0]
+    for r in prob.rooms.values():
+        r.capacity = 5                                                       # smaller than every group
+    from app.autofix import autofix
+    autofix(prob, [])
+    assert any(g.relax_to for g in prob.groups.values())                     # the generic importer relaxes (kept: lenient mode)
+    run = run_agent(prob, "cpsat", 1, 4)
+    chk = _room_check(run)
+    assert chk["ok"] is False and chk["count"] > 0 and not run.verification["ok"]

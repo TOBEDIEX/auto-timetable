@@ -36,8 +36,9 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         placed_by_course[c.id] += pl.length
         if not (0 <= pl.day < cfg.days) or not cfg.can_start_block(pl.start, pl.length):
             bad_block.append(f"{c.id} ({c.subject}) วาง {lab(pl.day, pl.start)} ยาว {pl.length} คาบ ข้ามพักหรือเกินวัน")
-        if r.type != c.room_type or r.capacity < g.need:
-            bad_room.append(f"{c.id} ใช้ห้อง {r.name} ({r.type}, จุ {r.capacity}) แต่ต้องการ {c.room_type} สำหรับ {g.size} คน")
+        if r.type != c.room_type or r.capacity < g.size:   # the real head-count, not the one autofix relaxed
+            note = " (ระบบผ่อนให้เพราะไม่มีห้องใหญ่พอ)" if g.relax_to and r.capacity >= g.need else ""
+            bad_room.append(f"{c.id} ใช้ห้อง {r.name} ({r.type}, จุ {r.capacity}) แต่ต้องการ {c.room_type} สำหรับ {g.size} คน{note}")
         t_day[(t.id, pl.day)] += pl.length
         g_day[(g.id, pl.day)] += pl.length
         t_week[t.id] += pl.length
@@ -100,11 +101,14 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
     def chk(key, label, details):
         return {"key": key, "label": label, "ok": not details, "count": len(details), "details": details[:50]}
 
+    room_fit = chk("room_fit", "ห้องจุพอและประเภทตรงวิชา", bad_room)
+    if all(r.capacity >= 10 ** 5 for r in prob.rooms.values()):   # no capacity data at all: say so instead of "passed"
+        room_fit.update(na=True, ok=True, count=0, details=[], label="ห้องจุพอ: ตรวจไม่ได้ (ไฟล์ไม่มีความจุห้อง)")
     checks = [
         chk("teacher", "ครูไม่สอนซ้อนคาบ", teacher_clash),
         chk("group", "กลุ่มเรียนไม่เรียนซ้อนคาบ", group_clash),
         chk("room", "ห้องไม่ถูกใช้ซ้อนคาบ", room_clash),
-        chk("room_fit", "ห้องจุพอและประเภทตรงวิชา", bad_room),
+        room_fit,
         chk("unavailable", "ไม่จัดในเวลาที่ครู/ห้อง/กลุ่มเรียนไม่ว่าง และตรงตามที่ล็อกไว้", bad_unavail),
         chk("max_day", "ครูสอนไม่เกินเพดานต่อวัน/สัปดาห์", over_day),
         chk("group_day", f"กลุ่มเรียนไม่เกิน {cfg.group_max_per_day} คาบต่อวัน", over_group) if cfg.group_max_per_day else None,
