@@ -26,8 +26,47 @@ from typing import Optional
 from .loader import Issue, _cellstr, _decode, _to_int
 from .model import Config, Course, Group, Placement, Problem, Room, Teacher
 
+# Documented defaults of the competition's format. They are only what is used when the files say nothing: a settings table
+# (config.csv), a break column in timeslot.csv or a block column in subject.csv overrides each of them.
 GROUP_MAX_PER_DAY = 10
 BREAK_PERIOD = 5  # 1-based, "คาบที่ 5 ของทุกวันเป็นคาบพัก"
+DEFAULT_BLOCK = 4  # a scheduling policy (not in the document): up to 4 consecutive periods per session; measured to finish earliest
+LUNCH = (12 * 60, 13 * 60)  # the document's lunch hour: what the documented break period must sit on
+
+SETTINGS_NAME = re.compile(r"^(?:config|configs|setting|settings|ตั้งค่า|การตั้งค่า)(?:[^a-zก-๙].*)?$", re.I)
+_K_BREAK = ("break_after", "break_periods", "break", "lunch", "พัก", "คาบพัก", "พักเที่ยง")
+_K_GROUP_MAX = ("group_max_per_day", "max_periods_per_day", "เพดานคาบต่อวัน", "คาบสูงสุดต่อวัน", "กลุ่มเรียนสูงสุดต่อวัน", "คาบต่อวันสูงสุด")
+_K_BLOCK = ("max_block", "block", "คาบติดกันสูงสุด", "เรียนติดกันสูงสุด", "คาบติดกัน")
+_K_TEACHER_DAY = ("teacher_max_per_day", "ครูสอนสูงสุดต่อวัน", "ชั่วโมงครูสูงสุดต่อวัน")
+_NONE = ("none", "no", "ไม่จำกัด", "ไม่มี", "-", "unlimited")
+_BREAK_WORDS = re.compile(r"พัก|break|lunch", re.I)
+
+
+def settings_table(files) -> tuple[dict, str]:
+    """The optional settings table: a csv named config / setting(s) / ตั้งค่า with `key,value` rows (the same keys as the xlsx config
+    sheet). -> ({normalised key: value}, file name). Never mistaken for one of the seven tables."""
+    from .loader import _norm, read_csv_grid
+    for fname, data in files:
+        stem = re.sub(r"\.[A-Za-z0-9]+$", "", fname.replace("\\", "/").rsplit("/", 1)[-1])
+        if fname.lower().endswith(".csv") and SETTINGS_NAME.match(stem):
+            grid = [[_cellstr(c) for c in r] for r in read_csv_grid(data)]
+            kv = {_norm(r[0]): r[1].strip() for r in grid if len(r) >= 2 and r[0].strip() and r[1].strip()}
+            if kv:
+                return kv, fname
+    return {}, ""
+
+
+def _pick(kv: dict, keys) -> Optional[str]:
+    from .loader import _norm
+    for k in keys:
+        if _norm(k) in kv:
+            return kv[_norm(k)]
+    return None
+
+
+def _minutes(hhmm: str) -> Optional[int]:
+    m = re.match(r"^(\d{1,2}):(\d{2})", str(hhmm or ""))
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
 
 # canonical file -> (header names that identify it)
 SIGNATURE = {
@@ -167,14 +206,105 @@ def describe_missing(files: list[tuple[str, bytes]]) -> str:
     return "ชุดไฟล์กรรมการไม่ครบ: " + " · ".join(parts)
 
 
+def _runs(cfg):
+    """Lengths of the unbroken runs of schedulable periods in a day."""
+    cur = 0
+    for p in range(cfg.periods):
+        if cfg.is_break(p):
+            if cur:
+                yield cur
+            cur = 0
+        else:
+            cur += 1
+    if cur:
+        yield cur
+
+
+def _resolve_settings(files, cfg, rows, h, slots, fn, note) -> None:
+    """Break periods, the per-day cap of a class and the longest block: file column > settings table > documented default.
+    Two sources that disagree are said, never silently picked; an impossible value falls back to the default and says so."""
+    kv, kv_name = settings_table(files)
+    # -- breaks
+    ci = _anycol(h, ("type", "ประเภท", "kind", "break", "พัก", "หมายเหตุ", "note", "remark"))
+    pi = _col(h, "period")
+    marked = set()
+    if ci is not None and pi is not None:
+        for r in rows:
+            try:
+                if ci < len(r) and _BREAK_WORDS.search(str(r[ci])):
+                    marked.add(int(float(r[pi])))
+            except (ValueError, IndexError):
+                continue
+    raw_break = _pick(kv, _K_BREAK)
+    from_settings = sorted({int(x) for x in re.findall(r"\d+", raw_break)}) if raw_break is not None and raw_break.strip().lower() not in _NONE else ([] if raw_break is not None else None)
+    default_break = [BREAK_PERIOD] if cfg.periods >= BREAK_PERIOD else []
+    where = ""
+    if marked:
+        cfg.break_after, where = sorted(marked), f"คอลัมน์ในไฟล์ {fn}"
+        if from_settings is not None and from_settings != sorted(marked):
+            note("setting_conflict", f"คาบพักสองแหล่งไม่ตรงกัน: {fn} บอกคาบ {sorted(marked)} แต่ {kv_name} บอกคาบ {from_settings} ใช้ของ {fn}", kv_name, "fix")
+    elif from_settings is not None:
+        bad = [b for b in from_settings if not 1 <= b <= cfg.periods]
+        if bad:
+            note("setting_invalid", f"คาบพัก {bad} ใน {kv_name} อยู่นอกช่วง 1-{cfg.periods} ใช้ค่าตามเอกสารแทน: คาบ {default_break or 'ไม่มี'}", kv_name, "fix")
+            cfg.break_after, where = default_break, "ค่าตามเอกสาร"
+        else:
+            cfg.break_after, where = from_settings, f"ไฟล์ตั้งค่า {kv_name}"
+    else:
+        cfg.break_after, where = default_break, "ค่าตามเอกสาร"
+        times = {p: (_minutes(s), _minutes(e)) for _i, _d, p, s, e in slots if _minutes(s) is not None and _minutes(e) is not None}
+        if default_break and default_break[0] in times:   # the time is the evidence: the documented break must be the lunch hour
+            a, b = times[default_break[0]]
+            if not (a < LUNCH[1] and b > LUNCH[0]):
+                note("break_contradiction", f"ค่าตามเอกสารบอกว่าคาบ {default_break[0]} เป็นพัก แต่ใน {fn} คาบนี้คือ {a // 60:02d}:{a % 60:02d}–{b // 60:02d}:{b % 60:02d} "
+                                            f"ไม่ใช่ช่วงพักเที่ยง 12:00–13:00 ถ้าพักจริงคนละคาบ ให้ใส่ไฟล์ตั้งค่า (คาบพัก) หรือคอลัมน์ “ประเภท” ใน {fn}", fn, "fix")
+    shown = ", ".join(f"คาบ {b}" for b in cfg.break_after) or "ไม่มีคาบพัก"
+    note("break", f"คาบพัก: {shown} · ที่มา: {where}" + ("" if where != "ค่าตามเอกสาร" else " (ใส่ไฟล์ตั้งค่า หรือคอลัมน์ “ประเภท” ใน timeslot.csv เพื่อกำหนดเอง)"), fn)
+
+    # -- the most periods a class may study in a day
+    raw_cap = _pick(kv, _K_GROUP_MAX)
+    cap_where = "ค่าตามเอกสาร"
+    cfg.group_max_per_day = GROUP_MAX_PER_DAY
+    if raw_cap is not None:
+        if raw_cap.strip().lower() in _NONE:
+            cfg.group_max_per_day, cap_where = None, f"ไฟล์ตั้งค่า {kv_name} (ไม่จำกัด)"
+        elif (_to_int(raw_cap) or 0) >= 1:
+            cfg.group_max_per_day, cap_where = _to_int(raw_cap), f"ไฟล์ตั้งค่า {kv_name}"
+        else:
+            note("setting_invalid", f"เพดานคาบต่อวันของกลุ่ม '{raw_cap}' ใน {kv_name} ไม่ใช่จำนวนเต็มบวก ใช้ค่าตามเอกสารแทน: {GROUP_MAX_PER_DAY} คาบ", kv_name, "fix")
+    note("group_cap", "เพดานคาบต่อวันของกลุ่มเรียน: " + (f"{cfg.group_max_per_day} คาบ" if cfg.group_max_per_day else "ไม่จำกัด") + f" · ที่มา: {cap_where}"
+         + ("" if cap_where != "ค่าตามเอกสาร" else " (ใส่ในไฟล์ตั้งค่าเพื่อกำหนดเอง)"), fn)
+
+    # -- the longest block: a column of subject.csv decides per subject, this is for subjects that do not say
+    raw_blk = _pick(kv, _K_BLOCK)
+    longest = 0
+    cur = 0
+    for p in range(cfg.periods):
+        cur = 0 if cfg.is_break(p) else cur + 1
+        longest = max(longest, cur)
+    cfg.max_block, blk_where = DEFAULT_BLOCK, "นโยบายของระบบ"
+    if raw_blk is not None:
+        v = _to_int(raw_blk)
+        if v is None or v < 1:
+            note("setting_invalid", f"คาบติดกันสูงสุด '{raw_blk}' ใน {kv_name} ไม่ใช่จำนวนเต็มบวก ใช้ {DEFAULT_BLOCK} แทน", kv_name, "fix")
+        else:
+            cfg.max_block, blk_where = v, f"ไฟล์ตั้งค่า {kv_name}"
+    if longest and cfg.max_block > longest:
+        note("setting_invalid", f"คาบติดกันสูงสุด {cfg.max_block} ยาวกว่าช่วงต่อเนื่องที่ยาวที่สุดของวัน ({longest} คาบ ถูกคาบพักตัด) ใช้ {longest} แทน", kv_name or fn, "fix")
+        cfg.max_block = longest
+    return blk_where
+
+
 def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]]]:
     found = classify(files)
     if found is None:
         return None
     issues: list[Issue] = []
 
-    def note(kind, msg, file=""):
-        issues.append(Issue("fix", file, 0, msg, "", kind))
+    def note(kind, msg, file="", level="info"):
+        """level "info": what was read, what the file did not say, the document's default, a scheduling policy: shown, never counted.
+        level "fix": the file tried to say something and a value was substituted or a row dropped: counted, breaks "clean"."""
+        issues.append(Issue(level, file, 0, msg, "", kind))
 
     prob = Problem(config=Config(), source_format="official")
     cfg = prob.config
@@ -203,8 +333,7 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
     cfg.days = len(day_order)
     cfg.periods = max(p for _, _, p, *_ in slots)
     cfg.day_labels = day_order
-    cfg.break_after = [BREAK_PERIOD] if cfg.periods >= BREAK_PERIOD else []
-    cfg.group_max_per_day = GROUP_MAX_PER_DAY
+    blk_where = _resolve_settings(files, cfg, rows, h, slots, fn, note)
     first = next((s for s in slots if s[2] == 1 and s[3]), None)
     if first and re.match(r"^\d{1,2}:\d{2}", first[3]):
         cfg.start = first[3][:5]
@@ -224,9 +353,8 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
                if f"{d},{p}" not in cfg.timeslot_ids and not cfg.is_break(p)}
     cfg.blocked |= missing
     if missing:
-        note("slots_missing", f"timeslot.csv ไม่มี {len(missing)} ช่องจากตาราง {cfg.days} วัน × {cfg.periods} คาบ: ช่องเหล่านั้นถูกปิด ไม่จัดวิชาลง", fn)
-    note("grid", f"อ่านตารางคาบ: {cfg.days} วัน × {cfg.periods} คาบ เริ่ม {cfg.start} คาบละ {cfg.minutes} นาที "
-                 f"(คาบ {BREAK_PERIOD} = พัก, กลุ่มเรียนไม่เกิน {GROUP_MAX_PER_DAY} คาบ/วัน ตามเอกสาร)", fn)
+        note("slots_missing", f"timeslot.csv ไม่มี {len(missing)} ช่องจากตาราง {cfg.days} วัน × {cfg.periods} คาบ: ช่องเหล่านั้นถูกปิด ไม่จัดวิชาลง", fn, "fix")
+    note("grid", f"อ่านตารางคาบ: {cfg.days} วัน × {cfg.periods} คาบ เริ่ม {cfg.start} คาบละ {cfg.minutes} นาที (จาก {fn})", fn)
 
     # ---- teachers / rooms / groups -------------------------------------------------------------
     h, rows, fn = found["teacher"]
@@ -235,17 +363,27 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
     i_dep = _anycol(h, ("dept", "department", "แผนก"))
     i_hrs = _anycol(h, ("hours", "weekly_hours", "ชั่วโมงสอน", "ชั่วโมง"))
     i_lo, i_hi = _anycol(h, ("min_hours", "min_per_week", "ชั่วโมงขั้นต่ำ")), _anycol(h, ("max_hours", "max_per_week", "ชั่วโมงสูงสุด"))
+    i_mpd = _anycol(h, ("max_per_day", "maxperday", "ชั่วโมงสูงสุดต่อวัน", "สอนสูงสุดต่อวัน", "เพดานต่อวัน"))
+    bad_mpd = []
     i_un = _anycol(h, ("unavailable", "ไม่ว่าง", "เวลาไม่ว่าง"))   # strict: the teacher cannot come then
     i_av = _anycol(h, ("เวลาไม่สะดวก", "ไม่สะดวก"))                # inconvenient: avoided when possible (a wish), never at the price of a dropped class
     extra_t = []
-    dup_t = []
+    dup_t, first_t = [], {}
+    same = lambda row: [str(c).strip() for c in row]
     for n, r in enumerate(rows, start=2):
         tid = _cellstr(r[i_id]) if i_id is not None and i_id < len(r) else ""
         if tid and tid not in prob.teachers:
+            first_t[tid] = same(r)
             nm = _cellstr(r[i_nm]) if i_nm is not None and i_nm < len(r) else tid
             t = prob.teachers[tid] = Teacher(tid, nm or tid, cfg.usable_periods, set(), n)
             cell = lambda i: _cellstr(r[i]) if i is not None and i < len(r) else ""
             t.role, t.dept = cell(i_pos), cell(i_dep)
+            if cell(i_mpd):
+                v = _to_int(cell(i_mpd))
+                if v is None or v < 1:
+                    bad_mpd.append(f"{t.name}: '{cell(i_mpd)}'")
+                else:
+                    t.max_per_day = min(v, cfg.usable_periods)
             m = re.search(r"(\d+)\s*(?:-|–|ถึง)\s*(\d+)", cell(i_hrs))
             lo, hi = (int(m.group(1)), int(m.group(2))) if m else (_to_int(cell(i_lo)), _to_int(cell(i_hi)))
             if lo:
@@ -262,9 +400,22 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
             if t.role or t.dept or lo or hi or t.unavailable or t.avoid:
                 extra_t.append(t.name)
         elif tid:
-            dup_t.append(tid)
-    if dup_t:
-        note("dup_id", f"รหัสครูซ้ำ {len(dup_t)} แถว ใช้แถวแรก: {', '.join(sorted(set(dup_t))[:5])}", fn)
+            dup_t.append((tid, same(r) == first_t.get(tid)))
+    if dup_t:   # a repeat of the very same row loses nothing (info); a different row under the same id is dropped (a repair)
+        diff = sorted({t for t, ident in dup_t if not ident})
+        note("dup_id", (f"รหัสครูซ้ำและข้อมูลต่างกัน {len(diff)} รหัส ใช้แถวแรก ไม่ใช้แถวที่เหลือ: {', '.join(diff[:5])}" if diff else
+                        f"รหัสครูซ้ำ {len(dup_t)} แถว ข้อมูลเหมือนกันทุกช่อง นับเป็นรายการเดียว"), fn, "fix" if diff else "info")
+    cols = {"role": i_pos, "dept": i_dep, "hours": (i_hrs, i_lo, i_hi), "day": i_mpd, "times": (i_un, i_av)}
+    if cols["times"] == (None, None):
+        note("unspecified_times", "ครู: ไม่ได้ระบุเวลาไม่ว่าง/ไม่สะดวก → ถือว่าว่างทั้งสัปดาห์ · ผลต่อตาราง: ครูอาจถูกจัดสอนในเวลาที่จริง ๆ มาไม่ได้ (บอกเพิ่มทางแชทได้)", fn)
+    if cols["hours"] == (None, None, None):
+        note("unspecified_hours", "ครู: ไม่ได้ระบุชั่วโมงสอนขั้นต่ำ/สูงสุดต่อสัปดาห์ → ไม่มีเพดานและไม่มีขั้นต่ำ · ผลต่อตาราง: ภาระครูไม่ถูกจำกัด ข้อ “ครูหัวหน้า 18–24 ชม.” “ครูทุกคนอย่างน้อย 18 ชม.” ตรวจไม่ได้", fn)
+    if cols["day"] is None:
+        note("unspecified_teacher_day", "ครู: ไม่ได้ระบุชั่วโมงสอนสูงสุดต่อวัน → ไม่จำกัด · ผลต่อตาราง: ครูบางคนอาจสอนติดกันทั้งวัน", fn)
+    if cols["role"] is None and cols["dept"] is None:
+        note("unspecified_role", "ครู: ไม่ได้ระบุตำแหน่ง/แผนก → ไม่รู้ว่าใครเป็นหัวหน้าหรือแผนกไหน · ผลต่อตาราง: ข้อที่อิงตำแหน่ง/แผนก (หัวหน้า 18–24 ชม., ครูแผนกสอนทุกวัน) ใช้ไม่ได้จนกว่าจะบอก", fn)
+    if bad_mpd:
+        note("teacher_max_invalid", f"เพดานชั่วโมงสอนต่อวันที่ไม่ใช่จำนวนเต็มบวก {len(bad_mpd)} คน ({'; '.join(bad_mpd[:3])}) ใช้ไม่จำกัดแทน", fn, "fix")
     if extra_t:
         note("teacher_columns", f"อ่านข้อมูลเพิ่มของครูจากไฟล์ (ตำแหน่ง/แผนก/ชั่วโมงสอน/เวลาไม่สะดวก): {', '.join(x for x in extra_t[:4])}" + (f" และอีก {len(extra_t) - 4}" if len(extra_t) > 4 else ""), fn)
     if "room" in found:
@@ -272,10 +423,11 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
         i_id, i_nm = _col(h, "room_id"), _col(h, "room_name")
         i_rt = _anycol(h, ("type", "room_type", "ประเภท", "ชนิด", "ประเภทห้อง"))
         i_cap = next((c for c in (_col(h, k) for k in ("capacity", "room_capacity", "seats", "seat", "จำนวนที่นั่ง", "ความจุ")) if c is not None), None)
-        dup_r, with_cap = [], 0
+        dup_r, with_cap, first_r = [], 0, {}
         for n, r in enumerate(rows, start=2):
             rid = _cellstr(r[i_id]) if i_id is not None and i_id < len(r) else ""
             if rid and rid not in prob.rooms:
+                first_r[rid] = same(r)
                 nm = _cellstr(r[i_nm]) if i_nm is not None and i_nm < len(r) else rid
                 cap = _to_int(r[i_cap]) if i_cap is not None and i_cap < len(r) else None
                 with_cap += 1 if cap and cap > 0 else 0
@@ -283,13 +435,15 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
                 rt = _cellstr(r[i_rt]) if i_rt is not None and i_rt < len(r) else ""
                 prob.rooms[rid] = Room(rid, nm or rid, cap if cap and cap > 0 else 10 ** 6, rt or "ทั่วไป", n)
             elif rid:
-                dup_r.append(rid)
+                dup_r.append((rid, same(r) == first_r.get(rid)))
         if dup_r:
-            note("dup_id", f"รหัสห้องซ้ำ {len(dup_r)} แถว นับเป็นห้องเดียว: {', '.join(sorted(set(dup_r))[:5])}", fn)
+            diff = sorted({t for t, ident in dup_r if not ident})
+            note("dup_id", (f"รหัสห้องซ้ำและข้อมูลต่างกัน {len(diff)} รหัส ใช้แถวแรก: {', '.join(diff[:5])}" if diff else
+                            f"รหัสห้องซ้ำ {len(dup_r)} แถว ข้อมูลเหมือนกันทุกช่อง นับเป็นห้องเดียว"), fn, "fix" if diff else "info")
         if with_cap:
             note("rooms_capacity", f"อ่านความจุห้องจาก room.csv {with_cap}/{len(prob.rooms)} ห้อง: กลุ่มจะถูกจัดเฉพาะห้องที่จุพอ", fn)
         else:
-            note("rooms_no_capacity", "ห้องในไฟล์ไม่มีความจุและประเภท: ใช้ได้ทุกห้องกับทุกวิชา (ตรวจความจุไม่ได้)", fn)
+            note("unspecified_rooms", "ห้อง: ไม่ได้ระบุความจุและประเภท → ทุกห้องใช้แทนกันได้ จุไม่จำกัด · ผลต่อตาราง: กลุ่มใหญ่อาจถูกจัดเข้าห้องเล็ก และวิชาปฏิบัติอาจลงห้องทฤษฎี (ข้อ “วิชาคอมต้องห้องคอม” ตรวจไม่ได้)", fn)
     h, rows, fn = found["student_group"]
     i_id, i_nm, i_n = _col(h, "group_id"), _col(h, "group_name"), _col(h, "student_count")
     i_adv = next((c for c in (_col(h, k) for k in ("advisor", "advisors", "ครูที่ปรึกษา", "ที่ปรึกษา")) if c is not None), None)
@@ -308,7 +462,7 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
                 adv_ok += len(g.advisors)
                 adv_bad += [f"{g.name}: {b}" for b in bad]
     if i_adv is not None:
-        note("advisors_read", f"อ่านครูที่ปรึกษาจากคอลัมน์ advisor: จับคู่กับครูในไฟล์ได้ {adv_ok} คน" + (f" · จับคู่ไม่ได้ {len(adv_bad)}: {'; '.join(adv_bad[:3])}" if adv_bad else ""), fn)
+        note("advisors_read", f"อ่านครูที่ปรึกษาจากคอลัมน์ advisor: จับคู่กับครูในไฟล์ได้ {adv_ok} คน" + (f" · จับคู่ไม่ได้ {len(adv_bad)}: {'; '.join(adv_bad[:3])}" if adv_bad else ""), fn, "fix" if adv_bad else "info")
 
     # ---- subjects, teaching rights, registrations ----------------------------------------------
     h, rows, fn = found["subject"]
@@ -316,6 +470,8 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
     i_srt = _anycol(h, ("room_type", "room", "ห้อง", "ห้องเรียน", "ประเภทห้อง"))
     i_joint = _anycol(h, ("joint", "รวม", "เรียนรวม"))
     i_time = _anycol(h, ("time", "เวลาเรียน", "fixed_time", "เวลา"))
+    i_blk = _anycol(h, ("block", "คาบติดกัน", "เรียนติดกัน", "consecutive", "คาบต่อเนื่อง"))
+    subj_blk, bad_blk = {}, []
     subj_rt, subj_joint, subj_pin = {}, set(), {}
     subj = {}
     for r in rows:
@@ -324,6 +480,12 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
             th = _to_int(r[i_t]) if i_t is not None and i_t < len(r) else 0
             pr = _to_int(r[i_p]) if i_p is not None and i_p < len(r) else 0
             subj[sid] = (_cellstr(r[i_nm]) if i_nm is not None and i_nm < len(r) else sid, (th or 0) + (pr or 0))
+            if i_blk is not None and i_blk < len(r) and _cellstr(r[i_blk]):
+                v = _to_int(r[i_blk])
+                if v is None or v < 1:
+                    bad_blk.append(f"{sid}: '{_cellstr(r[i_blk])}'")
+                else:
+                    subj_blk[sid] = v
             rt = _cellstr(r[i_srt]) if i_srt is not None and i_srt < len(r) else ""
             if rt and rt not in ("-", "–"):
                 subj_rt[sid] = rt
@@ -370,9 +532,13 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
         # The data has no "consecutive periods" rule. Real classes are taught in blocks, so teach a subject in
         # blocks of up to 4 periods (5 -> 4+1, 6 -> 4+2, 8 -> 4+4). Measured on this format: 4-period blocks
         # fit the 4-period morning exactly and finish much earlier than an even 3+2 split (which wastes a period).
-        block = min(periods, 4)
+        block = min(periods, subj_blk.get(s, cfg.max_block))
         prob.courses[f"{g}|{s}"] = Course(f"{g}|{s}", name, g, "", periods, subj_rt.get(s, "ทั่วไป"), block, n, s, list(cands), False,
                                           pin=subj_pin.get(s), joint=("J:" + s) if s in subj_joint else "")
+    if not subj_rt and not any(r.type != "ทั่วไป" for r in prob.rooms.values()):
+        note("unspecified_room_kind", "วิชา: ไม่ได้ระบุชนิดห้องที่ต้องใช้ → ใช้ห้องไหนก็ได้ · ผลต่อตาราง: แยกห้องคอมพิวเตอร์/ทฤษฎี/สนามไม่ได้", fn)
+    if not any(g.advisors for g in prob.groups.values()):
+        note("unspecified_advisor", "กลุ่มเรียน: ไม่ได้ระบุครูที่ปรึกษา → ไม่รู้ว่าใครเป็นที่ปรึกษา · ผลต่อตาราง: เงื่อนไข “วิชาลูกเสือสอนโดยครูที่ปรึกษา” ใช้ไม่ได้จนกว่าจะบอก", found["student_group"][2])
     if subj_rt or subj_joint or subj_pin:
         note("subject_columns", "อ่านข้อมูลเพิ่มของวิชาจากไฟล์: " + " · ".join(x for x in (f"ชนิดห้อง {len(subj_rt)} วิชา" if subj_rt else "",
              f"เรียนรวม {len(subj_joint)} วิชา" if subj_joint else "", f"ล็อกเวลา {len(subj_pin)} วิชา" if subj_pin else "") if x), fn)
@@ -384,15 +550,22 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
                     c.joint = ""
     note("register_loaded", f"อ่านการลงทะเบียน {len(prob.courses)} รายการ รวม {sum(c.periods for c in prob.courses.values())} คาบ "
                             f"(จำนวนคาบของวิชา = ชั่วโมงทฤษฎี + ชั่วโมงปฏิบัติ)", fn)
-    note("block_assumed", "ไฟล์ไม่ได้บอกว่าต้องเรียนติดกันกี่คาบ: ให้เรียนติดกันครั้งละไม่เกิน 4 คาบ (เช่น 5 คาบ เป็น 4 + 1) เพราะวัดแล้วทำให้เลิกเร็วที่สุด", fn)
+    longest = max((n for n in _runs(cfg)), default=0)
+    too_long = sorted(s for s, v in subj_blk.items() if v > longest > 0)
+    if bad_blk or too_long:
+        note("block_invalid", (f"คาบติดกันที่ไม่ใช่จำนวนเต็มบวก {len(bad_blk)} วิชา ({'; '.join(bad_blk[:3])}) ใช้นโยบายของระบบแทน " if bad_blk else "")
+             + (f"วิชา {', '.join(too_long[:3])} ขอติดกันยาวกว่าช่วงต่อเนื่องที่ยาวที่สุด ({longest} คาบ) จึงแบ่งเป็นช่วงสั้นลง" if too_long else ""), fn, "fix")
+    note("block", f"ความยาวช่วงเรียน: " + (f"อ่านจากคอลัมน์ในไฟล์ {len(subj_blk)} วิชา · ที่เหลือ " if subj_blk else "") +
+         f"ติดกันครั้งละไม่เกิน {cfg.max_block} คาบ (เช่น {cfg.max_block + 1} คาบ เป็น {cfg.max_block} + 1) · ที่มา: {blk_where}"
+         + (" (ใส่ไฟล์ตั้งค่า หรือคอลัมน์ “คาบติดกัน” ใน subject.csv เพื่อกำหนดเอง)" if blk_where == "นโยบายของระบบ" and not subj_blk else ""), fn)
     if no_teacher:
         note("subject_no_teacher", f"{len(no_teacher)} วิชาไม่มีครูใน teach.csv: จัดไม่ได้ (ห้ามให้ครูนอกรายการสอน) "
-                                   f"ตัวอย่าง {', '.join(sorted(no_teacher)[:3])}", fn)
+                                   f"ตัวอย่าง {', '.join(sorted(no_teacher)[:3])}", fn, "fix")
     if no_periods:
         note("subject_no_periods", f"{len(no_periods)} วิชามี theory+practice = 0 หรือไม่พบใน subject.csv: ข้ามไป "
-                                   f"({', '.join(sorted(no_periods)[:3])})", fn)
+                                   f"({', '.join(sorted(no_periods)[:3])})", fn, "fix")
     if unknown_group:
-        note("group_unknown", f"{len(unknown_group)} กลุ่มที่ลงทะเบียนแต่ไม่อยู่ใน student_group.csv: ข้ามแถวเหล่านั้น ไม่สร้างกลุ่มให้เอง ({', '.join(sorted(unknown_group)[:3])})", fn)
+        note("group_unknown", f"{len(unknown_group)} กลุ่มที่ลงทะเบียนแต่ไม่อยู่ใน student_group.csv: ข้ามแถวเหล่านั้น ไม่สร้างกลุ่มให้เอง ({', '.join(sorted(unknown_group)[:3])})", fn, "fix")
     if not prob.rooms:
         prob.notes.append("ไม่มี room.csv: ระบบสร้างห้องให้อัตโนมัติ")
     return prob, issues

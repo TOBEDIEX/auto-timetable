@@ -65,6 +65,11 @@ def match_teachers(prob: Problem, text: str) -> tuple[list[str], list[str]]:
         part = part.strip()
         if not part:
             continue
+        by_id = next((t for t in prob.teachers.values() if t.id.lower() == part.lower()), None)   # the column may hold teacher ids (T01)
+        if by_id is not None:
+            if by_id.id not in ids:
+                ids.append(by_id.id)
+            continue
         first = re.sub(_TITLES, "", part).split()
         key = _fz(first[0]) if first else ""
         if not key:

@@ -736,6 +736,13 @@ async function loadPrep() {
   const bw = $("#blockwarn");
   bw.hidden = !errs.length || !!(d.gate && d.gate.stop);   // a stop has its own red bar at the top
   bw.innerHTML = errs.length ? `<b>พบ ${errs.length} ปัญหาที่ทำให้จัดตารางไม่ครบ</b><small>${esc(errs[0].file)} ${esc(errs[0].message)} · ดูรายละเอียดที่ขั้นที่ 2 ถ้ากด เริ่มจัดตาราง ระบบจะถามยืนยันอีกครั้ง</small>` : "";
+  $("#chk_clean").innerHTML = d.clean ? '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ไฟล์ครบและถูกต้อง ผ่านอัตโนมัติ</b></div><small>ไม่มีค่าไหนที่ระบบต้องเดา แก้ หรือสมมติแทน กดถัดไปได้เลย รายการที่ระบบอ่านและค่ามาตรฐานที่ใช้ดูได้ด้านล่าง</small></div>' : "";
+  const info = (d.fixes && d.fixes.info) || [];
+  const used = info.filter((x) => !String(x.kind).startsWith("unspecified")), unspec = info.filter((x) => String(x.kind).startsWith("unspecified"));
+  const li = (x) => `<li>${esc(x.message)}</li>`;
+  $("#chk_info").innerHTML = info.length ? `<details class="infobox"><summary>สิ่งที่ระบบอ่านและค่ามาตรฐานที่ใช้ (${used.length}) · ที่ไฟล์ไม่ได้ระบุ (${unspec.length}) <small class="muted">ข้อมูลเฉย ๆ ไม่ใช่ปัญหา</small></summary>`
+    + (used.length ? `<h5>ที่ระบบอ่านและใช้ค่าอะไร</h5><ul>${used.map(li).join("")}</ul>` : "")
+    + (unspec.length ? `<h5>ที่ไฟล์ไม่ได้ระบุ ระบบจึงถือว่าไม่มีข้อจำกัด และผลที่ตามมา</h5><ul>${unspec.map(li).join("")}</ul>` : "") + "</details>" : "";
   const fx = d.fixes && d.fixes.total ? d.fixes : null;
   if (fx) { const x = fixesHtml(fx); $("#chk_fixes").innerHTML = `<h4 class="fxhead">ระบบทำอะไรกับไฟล์ของคุณบ้าง <span class="fxchips">${x.chips}</span></h4>${x.body}`; } else $("#chk_fixes").innerHTML = "";
   const c = d.merge.counts;

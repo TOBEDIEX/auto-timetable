@@ -377,6 +377,17 @@ def _blocking() -> list:
     return [i for i in g["items"] if i["tier"] in ("serious", "fatal") and i.get("level") != "info"]
 
 
+def _is_clean() -> bool:
+    """A clean pass: nothing was repaired or substituted, no file is broken, nothing in the cross-file checks needs a look.
+    What was read / not specified / defaulted (info) does not count: that is how the format works, not a problem."""
+    if S.problem is None:
+        return False
+    g = _gate()
+    return bool(S.fix_log.get("total", 0) == 0 and not S.problem.skipped and g["tier"] == "ok"
+                and all(e.get("status") == "ok" and all(filecheck.BENIGN in n for n in e.get("notes") or []) for e in S.file_report)
+                and not any(f.get("level") in ("error", "warn") for f in S.findings))
+
+
 def _refuse_if_stopped(what: str, removing: bool = False) -> None:
     """A fatal problem in the files stops generating, adding / removing conditions and moving blocks (423). Fixing the files stays open."""
     g = _gate()
@@ -456,7 +467,9 @@ def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = Fal
 
 # ---------------------------------------------------------------- one-step flow (drop a file -> timetable)
 def _fix_groups(issues: list) -> dict:
+    """The repairs and substitutions (counted: 0 = a clean pass) and, apart, what was read / not specified / defaulted (info, never counted)."""
     groups: dict = {}
+    info = [{"kind": i.kind, "file": i.file, "message": i.message} for i in issues if i.level == "info"]
     for i in issues:
         if i.level not in ("fix", "warn"):
             continue
@@ -464,7 +477,7 @@ def _fix_groups(issues: list) -> dict:
         g["count"] += 1
         if len(g["examples"]) < 3:
             g["examples"].append(i.message)
-    return {"total": sum(g["count"] for g in groups.values()), "groups": list(groups.values())}
+    return {"total": sum(g["count"] for g in groups.values()), "groups": list(groups.values()), "info": info}
 
 
 def _job_choice(method: str, quality: str) -> tuple[str, str]:
@@ -500,9 +513,10 @@ def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", qual
     save_state()
     # start=False: the data is loaded and the admin may add conditions first; the timetable is generated on request
     gate = _gate()
+    clean = _is_clean()
     needs_ack = bool(start and not ack and not gate["stop"] and _blocking())   # the same rules as /api/generate, for an import that starts straight away
     job_id = _start_job(method, 42, auto_time_limit(prob, quality), False, replace=True, quick=(quality == "fast")) if (start and not needs_ack and not gate["stop"]) else None
-    return {"job_id": job_id, "needs_ack": needs_ack, "stopped": bool(gate["stop"]), "gate": gate, "summary": prob.summary(), "fixes": S.fix_log, "files": S.file_report,
+    return {"job_id": job_id, "needs_ack": needs_ack, "stopped": bool(gate["stop"]), "gate": gate, "clean": clean, "summary": prob.summary(), "fixes": S.fix_log, "files": S.file_report,
             "findings": S.findings, "merge": filecheck.merge_summary(prob, S.file_report)}
 
 
@@ -640,7 +654,7 @@ async def prep(_: dict = Depends(admin)):
         i = e.get("idx")
         e["editable"] = bool(i is not None and 0 <= i < len(S.sources) and S.sources[i][0] == e["file"].split(" › ")[0]
                              and sources.editable(S.sources[i][0]))
-    return {"files": S.file_report, "gate": _gate(), "findings": S.findings or filecheck.feasibility(S.problem),
+    return {"files": S.file_report, "gate": _gate(), "clean": _is_clean(), "findings": S.findings or filecheck.feasibility(S.problem),
             "merge": filecheck.merge_summary(S.problem, S.file_report), "fixes": S.fix_log,
             "summary": S.problem.summary()}
 

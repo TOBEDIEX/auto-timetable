@@ -41,6 +41,9 @@ def _entry(name, kind, rows, status="ok", notes=None, size=0, preview=None, note
             "note_rows": (note_rows or [])[:len(notes)] + [None] * max(0, len(notes) - len(note_rows or []))}
 
 
+BENIGN = "ไม่มีผลต่อข้อมูล"   # a note that says it changes nothing (a row repeated exactly): shown, but it does not break a clean pass
+
+
 def _vals(r, skip=1, k=4) -> str:
     cell = lambda v: str(v or "").strip()[:24]
     return " | ".join(cell(c) for c in r[skip:skip + k] if cell(c)) or "ไม่มีข้อมูลอื่น"
@@ -85,6 +88,9 @@ def _check_one(fname: str, data: bytes) -> list[dict]:
     size = len(data)
     try:
         if low.endswith(".csv") or low.endswith(".txt") or low.endswith(".tsv"):
+            if official.settings_table([(fname, data)])[0]:
+                out.append(_entry(fname, "ไฟล์ตั้งค่า (คาบพัก/เพดานคาบต่อวัน/คาบติดกัน)", len(official.settings_table([(fname, data)])[0]), "ok", [], size))
+                return out
             headers, rows = official._read_csv(data)
             hs = set(headers)
             best, score = None, 0

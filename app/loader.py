@@ -550,7 +550,7 @@ def auto_load(files: list[tuple[str, bytes]]):
         from .assign import assign_teachers
         st = assign_teachers(prob, seed=0)
         if st["free"]:
-            issues.append(Issue("fix", "teach.csv", 0,
+            issues.append(Issue("info", "teach.csv", 0,   # a decision the system makes (several teachers may teach it), not a repair
                                 f"เลือกครูให้ {st['assigned']}/{st['free']} รายวิชาจาก teach.csv ครูที่แน่นที่สุดใช้เวลาว่างไป {st['max_util']}%",
                                 "", "teacher_assigned"))
         return prob, issues
@@ -574,7 +574,7 @@ def auto_load(files: list[tuple[str, bytes]]):
         from .assign import assign_teachers
         st = assign_teachers(prob, seed=0)
         if st["free"]:
-            issues.append(Issue("fix", "ครูที่สอนได้", 0,
+            issues.append(Issue("info", "ครูที่สอนได้", 0,
                                 f"เลือกครูให้ {st['assigned']}/{st['free']} รายวิชา ภาระสูงสุด {st['max_util']}% ของเพดาน"
                                 + (f" · เกินเพดาน {st['overloaded']} จุด" if st["overloaded"] else ""), "", "teacher_assigned"))
         return prob, [i for i in read_issues if i.kind == "unreadable_file"] + issues
@@ -622,6 +622,14 @@ def _config_from_rows(rows) -> Config:
         cfg.start = str(kv["start"])[:5]
     if _to_int(kv.get("minutes")):
         cfg.minutes = _to_int(kv["minutes"])
+    for key in ("group_max_per_day", "เพดานคาบต่อวัน", "คาบสูงสุดต่อวัน"):   # the same keys as the competition's settings table
+        if _to_int(kv.get(key)) and _to_int(kv[key]) >= 1:
+            cfg.group_max_per_day = _to_int(kv[key])
+            break
+    for key in ("max_block", "คาบติดกันสูงสุด", "เรียนติดกันสูงสุด"):
+        if _to_int(kv.get(key)) and _to_int(kv[key]) >= 1:
+            cfg.max_block = _to_int(kv[key])
+            break
     return cfg
 
 

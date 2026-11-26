@@ -13,7 +13,17 @@ from ..model import Placement, Problem, Unit
 DEFAULT_WEIGHTS = {"group_gaps": 7, "teacher_gaps": 3, "spread": 5, "late": 2,
                    "group_balance": 0, "teacher_balance": 0, "long_run": 1}
 RUN_LIMIT = 3  # more than this many back-to-back periods for a group counts as a long run
-LATE_FROM = 8  # 0-based period index: period 9 (16:00) onwards counts as "late"
+LATE_MINUTES = 16 * 60  # a period that starts at 16:00 or later counts as "late" (the later, the worse)
+
+
+def late_from(cfg) -> int:
+    """0-based index of the first late period for THIS grid (the first one starting at 16:00 or later; none = nothing is late).
+    It used to be the constant 8, right only for a 08:00 start with 60-minute periods."""
+    for p in range(cfg.periods):
+        h, m = (int(x) for x in cfg.time_of(p).split(":")[:2])
+        if h * 60 + m >= LATE_MINUTES:
+            return p
+    return cfg.periods
 BIG = 10_000  # reward per placed period; far above any soft cost
 
 
@@ -76,14 +86,15 @@ def soft_cost(prob: Problem, placements: list[Placement], weights: Optional[dict
     t_occ = defaultdict(set)
     course_day = defaultdict(int)
     late = 0
+    lf = late_from(cfg)
     for pl in placements:
         c = prob.courses[pl.course_id]
         course_day[(c.id, pl.day)] += 1
         for (d, p) in pl.slots():
             g_occ[(c.group_id, d)].add(cfg.rank(p))   # rank: a break between two classes is not a gap
             t_occ[(c.teacher_id, d)].add(cfg.rank(p))
-            if p >= LATE_FROM:
-                late += p - LATE_FROM + 1  # the later, the worse: 16-17h costs 1, 17-18h costs 2, ... 19-20h costs 4
+            if p >= lf:
+                late += p - lf + 1  # the later, the worse: 16-17h costs 1, 17-18h costs 2, ... 19-20h costs 4
 
     def runs_extra(occ_map):
         total = 0

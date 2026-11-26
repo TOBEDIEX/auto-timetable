@@ -14,8 +14,9 @@ def forced_late_group_days(prob: Problem) -> int:
     *have* to be used. Each such room-period is a different group, so it is at least that
     many late group-days. Ignores everything else, so it is a true lower bound.
     """
-    from .solvers.common import LATE_FROM
+    from .solvers.common import late_from
     cfg = prob.config
+    LATE_FROM = late_from(cfg)
     late_periods = [p for p in range(LATE_FROM, cfg.periods) if not cfg.is_break(p)]
     if not late_periods:
         return 0
@@ -86,7 +87,8 @@ def compute_metrics(prob: Problem, placements: list[Placement], weights=None) ->
                          "avg_per_day": round(n / days, 1) if days else 0})
     placed = sum(pl.length for pl in placements)
     demand = sum(c.periods for c in prob.courses.values())
-    from .solvers.common import LATE_FROM
+    from .solvers.common import late_from
+    LATE_FROM = late_from(prob.config)
     late_gd = {(prob.courses[pl.course_id].group_id, pl.day) for pl in placements if pl.start + pl.length > LATE_FROM}
     group_days = {(prob.courses[pl.course_id].group_id, pl.day) for pl in placements}
     latest = max((pl.start + pl.length for pl in placements), default=0)

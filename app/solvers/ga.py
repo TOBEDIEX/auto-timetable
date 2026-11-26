@@ -12,7 +12,7 @@ from collections import defaultdict
 from typing import Optional
 
 from ..model import Placement, Problem
-from .common import DEFAULT_WEIGHTS, LATE_FROM, SolveResult, build_options
+from .common import DEFAULT_WEIGHTS, SolveResult, build_options, late_from
 from .greedy import solve_greedy
 
 HARD = 1000
@@ -24,6 +24,7 @@ def solve_ga(prob: Problem, seed: int = 0, time_limit: float = 15.0, weights: Op
     w = {**DEFAULT_WEIGHTS, **(weights or {})}
     rng = random.Random(seed)
     units = prob.units()
+    LATE_FROM = late_from(prob.config)
     opts = build_options(prob, units)
     placeable = [u for u in units if opts[u.uid]]
     unplaceable = [u.uid for u in units if not opts[u.uid]]

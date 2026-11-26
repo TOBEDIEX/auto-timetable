@@ -26,7 +26,7 @@ from typing import Optional
 from ortools.sat.python import cp_model
 
 from ..model import Placement, Problem
-from .common import BIG, DEFAULT_WEIGHTS, LATE_FROM, RUN_LIMIT, SolveResult, build_options
+from .common import BIG, DEFAULT_WEIGHTS, RUN_LIMIT, SolveResult, build_options, late_from
 
 
 class Fixed:
@@ -252,6 +252,7 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
     late_terms = []
     keep_vars = []
     avoid_terms = []
+    lf = late_from(cfg)
     late_gd = defaultdict(list)   # (group, day) -> blocks reaching the wished end of day
     for u in units:
         o = opts[u.uid]
@@ -283,7 +284,7 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
                 late_gd[(c.group_id, d)].append(v)
             if soft:
                 cday[(c.id, d)].append(v)
-                n_late = sum(max(0, s + i - LATE_FROM + 1) for i in range(u.length))
+                n_late = sum(max(0, s + i - lf + 1) for i in range(u.length))
                 if n_late:
                     late_terms.append(n_late * v)
         m.add_at_most_one(vs)
