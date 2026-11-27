@@ -663,8 +663,8 @@ details.why{white-space:normal}
 fieldset.cname input{width:100%;font-size:17px}fieldset.cname small{display:block;margin-top:6px}
 .req{font-style:normal;font-size:13px;color:var(--bad);margin-left:6px}
 .btn.danger{border-color:var(--bad);color:var(--bad)}.btn.danger:hover{background:var(--bad-soft);border-color:var(--bad)}
-dialog#dupdlg,dialog#simdlg,dialog#cfdlg,dialog#deldlg{border:1px solid var(--line);border-radius:var(--r-md);background:var(--paper);color:var(--ink);padding:0;max-width:min(560px,calc(100vw - 32px));width:100%}
-dialog#dupdlg::backdrop,dialog#simdlg::backdrop,dialog#cfdlg::backdrop,dialog#deldlg::backdrop{background:rgba(0,0,0,.45)}
+dialog#dupdlg,dialog#simdlg,dialog#cfdlg,dialog#deldlg,dialog#rndlg{border:1px solid var(--line);border-radius:var(--r-md);background:var(--paper);color:var(--ink);padding:0;max-width:min(560px,calc(100vw - 32px));width:100%}
+dialog#dupdlg::backdrop,dialog#simdlg::backdrop,dialog#cfdlg::backdrop,dialog#deldlg::backdrop,dialog#rndlg::backdrop{background:rgba(0,0,0,.45)}
 .dupbox{padding:22px 24px}.dupbox h3{margin:0 0 10px;font:600 21px/1.35 var(--display)}
 .dup-info{margin:0 0 12px;overflow-wrap:anywhere}.dup-warn{margin:0 0 16px;padding:10px 14px;border-left:3px solid var(--bad);background:var(--bad-soft);border-radius:0 var(--r-sm) var(--r-sm) 0;font-size:15px}
 .dup-actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end}

@@ -1113,6 +1113,22 @@ async def colleges_files(cid: int, _: dict = Depends(admin)):
     return Response(buf.getvalue(), media_type="application/zip", headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"})
 
 
+@app.put("/api/colleges/{cid}")
+async def colleges_rename(cid: int, request: Request, _: dict = Depends(admin)):
+    """Change a college's name (the form header follows it unless the admin typed another). A name another college has is refused."""
+    if store.get(cid) is None:
+        raise HTTPException(404, "ไม่พบวิทยาลัยนี้")
+    body = await request.json()
+    try:
+        store.rename(cid, str(body.get("name", "")))
+    except store.StoreError as e:
+        raise HTTPException(422, str(e))
+    ws = _load_workspace(cid)
+    if ws is not None:
+        ws.college_name = store.get(cid)["name"]
+    return {"id": cid, "name": store.get(cid)["name"]}
+
+
 @app.delete("/api/colleges/{cid}")
 async def colleges_delete(cid: int, request: Request, _: dict = Depends(admin)):
     """Really deletes a college (data, files, timetable). The caller must send its exact name, so a stray click or a stale page cannot do it."""

@@ -179,3 +179,36 @@ def test_download_originals_and_delete_needs_the_exact_name():
     teacher.post("/api/login", json={"username": "teacher", "password": "teacher1234"})
     assert teacher.request("DELETE", f"/api/colleges/{cb}", json={"confirm_name": store.get(cb)["name"]}).status_code == 403
     assert store.get(cb) is not None
+
+
+def test_rename_refuses_a_name_another_college_has():
+    c = _admin()
+    a, b = _load(c, "small"), _load(_admin(), "small")
+    assert c.put(f"/api/colleges/{a}", json={"name": "วิทยาลัยชื่อใหม่ ก"}).json()["name"] == "วิทยาลัยชื่อใหม่ ก"
+    assert M._load_workspace(a).college_name == "วิทยาลัยชื่อใหม่ ก"
+    assert _admin().put(f"/api/colleges/{b}", json={"name": "วิทยาลัยชื่อใหม่ก"}).status_code == 422   # same name once spaces are ignored
+    assert c.put(f"/api/colleges/{a}", json={"name": "  "}).status_code == 422
+
+
+def test_old_single_project_files_migrate_into_a_college(tmp_path, monkeypatch):
+    """The layout the previous version left in data/: state.json + sources/. (Also checked once by hand against a data folder written by that version.)"""
+    import json
+    from app import sources
+    c = _admin()
+    src = M._load_workspace(_load(c, "small"))
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    (legacy / "state.json").write_text(json.dumps(M._doc_of(src)))
+    sources.save(legacy / "sources", src.sources, src.edited)
+    store.init(tmp_path / "m.db")
+    monkeypatch.setattr(M, "STATE_FILE", legacy / "state.json")
+    monkeypatch.setattr(M, "SOURCE_DIR", legacy / "sources")
+    try:
+        M._migrate_legacy()
+        M._migrate_legacy()                                   # a second start changes nothing
+        cs = store.list_colleges()
+        assert [x["name"] for x in cs] == ["ข้อมูลเดิม"] and cs[0]["summary"]["groups"] == 6
+        assert not (legacy / "state.json").exists() and (legacy / "state.json.migrated").exists()
+        assert len(store.load_sources(cs[0]["id"])[0]) == len(src.sources)
+    finally:
+        store.init(os.path.join(os.environ["TT_DATA_DIR"], "timetable.db"))

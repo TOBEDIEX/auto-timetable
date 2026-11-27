@@ -201,7 +201,7 @@ function renderColleges(bound) {
       <div class="cmeta">${on ? '<span class="pill">เปิดอยู่</span>' : ""}${status}</div>
       <div class="cstat"><span>${s.groups ?? 0} กลุ่มเรียน</span><span>${s.courses ?? 0} รายวิชา</span><span>${s.teachers ?? 0} ครู</span><span>${s.rooms ?? 0} ห้อง</span></div>
       <small>อัปเดตล่าสุด ${esc(thDate(c.updated))}</small>
-      <div class="cact">${on ? `<a class="btn primary sm" href="#schedule">${s.has_schedule ? "เปิดตาราง" : "ไปจัดตาราง"}</a>` : `<button class="btn primary sm" type="button" data-open="${c.id}">เปิด</button>`}${me && me.role === "admin" ? `<button class="btn sm" type="button" data-add="${c.id}">เพิ่มข้อมูล</button><a class="btn sm" href="/api/colleges/${c.id}/files" download>ไฟล์ต้นฉบับ</a><button class="btn sm danger" type="button" data-del="${c.id}">ลบ</button>` : ""}</div></article>`;
+      <div class="cact">${on ? `<a class="btn primary sm" href="#schedule">${s.has_schedule ? "เปิดตาราง" : "ไปจัดตาราง"}</a>` : `<button class="btn primary sm" type="button" data-open="${c.id}">เปิด</button>`}${me && me.role === "admin" ? `<button class="btn sm" type="button" data-add="${c.id}">เพิ่มข้อมูล</button><button class="btn sm" type="button" data-rn="${c.id}">เปลี่ยนชื่อ</button><a class="btn sm" href="/api/colleges/${c.id}/files" download>ไฟล์ต้นฉบับ</a><button class="btn sm danger" type="button" data-del="${c.id}">ลบ</button>` : ""}</div></article>`;
   }).join("");
   $$("#collist [data-open]").forEach((b) => b.addEventListener("click", () => openCollege(Number(b.dataset.open))));
   $$("#collist [data-add]").forEach((b) => b.addEventListener("click", () => {   // the name is filled in; the asking happens when the files are chosen
@@ -209,12 +209,21 @@ function renderColleges(bound) {
     $("#cname").value = c.name; $("#cname").dataset.typed = "1"; $("#setup").scrollIntoView({ behavior: "smooth", block: "center" });
     toast(`เลือกไฟล์ที่ต้องการเพิ่มใน “${c.name}” ได้เลย แล้วเลือก “เพิ่มข้อมูล”`, 7000);
   }));
+  $$("#collist [data-rn]").forEach((b) => b.addEventListener("click", () => {
+    const c = COLL.find((x) => x.id === Number(b.dataset.rn)); if (!c) return;
+    $("#rn_name").value = c.name; $("#rn_go").dataset.id = c.id; $("#rndlg").showModal(); $("#rn_name").select();
+  }));
   $$("#collist [data-del]").forEach((b) => b.addEventListener("click", () => askDelete(COLL.find((x) => x.id === Number(b.dataset.del)))));
 }
 async function openCollege(id) {
   try { await api(`/api/colleges/${id}/open`, { method: "POST" }); } catch (e) { toast(e.message, 6000); return; }
   setCollege(id); location.hash = "#overview"; location.reload();   // every panel starts clean for the college that was opened
 }
+$("#rn_cancel").addEventListener("click", () => $("#rndlg").close());
+$("#rn_go").addEventListener("click", async () => {
+  try { await api(`/api/colleges/${$("#rn_go").dataset.id}`, { method: "PUT", json: { name: $("#rn_name").value } }); } catch (e) { toast(e.message, 6000); return; }
+  $("#rndlg").close(); const box = $("#cname"); if (!box.dataset.typed) box.value = ""; toast("เปลี่ยนชื่อแล้ว", 3500); loadColleges();
+});
 function askDelete(c) {
   if (!c) return;
   $("#del_name").textContent = c.name; $("#del_dl").href = `/api/colleges/${c.id}/files`; $("#del_confirm").value = ""; $("#del_go").disabled = true;
@@ -254,6 +263,7 @@ async function resolveCollege(allowAppend = true) {
     if (pick === "same") { target = COLL.find((c) => c.id === s.id) || { id: s.id, name: s.name, summary: {}, updated: 0 }; box.value = target.name; }
   }
   if (!target) return { newName: name };
+  if (!(target.summary || {}).groups) return { college: target.id };   // a college still waiting for the rest of its files (an incomplete set was sent first): nothing to lose, no question
   const s = target.summary || {};
   $("#dup_info").textContent = `“${target.name}” มีข้อมูลอยู่แล้ว: ${s.groups ?? 0} กลุ่มเรียน ${s.courses ?? 0} รายวิชา ${s.teachers ?? 0} ครู${s.has_schedule ? " และมีตารางแล้ว" : ""} (อัปเดตล่าสุด ${target.updated ? thDate(target.updated) : "-"})`;
   $("#dup_append").hidden = !allowAppend; $("#dup_note").hidden = !allowAppend; $("#dup_dl").href = `/api/colleges/${target.id}/files`;

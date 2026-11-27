@@ -52,6 +52,21 @@ const { chromium, devices } = require('playwright');
   await p.fill('#del_confirm', B); ok('right name unlocks', !(await p.$eval('#del_go', e => e.disabled)));
   await p.click('#del_go'); await p.waitForTimeout(1500);
   const left = await list(); ok('B deleted, A still there', left.length === 1 && left[0][0] === A);
+  // an incomplete set first, then only the missing file under the same name: no "data will be lost" question (nothing exists yet)
+  const fs = require('fs'), cp = require('child_process'), dir = '/tmp/ui_home_partial';
+  cp.execSync(`rm -rf ${dir} && mkdir -p ${dir}/a ${dir}/b && ${process.env.TT_PY || 'python3'} -c "
+import sys; sys.path.insert(0,'${process.cwd()}')
+from app import official
+for n, d in official.sample_files():
+    open('${dir}/' + ('b' if n == 'register.csv' else 'a') + '/' + n, 'wb').write(d)"`);
+  const C = 'วิทยาลัยส่งไฟล์ทีละส่วน';
+  await p.goto(base + '/#overview'); await p.reload(); await p.waitForSelector('#collist .ccard');
+  await p.fill('#cname', C); await p.setInputFiles('#files', fs.readdirSync(dir + '/a').map(f => dir + '/a/' + f)); await p.waitForFunction(() => /ขาด|register/.test(document.querySelector('#toast').textContent), null, { timeout: 20000 });
+  ok('incomplete set: told what is missing', true);
+  await p.waitForTimeout(500); await p.goto(base + '/#overview'); await p.reload(); await p.waitForSelector('#collist .ccard'); await p.waitForTimeout(500);
+  await p.fill('#cname', C); await p.setInputFiles('#files', fs.readdirSync(dir + '/b').map(f => dir + '/b/' + f));
+  await p.waitForSelector('#sec-prep-check:not([hidden])', { timeout: 30000 });
+  ok('the missing file completes it, no replace question', !(await p.$eval('#dupdlg', e => e.open)) && (await list()).some(r => r[0] === C && r[1] > 0));
   console.log('errors:', errs);
   await b.close();
 })();
