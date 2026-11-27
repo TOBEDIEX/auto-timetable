@@ -1,5 +1,5 @@
 // Browser check of the home page: college name is required, each college is kept, can be reopened, and a repeated name asks first.
-//   TT_DATA_DIR=/tmp/fd uvicorn app.main:app --port 8037 ; TT_URL=http://127.0.0.1:8037 node tools/ui_smoke_home.js [screenshot-prefix]
+//   (needs an EMPTY data folder: it counts colleges)  TT_DATA_DIR=/tmp/fd uvicorn app.main:app --port 8037 ; TT_URL=http://127.0.0.1:8037 node tools/ui_smoke_home.js [screenshot-prefix]
 const { chromium, devices } = require('playwright');
 (async () => {
   const base = process.env.TT_URL || 'http://127.0.0.1:8000', out = process.argv[2] || '/tmp/ui_home';
