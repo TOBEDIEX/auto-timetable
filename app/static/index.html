@@ -91,9 +91,23 @@
       </div>
     </div>
   </dialog>
+  <dialog id="setdlg" aria-labelledby="sd_title">
+    <form method="dialog" class="mdbox" id="sd_form">
+      <h3 id="sd_title">ค่าของตารางเวลา <span class="opt">ไม่บังคับ</span></h3>
+      <p class="muted" style="margin:0 0 10px">หากไม่ตั้งค่า ระบบใช้ค่ามาตรฐานตามเอกสาร เมื่อบันทึก ระบบจะอ่านไฟล์ทั้งหมดใหม่ เงื่อนไขและตารางสอนที่มีอยู่จะถูกล้าง</p>
+      <div class="sdrow"><label for="sd_break_mode"><b>คาบพัก</b></label><select id="sd_break_mode"><option value="default">ใช้ค่ามาตรฐาน</option><option value="custom">กำหนดเอง</option><option value="none">ไม่มีคาบพัก</option></select>
+        <input id="sd_break" type="text" inputmode="numeric" placeholder="เช่น 5 หรือ 5,6" aria-label="เลขคาบพัก"></div>
+      <div class="sdrow"><label for="sd_cap_mode"><b>จำนวนคาบสูงสุดต่อวันของกลุ่มเรียน</b></label><select id="sd_cap_mode"><option value="default">ใช้ค่ามาตรฐาน</option><option value="custom">กำหนดเอง</option><option value="none">ไม่จำกัด</option></select>
+        <input id="sd_cap" type="number" min="1" placeholder="เช่น 8" aria-label="จำนวนคาบสูงสุดต่อวัน"></div>
+      <div class="sdrow"><label for="sd_block_mode"><b>จำนวนคาบติดกันสูงสุดของหนึ่งช่วงเรียน</b></label><select id="sd_block_mode"><option value="default">ใช้ค่ามาตรฐาน</option><option value="custom">กำหนดเอง</option></select>
+        <input id="sd_block" type="number" min="1" placeholder="เช่น 3" aria-label="จำนวนคาบติดกันสูงสุด"></div>
+      <p class="muted" id="sd_note" style="margin:8px 0 0"></p>
+      <div class="row" style="margin-top:14px"><button class="btn primary" type="button" id="sd_save">บันทึกและอ่านไฟล์ใหม่</button><button class="btn" type="button" id="sd_close">ยกเลิก</button></div>
+    </form>
+  </dialog>
   <dialog id="metadlg" aria-labelledby="md_title">
     <form method="dialog" class="mdbox" id="md_form">
-      <h3 id="md_title">หัวกระดาษของตารางที่พิมพ์ (ฟอร์มวิทยาลัย)</h3>
+      <h3 id="md_title">หัวกระดาษของตารางที่พิมพ์ (ฟอร์มวิทยาลัย) <span class="opt">ไม่บังคับ</span></h3>
       <p class="muted" style="margin:0 0 10px">กรอกครั้งเดียว ใช้กับ PDF ทุกใบ ช่องที่เว้นว่างจะพิมพ์ว่างให้เขียนมือ ระบบจะไม่กำหนดค่าแทน</p>
       <div class="mdgrid" id="md_fields"></div>
       <div class="mdlogo"><label>ตราสถานศึกษา (PNG/JPG ไม่เกิน 1 MB) <input type="file" id="md_logo" accept="image/png,image/jpeg"></label> <button type="button" class="btn sm out" id="md_logo_del">ลบตรา</button> <span class="muted" id="md_logo_state"></span></div>
@@ -231,6 +245,7 @@
             <div class="tests" id="merge_counts"></div>
             <p class="muted" id="merge_note" style="margin:14px 0 0"></p>
             <div id="merge_findings" style="margin-top:14px"></div>
+            <section class="optcard" id="opt_card" aria-labelledby="opt_title"></section>
             <div class="row" style="margin-top:18px"><button class="btn lg" type="button" data-back>◀ ย้อนกลับ</button><button class="btn primary lg" type="button" data-next>ถัดไป: ใส่เงื่อนไข ▶</button></div>
           </section>
         </div>
@@ -250,7 +265,7 @@
               <div class="menu-pop">
                 <a id="xpdf" href="#">PDF ของตารางที่เปิดอยู่</a>
                 <a id="xpdfall" href="#">PDF ทั้งหมด</a>
-                <button id="metabtn" type="button" class="admin-only">ตั้งค่าหัวกระดาษของ PDF (ชื่อวิทยาลัย ภาคเรียน ผู้ลงนาม)</button>
+                <button id="metabtn" type="button" class="admin-only">ตั้งค่าหัวกระดาษของตารางพิมพ์ (ชื่อวิทยาลัย ภาคเรียน ผู้ลงนาม)</button>
                 <a id="xxlsx" href="#">Excel ฟอร์มวิทยาลัย ของที่เปิดอยู่</a>
                 <a id="xxlsxall" href="#">Excel ฟอร์มวิทยาลัย ทั้งหมด (1 ชีตต่อ 1 รายการ)</a>
                 <a href="/api/export/xlsx">Excel (ตารางรวมทุกรายการ)</a>

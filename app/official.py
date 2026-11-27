@@ -305,6 +305,7 @@ def _resolve_settings(files, cfg, rows, h, slots, fn, note) -> None:
     if longest and cfg.max_block > longest:
         note("setting_invalid", f"คาบติดกันสูงสุด {cfg.max_block} ยาวกว่าช่วงต่อเนื่องที่ยาวที่สุดของวัน ({longest} คาบ ถูกคาบพักตัด) ใช้ {longest} แทน", kv_name or fn, "fix")
         cfg.max_block = longest
+    cfg.sources = {"break": where, "cap": cap_where, "block": blk_where}
     return blk_where
 
 

@@ -636,6 +636,107 @@ async def file_edit(idx: int, request: Request, _: dict = Depends(admin)):
     return {**out, "edited_file": name}
 
 
+def _grid_settings() -> dict:
+    """The grid values now in force and where each came from (shown on the optional-settings card). Only a competition-format data set
+    reads a settings table, so only there can they be changed from the page."""
+    p = S.problem
+    cfg = p.config
+    longest = max(official._runs(cfg), default=0)
+    src = cfg.sources or {}
+    return {"editable": bool(p.source_format == "official" and S.sources), "break": [b for b in cfg.break_after], "cap": cfg.group_max_per_day,
+            "block": cfg.max_block, "periods": cfg.periods, "longest_run": longest,
+            "sources": {"break": src.get("break", ""), "cap": src.get("cap", ""), "block": src.get("block", "")},
+            "break_from_column": str(src.get("break", "")).startswith("คอลัมน์ในไฟล์")}
+
+
+@app.put("/api/settings")
+async def settings_put(request: Request, _: dict = Depends(admin)):
+    """Change the break periods, the per-day cap of a class or the longest block. The values are written into the data set's own settings
+    table (config.csv, added when absent) and every file is read again exactly as after a file edit: conditions and any timetable are
+    cleared (the page asks first). A value that is null / "default" removes the key, so the document's default applies again."""
+    body = await request.json()
+    if not S.problem or not S.sources:
+        raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    if S.problem.source_format != "official":
+        raise HTTPException(422, "ข้อมูลชุดนี้ไม่ใช้ไฟล์ตั้งค่า ให้แก้ไขในไฟล์ต้นฉบับ (ชีต config)")
+    if _job_running():
+        raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จ (หรือกดยกเลิก) ก่อนเปลี่ยนค่า")
+    cfg = S.problem.config
+    longest = max(official._runs(cfg), default=0)
+    want: dict = {}   # canonical key -> text value, or None = remove
+    if "break" in body:
+        v = body["break"]
+        if v in (None, "default"):
+            want["break"] = None
+        elif v in ("none", [], ""):
+            want["break"] = "ไม่มี"
+        else:
+            try:
+                nums = sorted({int(x) for x in (v if isinstance(v, list) else str(v).replace(";", ",").split(","))})
+            except (TypeError, ValueError):
+                raise HTTPException(422, "คาบพักต้องเป็นตัวเลขคาบ เช่น 5 หรือ 5,6")
+            if not nums or any(not 1 <= n <= cfg.periods for n in nums):
+                raise HTTPException(422, f"คาบพักต้องอยู่ระหว่างคาบที่ 1 ถึง {cfg.periods}")
+            want["break"] = ",".join(str(n) for n in nums)
+    if "cap" in body:
+        v = body["cap"]
+        if v in (None, "default"):
+            want["cap"] = None
+        elif v in ("none", "unlimited"):
+            want["cap"] = "ไม่จำกัด"
+        else:
+            try:
+                n = int(v)
+            except (TypeError, ValueError):
+                raise HTTPException(422, "เพดานคาบต่อวันต้องเป็นจำนวนเต็มบวก หรือเลือก ไม่จำกัด")
+            if n < 1:
+                raise HTTPException(422, "เพดานคาบต่อวันต้องเป็นจำนวนเต็มบวก หรือเลือก ไม่จำกัด")
+            want["cap"] = str(n)
+    if "block" in body:
+        v = body["block"]
+        if v in (None, "default"):
+            want["block"] = None
+        else:
+            try:
+                n = int(v)
+            except (TypeError, ValueError):
+                raise HTTPException(422, "จำนวนคาบติดกันต้องเป็นจำนวนเต็มบวก")
+            if n < 1 or (longest and n > longest):
+                raise HTTPException(422, f"จำนวนคาบติดกันต้องอยู่ระหว่าง 1 ถึง {longest} (ช่วงต่อเนื่องที่ยาวที่สุดของวัน)")
+            want["block"] = str(n)
+    if not want:
+        raise HTTPException(400, "ไม่มีค่าที่ต้องการเปลี่ยน")
+    files = list(S.sources)
+    kv, kv_name = official.settings_table(files)
+    name = kv_name or "config.csv"
+    rows: list = []
+    if kv_name:   # keep what the file already says (header texts, other keys), changing only these keys
+        import csv as _csv
+        import io as _io
+        data = next(d for n, d in files if n == kv_name)
+        rows = [[c for c in r] for r in _csv.reader(_io.StringIO(official._decode(data))) if len(r) >= 2 and r[0].strip()]
+    keys = {"break": official._K_BREAK, "cap": official._K_GROUP_MAX, "block": official._K_BLOCK}
+    from .loader import _norm
+    for k, val in want.items():
+        norm = {_norm(x) for x in keys[k]}
+        rows = [r for r in rows if _norm(r[0]) not in norm]
+        if val is not None:
+            rows.append([{"break": "คาบพัก", "cap": "เพดานคาบต่อวัน", "block": "คาบติดกันสูงสุด"}[k], val])
+    import csv as _csv
+    import io as _io
+    buf = _io.StringIO()
+    _csv.writer(buf, lineterminator="\n").writerows(rows if rows else [["ตั้งค่า", "ค่า"]])
+    new = buf.getvalue().encode("utf-8-sig")
+    idx = next((i for i, (n, _d) in enumerate(files) if n == name), None)
+    if idx is None:
+        files.append((name, new))
+    else:
+        files[idx] = (name, new)
+    prob, issues, report, found = _ingest(files, [])
+    out = _adopt(prob, issues, ", ".join(n for n, _ in files), start=False, files=report, findings=found, raw=files, edited=set(S.edited) | {name})
+    return {**out, "settings": _grid_settings()}
+
+
 @app.get("/api/auto/sample/{size}")
 async def auto_sample(size: str, method: str = "cpsat", quality: str = "normal", start: bool = True, _: dict = Depends(admin)):
     if size not in sample.SIZES:
@@ -656,7 +757,7 @@ async def prep(_: dict = Depends(admin)):
         i = e.get("idx")
         e["editable"] = bool(i is not None and 0 <= i < len(S.sources) and S.sources[i][0] == e["file"].split(" › ")[0]
                              and sources.editable(S.sources[i][0]))
-    return {"files": S.file_report, "gate": _gate(), "clean": _is_clean(), "findings": S.findings or filecheck.feasibility(S.problem),
+    return {"files": S.file_report, "settings": _grid_settings(), "gate": _gate(), "clean": _is_clean(), "findings": S.findings or filecheck.feasibility(S.problem),
             "merge": filecheck.merge_summary(S.problem, S.file_report), "fixes": S.fix_log,
             "summary": S.problem.summary()}
 

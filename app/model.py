@@ -28,6 +28,7 @@ class Config:
     timeslot_ids: Optional[dict] = None  # "day,period" (0-based) -> timeslot id from the input file (for output.csv)
     day_labels: Optional[list] = None  # day names as written in the input file (e.g. Mon, Tue)
     blocked: set = field(default_factory=set)  # {(day, period)} nobody may use (closed day, cut periods)
+    sources: dict = field(default_factory=dict)  # where each grid setting came from: break / cap / block -> "ค่าตามเอกสาร", "ไฟล์ตั้งค่า config.csv", ...
     max_block: Optional[int] = None  # longest run of consecutive periods one session may take (None = the importer's policy)
     soft_end: Optional[int] = None  # 0-based period: a class starting at or after it is avoided if possible (a wish, "ไม่เกิน 17:00")
 
@@ -233,7 +234,7 @@ class Problem:
                        "group_max_per_day": self.config.group_max_per_day,
                        "timeslot_ids": self.config.timeslot_ids, "day_labels": self.config.day_labels,
                        "blocked": slots(self.config.blocked), "soft_end": self.config.soft_end,
-                       "max_block": self.config.max_block},
+                       "max_block": self.config.max_block, "sources": dict(self.config.sources)},
             "source_format": self.source_format,
             "teachers": [{"id": t.id, "name": t.name, "max_per_day": t.max_per_day, "unavailable": slots(t.unavailable),
                           "max_per_week": t.max_per_week, "dept": t.dept, "role": t.role, "min_per_week": t.min_per_week,
@@ -263,6 +264,7 @@ class Problem:
         cfg.blocked = sl(c.get("blocked"))
         cfg.soft_end = c.get("soft_end")
         cfg.max_block = c.get("max_block")
+        cfg.sources = dict(c.get("sources") or {})
         p = cls(config=cfg)
         p.source_format = d.get("source_format", "")
         for t in d.get("teachers", []):

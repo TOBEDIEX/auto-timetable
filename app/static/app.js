@@ -545,6 +545,70 @@ $("#md_logo").addEventListener("change", async (e) => {
 });
 $("#md_logo_del").addEventListener("click", async () => { try { await api("/api/report/logo", { method: "DELETE" }); $("#md_logo_state").textContent = "ลบตราแล้ว"; } catch (er) { toast(er.message); } });
 
+/* ---------- the optional settings card (step 3): what can be set, its current state, one button each ---------- */
+const UNSPEC_HINT = {
+  unspecified_times: "เพิ่มคอลัมน์ เวลาไม่ว่าง หรือ เวลาไม่สะดวก ใน teacher.csv หรือพิมพ์ในขั้นใส่เงื่อนไข เช่น “ครูสมศรี ไม่ว่างบ่ายวันศุกร์”",
+  unspecified_hours: "เพิ่มคอลัมน์ ชั่วโมงสอน (เช่น 18-24) ใน teacher.csv หรือพิมพ์ เช่น “ครูทุกคนต้องสอนอย่างน้อย 18 ชั่วโมง”",
+  unspecified_teacher_day: "เพิ่มคอลัมน์ ชั่วโมงสูงสุดต่อวัน ใน teacher.csv หรือพิมพ์ เช่น “ครูวิชัย สอนไม่เกิน 4 คาบต่อวัน”",
+  unspecified_role: "เพิ่มคอลัมน์ ตำแหน่ง และ แผนก ใน teacher.csv หรือพิมพ์ เช่น “ครูสมศรีเป็นหัวหน้าแผนก”",
+  unspecified_rooms: "เพิ่มคอลัมน์ ความจุ และ ประเภท ใน room.csv",
+  unspecified_room_kind: "เพิ่มคอลัมน์ ห้องเรียน ใน subject.csv หรือพิมพ์ เช่น “วิชาการเขียนโปรแกรม ต้องเรียนห้องคอมพิวเตอร์”",
+  unspecified_advisor: "เพิ่มคอลัมน์ advisor ใน student_group.csv หรือพิมพ์ เช่น “ครูสมศรีเป็นครูที่ปรึกษากลุ่ม G1”",
+};
+async function renderOptCard(d) {
+  const box = $("#opt_card"); if (!box) return;
+  let meta = {}, logo = false;
+  try { const m = await api("/api/report/meta"); meta = m.meta || {}; logo = !!m.logo; } catch { /* the card still shows the rest */ }
+  const filled = Object.keys(meta).length;
+  const st = d.settings || {}, src = st.sources || {};
+  const unspec = ((d.fixes && d.fixes.info) || []).filter((x) => String(x.kind).startsWith("unspecified"));
+  const row = (title, sub, status, btn) => `<div class="optrow"><div><b>${title} <span class="opt">ไม่บังคับ</span></b>${sub ? `<small>${sub}</small>` : ""}${status}</div>${btn}</div>`;
+  const brk = (st.break || []).length ? st.break.map((b) => "คาบ " + b).join(", ") : "ไม่มีคาบพัก";
+  const gridLines = `<ul><li>คาบพัก: <b>${esc(brk)}</b> <em>(${esc(src.break || "")})</em></li><li>จำนวนคาบสูงสุดต่อวันของกลุ่มเรียน: <b>${st.cap ? st.cap + " คาบ" : "ไม่จำกัด"}</b> <em>(${esc(src.cap || "")})</em></li><li>จำนวนคาบติดกันสูงสุดของหนึ่งช่วงเรียน: <b>${st.block ?? "-"} คาบ</b> <em>(${esc(src.block || "")})</em></li></ul>`;
+  box.innerHTML = `<h4 id="opt_title">ตั้งค่าเพิ่มเติม <span class="opt">ไม่บังคับ</span></h4>
+    <p>ระบบใช้ค่ามาตรฐานอยู่แล้ว สามารถข้ามส่วนนี้และคลิกถัดไปได้ ตั้งค่าเฉพาะเมื่อต้องการ</p>`
+    + row("หัวกระดาษของตารางพิมพ์ (PDF / Excel)", "ชื่อสถานศึกษา ภาคเรียน ปีการศึกษา วันที่ ผู้ลงนาม และตรา ใช้กับตารางสอนที่ส่งออก",
+        filled || logo ? `<span class="st2 done">กรอกแล้ว ${filled} รายการ${logo ? " และมีตรา" : ""}</span>` : '<span class="st2 todo">ยังไม่ได้กรอก (ช่องว่างจะพิมพ์ว่างให้เขียนด้วยมือ)</span>',
+        `<button class="btn sm out" type="button" data-opt="meta">กรอกข้อมูล</button>`)
+    + row("ค่าของตารางเวลา", "ค่าที่ระบบใช้อยู่ในขณะนี้และที่มาของค่า", gridLines,
+        st.editable ? `<button class="btn sm out" type="button" data-opt="grid">เปลี่ยนค่า</button>` : `<small class="muted">แก้ไขในไฟล์ต้นฉบับ</small>`)
+    + (unspec.length ? row("ข้อมูลที่ไฟล์ไม่ได้ระบุ", "ระบบถือว่าไม่มีข้อจำกัดในเรื่องเหล่านี้ ระบุเพิ่มได้ตามวิธีด้านล่าง",
+        `<ul>${unspec.map((x) => `<li>${esc(x.message.split(" → ")[0])} <em>${esc(UNSPEC_HINT[x.kind] || "")}</em></li>`).join("")}</ul>`, "") : "")
+    + row("เงื่อนไขเพิ่มเติมและความต้องการ", "เช่น ครูไม่ว่างบางช่วง ห้องปิดใช้ ล็อกเวลาเรียนของวิชา หรือความต้องการที่ไม่บังคับ (ไม่ให้เรียนเกิน 17:00)",
+        window._conds ? `<span class="st2 done">ตั้งแล้ว ${window._conds} รายการ</span>` : '<span class="st2 todo">ยังไม่ได้ตั้ง</span>',
+        `<button class="btn sm out" type="button" data-opt="cond">ไปขั้นที่ 4</button>`);
+  box.querySelector('[data-opt="meta"]').addEventListener("click", openMeta);
+  const g = box.querySelector('[data-opt="grid"]'); if (g) g.addEventListener("click", () => openGridSettings(st));
+  box.querySelector('[data-opt="cond"]').addEventListener("click", () => { if (stepInfo.stop) { toast("ระบบหยุดการทำงานเนื่องจากข้อมูลมีปัญหาร้ายแรง ให้แก้ไขไฟล์ก่อน", 6000); return; } showPrep(4); });
+}
+function openGridSettings(st) {
+  const set = (mode, input, auto, value) => { $(mode).value = auto; $(input).value = value; const sync = () => { $(input).hidden = $(mode).value !== "custom"; }; $(mode).onchange = sync; sync(); };
+  const bySrc = (k) => (st.sources[k] || "").startsWith("ไฟล์ตั้งค่า");
+  set("#sd_break_mode", "#sd_break", bySrc("break") ? ((st.break || []).length ? "custom" : "none") : "default", (st.break || []).join(","));
+  set("#sd_cap_mode", "#sd_cap", bySrc("cap") ? (st.cap ? "custom" : "none") : "default", st.cap || "");
+  set("#sd_block_mode", "#sd_block", bySrc("block") ? "custom" : "default", st.block || "");
+  const lock = st.break_from_column;
+  $("#sd_break_mode").disabled = $("#sd_break").disabled = !!lock;
+  $("#sd_note").textContent = (lock ? "คาบพักถูกกำหนดจากคอลัมน์ในไฟล์ timeslot.csv จึงเปลี่ยนที่นี่ไม่ได้ " : "") + `ตารางนี้มี ${st.periods} คาบต่อวัน ช่วงต่อเนื่องที่ยาวที่สุดคือ ${st.longest_run} คาบ`;
+  $("#setdlg").showModal();
+}
+$("#sd_close").addEventListener("click", () => $("#setdlg").close());
+$("#sd_save").addEventListener("click", async () => {
+  const body = {};
+  const pick = (mode, input, key, parse) => { const m = $(mode).value; if ($(mode).disabled) return; body[key] = m === "default" ? "default" : m === "none" ? "none" : parse($(input).value); };
+  pick("#sd_break_mode", "#sd_break", "break", (v) => v.trim());
+  pick("#sd_cap_mode", "#sd_cap", "cap", (v) => v.trim());
+  pick("#sd_block_mode", "#sd_block", "block", (v) => v.trim());
+  const hasWork = window.hasSchedule === true || condCount() > 0;
+  if (!confirm("ต้องการบันทึกค่านี้และอ่านไฟล์ทั้งหมดใหม่ใช่หรือไม่?" + (hasWork ? "\n\nเงื่อนไขที่ตั้งไว้และตารางสอนเดิมจะถูกล้าง เนื่องจากเป็นของข้อมูลชุดเก่า" : ""))) return;
+  $("#sd_save").disabled = true;
+  try {
+    await api("/api/settings", { method: "PUT", json: body });
+    $("#setdlg").close(); toast("บันทึกค่าแล้ว ระบบอ่านไฟล์ทั้งหมดใหม่" + (hasWork ? " (เงื่อนไขและตารางสอนเดิมถูกล้าง)" : ""), 6000);
+    await afterFileEdit(); showPrep(3); loadPrep();   // stay where the person was
+  } catch (e) { toast(e.message, 8000); } finally { $("#sd_save").disabled = false; }
+});
+
 /* ---------- advanced: rerun, rules, assistant, compare ---------- */
 $("#go").addEventListener("click", async () => {
   const body = { method: $("#alg").value, seed: +$("#seed").value, time_limit: $("#tl").value ? +$("#tl").value : null, quality: $("#quality").value, deterministic: $("#det").checked };
@@ -692,7 +756,7 @@ function applyGate(g) {
 function gateSummary(g) {
   if (!g || (!g.fatal && !g.serious && !g.minor)) return "";
   const chip = (k, n) => (n ? `<span class="wt ${TIER[k][0]}">${TIER[k][1]} ${n}</span>` : "");
-  return `<div class="gatesum"><b>ความรุนแรงที่พบ:</b> ${chip("fatal", g.fatal)}${chip("serious", g.serious)}${chip("minor", g.minor)}<small class="muted">ปล่อยผ่าน = ไม่ถามอะไร · ต้องยืนยัน = ผลจะไม่ครบ ถามก่อนจัด · ร้ายแรง = หยุดจนกว่าจะแก้ไฟล์</small></div>`;
+  return `<div class="gatesum"><b>ความรุนแรงที่พบ:</b> ${chip("fatal", g.fatal)}${chip("serious", g.serious)}${chip("minor", g.minor)}<small class="muted">ปล่อยผ่าน = ไม่ต้องดำเนินการ · ต้องยืนยัน = ผลอาจไม่ครบ ระบบจะขอการยืนยันก่อนจัดตาราง · ร้ายแรง = ระบบหยุดจนกว่าจะแก้ไขไฟล์</small></div>`;
 }
 let pendingStep = 0;
 function stepLocked(n) { return (n >= 2 && n <= 4 && !stepInfo.loaded) || (n >= 5 && !stepInfo.hasSchedule) || (n >= 4 && stepInfo.stop); }
@@ -769,6 +833,7 @@ async function loadPrep() {
   $("#chk_info").innerHTML = info.length ? `<details class="infobox"><summary>สิ่งที่ระบบอ่านและค่ามาตรฐานที่ใช้ (${used.length}) · ที่ไฟล์ไม่ได้ระบุ (${unspec.length}) <small class="muted">ข้อมูลประกอบ ไม่ใช่ปัญหา</small></summary>`
     + (used.length ? `<h5>ที่ระบบอ่านและใช้ค่าอะไร</h5><ul>${used.map(li).join("")}</ul>` : "")
     + (unspec.length ? `<h5>ที่ไฟล์ไม่ได้ระบุ ระบบจึงถือว่าไม่มีข้อจำกัด และผลที่ตามมา</h5><ul>${unspec.map(li).join("")}</ul>` : "") + "</details>" : "";
+  renderOptCard(d);
   const fx = d.fixes && d.fixes.total ? d.fixes : null;
   if (fx) { const x = fixesHtml(fx); $("#chk_fixes").innerHTML = `<h4 class="fxhead">ระบบทำอะไรกับไฟล์ของคุณบ้าง <span class="fxchips">${x.chips}</span></h4>${x.body}`; } else $("#chk_fixes").innerHTML = "";
   const c = d.merge.counts;
