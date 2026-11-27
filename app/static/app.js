@@ -16,16 +16,23 @@ function fixExportLinks() {   // a link is not an api() call, so it carries the 
   const id = collegeId();
   $$('#exportmenu a[href^="/api/export"]').forEach((a) => { const u = new URL(a.getAttribute("href"), location.origin); u.searchParams.delete("college"); if (id) u.searchParams.set("college", id); a.setAttribute("href", u.pathname + u.search); });
 }
+const UNBOUND_OK = /^\/api\/(login|logout|loginhint|me|colleges|rules|template)/;   // calls that are not about one college's data
+function forgetCollege() { setCollege(""); try { document.cookie = "tt_college=; Path=/; Max-Age=0"; } catch { /* ignore */ } }
 async function api(path, opts = {}) {
   const o = { credentials: "same-origin", ...opts };
   if (o.json !== undefined) { o.method = o.method || "POST"; o.headers = { "Content-Type": "application/json" }; o.body = JSON.stringify(o.json); delete o.json; }
-  const cid = collegeId();
-  if (cid) o.headers = { ...(o.headers || {}), "X-College": cid };
+  // `college` = work on this existing college (replace its data); `newName` = a new college with this name. Neither: the college this tab has open.
+  const cid = o.college !== undefined ? String(o.college) : collegeId(), nn = o.newName;
+  delete o.college; delete o.newName;
+  if (!cid && !nn && !UNBOUND_OK.test(path)) throw new Error("ยังไม่ได้เลือกวิทยาลัย โปรดเลือกวิทยาลัยที่หน้าแรกก่อน");
+  if (nn) o.headers = { ...(o.headers || {}), "X-College-New": encodeURIComponent(nn) };
+  else if (cid) o.headers = { ...(o.headers || {}), "X-College": cid };
   const r = await fetch(path, o);
-  const made = r.headers.get("x-college");   // the server says which college answered: a tab with none yet takes it, and an upload that created one switches to it
-  if (made && (!cid || /^\/api\/(auto\/|import|sample)/.test(path))) setCollege(made);
+  const made = r.headers.get("x-college");   // the server says which college answered: an upload that created one switches this tab to it (a plain read never binds a tab)
+  if (made && /^\/api\/(auto\/|import|sample)/.test(path)) setCollege(made);
   if (r.status === 401 && path !== "/api/login") { showLogin(); throw new Error("กรุณาเข้าสู่ระบบ"); }
   let data = null; try { data = await r.json(); } catch (e) { /* no body */ }
+  if (data && data.code === "college_gone") { forgetCollege(); location.hash = "#overview"; setTimeout(() => location.reload(), 1200); }   // deleted from another tab or machine
   if (!r.ok) throw new Error((data && data.detail) || `เกิดข้อผิดพลาด (${r.status})`);
   return data;
 }
@@ -90,14 +97,15 @@ $("#loginform").addEventListener("submit", async (e) => {
   try { await api("/api/login", { json: { username: $("#lu").value, password: $("#lp").value } }); await boot(); }
   catch (ex) { err.textContent = ex.message; err.hidden = false; }
 });
-$("#logout").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); setCollege(""); location.reload(); });
+$("#logout").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); forgetCollege(); location.reload(); });
 $("#burger").addEventListener("click", () => { const o = $("#nav").classList.toggle("open"); $("#burger").setAttribute("aria-expanded", o); });
 
 /* ---------- routing ---------- */
-const PAGES = { overview: "ภาพรวม", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน" };
+const PAGES = { overview: "หน้าแรก", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน" };
 function route() {
   const h = location.hash.slice(1);
   const id = h.startsWith("manual") ? "manual" : (PAGES[h] ? h : "overview");   // "#manual-3" = a section of the manual
+  if (id === "schedule" && !collegeId()) { location.hash = "#overview"; return; }   // nothing to show until a college is opened
   Object.keys(PAGES).forEach((p) => { $("#" + p).hidden = p !== id; });
   $$("#nav a").forEach((a) => (a.dataset.t === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   $("#pagetitle").textContent = PAGES[id]; $("#nav").classList.remove("open"); $("#burger").setAttribute("aria-expanded", "false");
@@ -110,6 +118,10 @@ function route() {
 }
 window.addEventListener("hashchange", route);
 
+function adoptCookie() {   // a new tab of the same browser continues with the college that browser worked on last
+  if (collegeId()) return;
+  const m = document.cookie.match(/(?:^|; )tt_college=(\d+)/); if (m) setCollege(m[1]);
+}
 async function boot() {
   try { me = await api("/api/me"); } catch { return showLogin(); }
   $("#login").hidden = true; $("#app").hidden = false;
@@ -117,7 +129,8 @@ async function boot() {
   $("#whorole").textContent = { admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" }[me.role] || me.role;
   $$(".admin-only").forEach((e) => { e.hidden = me.role !== "admin"; });
   if (me.insecure && me.insecure.length) { const w = $("#warnbar"); w.textContent = "ยังใช้รหัสผ่านเริ่มต้น ตั้งค่าใหม่ก่อนเปิดให้คนอื่นใช้ (ดู DEPLOY.md)"; w.title = "ยังเป็นค่าเริ่มต้น: " + me.insecure.join(", "); w.hidden = false; }
-  loadRules(); loadLlm(); loadConditions();
+  adoptCookie();
+  loadRules(); if (collegeId()) { loadLlm(); loadConditions(); }
   route();
   loadGuide();
 }
@@ -159,15 +172,78 @@ function renderHeat(h, state) {
   if (state === "settle") { grid.classList.add("settle"); setTimeout(() => grid.classList.remove("settle"), 1800); }
   $("#drop").classList.toggle("has-data", !!h.rooms || state === "busy");
 }
-async function loadHeat(state) { try { renderHeat(await api("/api/heat"), state); } catch { /* not logged in */ } }
+const EMPTY_HEAT = { days: ["จ.", "อ.", "พ.", "พฤ.", "ศ."], periods: 12, breaks: [4], times: Array.from({ length: 12 }, (_, i) => String(8 + i).padStart(2, "0") + ":00"), rooms_total: 0, rooms: null };
+async function loadHeat(state) { if (!collegeId()) { renderHeat(EMPTY_HEAT, state); return; } try { renderHeat(await api("/api/heat"), state); } catch { /* not logged in */ } }
 
 function setRing(pct, label) {
   const arc = $("#ringarc"), C = 2 * Math.PI * 34;
   arc.style.strokeDasharray = C.toFixed(1); arc.style.strokeDashoffset = (C * (1 - Math.max(0, Math.min(100, pct)) / 100)).toFixed(1);
   $("#progpct").textContent = label ?? (pct ? pct + "%" : "–");
 }
+/* ---------- home: the colleges in the system ---------- */
+let COLL = [];
+const thDate = (t) => new Date(t * 1000).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" });
+async function loadColleges() {
+  try { COLL = (await api("/api/colleges")).colleges; } catch { COLL = []; }
+  const bound = Number(collegeId()), cur = COLL.find((c) => c.id === bound);
+  $("#cnames").innerHTML = COLL.map((c) => `<option value="${esc(c.name)}"></option>`).join("");
+  const bar = $("#collegebar"); bar.hidden = !cur; if (cur) $("#cb_name").textContent = cur.name;
+  const box = $("#cname"); if (cur && !box.value && !box.dataset.typed && !/^ไม่ระบุชื่อ/.test(cur.name)) box.value = cur.name;
+  renderColleges(bound);
+}
+function renderColleges(bound) {
+  $("#colcount").textContent = COLL.length ? `${COLL.length} แห่ง` : ""; $("#colempty").hidden = COLL.length > 0;
+  $("#collist").innerHTML = COLL.map((c) => {
+    const s = c.summary || {}, on = c.id === bound;
+    const status = c.running ? '<span class="pill warn">กำลังจัดตาราง</span>' : s.tier === "fatal" ? '<span class="pill bad">ข้อมูลมีปัญหาร้ายแรง</span>'
+      : s.has_schedule ? '<span class="pill ok">มีตารางแล้ว</span>' : '<span class="pill">ยังไม่ได้จัดตาราง</span>';
+    return `<article class="ccard${on ? " active" : ""}" data-cid="${c.id}"><h3>${esc(c.name)}</h3>
+      <div class="cmeta">${on ? '<span class="pill">เปิดอยู่</span>' : ""}${status}</div>
+      <div class="cstat"><span>${s.groups ?? 0} กลุ่มเรียน</span><span>${s.courses ?? 0} รายวิชา</span><span>${s.teachers ?? 0} ครู</span><span>${s.rooms ?? 0} ห้อง</span></div>
+      <small>อัปเดตล่าสุด ${esc(thDate(c.updated))}</small>
+      <div class="cact">${on ? `<a class="btn primary sm" href="#schedule">${s.has_schedule ? "เปิดตาราง" : "ไปจัดตาราง"}</a>` : `<button class="btn primary sm" type="button" data-open="${c.id}">เปิด</button>`}</div></article>`;
+  }).join("");
+  $$("#collist [data-open]").forEach((b) => b.addEventListener("click", () => openCollege(Number(b.dataset.open))));
+}
+async function openCollege(id) {
+  try { await api(`/api/colleges/${id}/open`, { method: "POST" }); } catch (e) { toast(e.message, 6000); return; }
+  setCollege(id); location.hash = "#overview"; location.reload();   // every panel starts clean for the college that was opened
+}
+$("#cname").addEventListener("input", (e) => { e.target.dataset.typed = "1"; });
+
+/* Which college does this upload belong to? The name is asked first. A name that exists (or nearly) is asked about before anything is touched. */
+function ask(dlg) { return new Promise((res) => { dlg.returnValue = ""; dlg.addEventListener("close", () => res(dlg.returnValue), { once: true }); dlg.showModal(); }); }
+$("#dup_cancel").addEventListener("click", () => $("#dupdlg").close(""));
+$("#dup_replace").addEventListener("click", () => $("#dupdlg").close("replace"));
+$("#dup_append").addEventListener("click", () => $("#dupdlg").close("append"));
+async function resolveCollege() {
+  const box = $("#cname"), name = box.value.replace(/\s+/g, " ").trim();
+  if (!name) { toast("โปรดกรอกชื่อวิทยาลัยก่อนเลือกไฟล์", 5000); box.focus(); box.scrollIntoView({ block: "center", behavior: "smooth" }); return null; }
+  let chk; try { chk = await api("/api/colleges/check?name=" + encodeURIComponent(name)); } catch (e) { toast(e.message, 6000); return null; }
+  await loadColleges();
+  let target = chk.exists && COLL.find((c) => c.id === chk.exists.id);
+  if (chk.exists && !target) target = { id: chk.exists.id, name: chk.exists.name, summary: chk.exists.summary || {}, updated: chk.exists.updated };   // a college with no data yet
+  if (!target && chk.similar.length) {
+    const s = chk.similar[0];
+    $("#sim_info").textContent = `ชื่อ “${name}” ใกล้เคียงกับ “${s.name}” ที่มีอยู่แล้ว เป็นวิทยาลัยเดียวกันหรือไม่`;
+    $("#sim_actions").innerHTML = `<button class="btn" type="button" data-v="">ยกเลิก</button><button class="btn" type="button" data-v="new">ไม่ใช่ เป็นวิทยาลัยใหม่</button><button class="btn primary" type="button" data-v="same">ใช่ ใช้วิทยาลัยเดิม</button>`;
+    $$("#sim_actions button").forEach((b) => b.addEventListener("click", () => $("#simdlg").close(b.dataset.v)));
+    const pick = await ask($("#simdlg"));
+    if (!pick) return null;
+    if (pick === "same") { target = COLL.find((c) => c.id === s.id) || { id: s.id, name: s.name, summary: {}, updated: 0 }; box.value = target.name; }
+  }
+  if (!target) return { newName: name };
+  const s = target.summary || {};
+  $("#dup_info").textContent = `“${target.name}” มีข้อมูลอยู่แล้ว: ${s.groups ?? 0} กลุ่มเรียน ${s.courses ?? 0} รายวิชา ${s.teachers ?? 0} ครู${s.has_schedule ? " และมีตารางแล้ว" : ""} (อัปเดตล่าสุด ${target.updated ? thDate(target.updated) : "-"})`;
+  const pick = await ask($("#dupdlg"));
+  if (pick === "replace") return { college: target.id };
+  return null;
+}
+
 async function loadOverview() {
-  let o; try { o = await api("/api/overview"); } catch { return; }
+  await loadColleges();
+  let o = { loaded: false };
+  if (collegeId()) { try { o = await api("/api/overview"); } catch { return; } }
   $("#howto").hidden = !!o.loaded; $("#tiles").hidden = !o.loaded;
   if (!o.loaded) {
     ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = "–"));
@@ -258,11 +334,13 @@ function restoreChoice() {
 function syncAdvanced() { const c = chosen(); $("#alg").value = c.method; }  // "จัดตารางใหม่" starts from the same choice
 $$("#setup input").forEach((i) => i.addEventListener("change", () => { syncAdvanced(); try { localStorage.setItem("tt_choice", JSON.stringify(chosen())); } catch { /* ignore */ } }));
 restoreChoice(); syncAdvanced();
-function sendFiles(files) {
-  const fd = new FormData(); [...files].forEach((f) => fd.append("files", f));
+async function sendFiles(picked) {
+  const files = [...picked];   // a copy: the input's own list is emptied as soon as the event handler returns, before the questions below are answered
+  const target = await resolveCollege(); if (!target) return;
+  const fd = new FormData(); files.forEach((f) => fd.append("files", f));
   const c = chosen(); fd.append("method", c.method); fd.append("quality", c.quality); fd.append("start", "false");
-  const names = [...files].map((f) => f.name);
-  startLoad(api("/api/auto/import", { method: "POST", body: fd }), `${names.length} ไฟล์: ${names.slice(0, 3).join(", ")}${names.length > 3 ? " …" : ""}`);
+  const names = files.map((f) => f.name);
+  startLoad(api("/api/auto/import", { method: "POST", body: fd, ...target }), `${names.length} ไฟล์: ${names.slice(0, 3).join(", ")}${names.length > 3 ? " …" : ""}`);
 }
 function startWatch(promise) {
   $("#howto").hidden = true; $("#tiles").hidden = false;
@@ -280,7 +358,7 @@ const drop = $("#drop");
 ["dragover", "dragenter"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
 drop.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) sendFiles(e.dataTransfer.files); });
-$$("[data-sample]").forEach((b) => b.addEventListener("click", () => { const c = chosen(); startLoad(api(`/api/auto/sample/${b.dataset.sample}?method=${c.method}&quality=${c.quality}&start=false`), "ข้อมูลตัวอย่าง"); }));
+$$("[data-sample]").forEach((b) => b.addEventListener("click", async () => { const target = await resolveCollege(); if (!target) return; const c = chosen(); startLoad(api(`/api/auto/sample/${b.dataset.sample}?method=${c.method}&quality=${c.quality}&start=false`, target), "ข้อมูลตัวอย่าง"); }));
 
 /* a clear "please wait" while the file is read: a pop-up that says what is going on, with a bar that never stops moving */
 let lmTimer = null;
@@ -783,6 +861,7 @@ function paintStepLocks() {
   });
 }
 async function syncStepLocks() {
+  if (!collegeId()) { stepInfo.loaded = false; stepInfo.hasSchedule = false; stepInfo.stop = false; paintStepLocks(); return; }
   try { const o = await api("/api/overview"); stepInfo.loaded = !!o.loaded; stepInfo.hasSchedule = !!o.has_schedule; stepInfo.stop = !!(o.gate && o.gate.stop); applyGate(o.gate); } catch { return; }
   paintStepLocks();
 }

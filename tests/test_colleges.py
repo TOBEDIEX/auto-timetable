@@ -122,3 +122,35 @@ def test_a_late_response_with_the_old_session_cookie_cannot_unbind_the_college()
     c.cookies.set("session", old_session)
     assert c.cookies.get("tt_college") == str(cid)
     assert c.post("/api/generate", json={}).status_code != 409   # still bound (the request is judged on its merits, not refused as unbound)
+
+
+def test_named_new_college_and_the_duplicate_check():
+    from urllib.parse import quote
+    c = _admin()
+    name = "วิทยาลัยเทคนิคทดสอบ ก"
+    assert c.get("/api/colleges/check", params={"name": name}).json()["exists"] is None
+    r = c.get("/api/auto/sample/small?start=false", headers={"X-College-New": quote(name)})
+    assert r.status_code == 200, r.text
+    cid = int(r.headers["x-college"])
+    assert store.get(cid)["name"] == name and M._report_meta().get("college") != ""
+    chk = c.get("/api/colleges/check", params={"name": "วิทยาลัยเทคนิค ทดสอบก"}).json()
+    assert chk["exists"]["id"] == cid                      # spaces do not make a different college
+    again = _admin().get("/api/auto/sample/small?start=false", headers={"X-College-New": quote(name)})
+    assert again.status_code == 409 and again.json()["code"] == "college_exists"
+    assert _groups(c, cid) == 6                            # nothing was touched
+    teacher = TestClient(M.app)
+    assert teacher.post("/api/login", json={"username": "teacher", "password": "teacher1234"}).status_code == 200
+    assert teacher.get("/api/colleges/check", params={"name": name}).status_code == 403
+
+
+def test_similar_names_are_found_without_flagging_unrelated_ones(tmp_path):
+    store.init(tmp_path / "z.db")
+    try:
+        store.create("วิทยาลัยเทคนิคเชียงใหม่")
+        store.create("วิทยาลัยการอาชีพบ้านไผ่")
+        assert [c["name"] for c in store.similar("วิทยาลัยเทคนิคเชียงใหม")] == ["วิทยาลัยเทคนิคเชียงใหม่"]
+        assert [c["name"] for c in store.similar("เทคนิคเชียงใหม่")] == ["วิทยาลัยเทคนิคเชียงใหม่"]
+        assert store.similar("วิทยาลัยเทคนิคขอนแก่น") == []
+        assert store.similar("smoke-ui_smoke_clean-a3f9c1") == []
+    finally:
+        store.init(os.path.join(os.environ["TT_DATA_DIR"], "timetable.db"))

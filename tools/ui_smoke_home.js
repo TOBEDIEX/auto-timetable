@@ -1,0 +1,47 @@
+// Browser check of the home page: college name is required, each college is kept, can be reopened, and a repeated name asks first.
+//   TT_DATA_DIR=/tmp/fd uvicorn app.main:app --port 8037 ; TT_URL=http://127.0.0.1:8037 node tools/ui_smoke_home.js [screenshot-prefix]
+const { chromium, devices } = require('playwright');
+(async () => {
+  const base = process.env.TT_URL || 'http://127.0.0.1:8000', out = process.argv[2] || '/tmp/ui_home';
+  const b = await chromium.launch(); const p = await (await b.newContext({ viewport: { width: 1300, height: 900 } })).newPage(); const errs = [];
+  p.on('pageerror', e => errs.push(e.message));
+  const A = 'วิทยาลัยเทคนิคเชียงใหม่', B = 'วิทยาลัยการอาชีพบ้านไผ่';
+  const list = () => p.evaluate(async () => (await (await fetch('/api/colleges', { headers: { 'X-College': sessionStorage.getItem('tt_college') || '' } })).json()).colleges.map(c => [c.name, c.summary.groups, c.summary.courses]));
+  const ok = (label, v) => console.log(label.padEnd(46), v === true ? 'ok' : v === false ? 'FAIL' : v);
+  await p.goto(base + '/'); await p.fill('#lu', 'admin'); await p.fill('#lp', process.env.TT_PASS || 'admin1234'); await p.click('#loginform button');
+  await p.waitForSelector('#app:not([hidden])'); await p.evaluate(() => localStorage.setItem('tt_guide_off', '1')); await p.reload(); await p.waitForSelector('#app:not([hidden])');
+  ok('nav says หน้าแรก, not ภาพรวม', (await p.textContent('#nav')).includes('หน้าแรก') && !(await p.textContent('#nav')).includes('ภาพรวม'));
+  ok('empty state shown', await p.$eval('#colempty', e => !e.hidden));
+  await p.click('[data-sample="small"]'); await p.waitForTimeout(600);
+  ok('no name: refused, nothing created', (await list()).length === 0 && await p.evaluate(() => document.activeElement.id === 'cname'));
+  await p.fill('#cname', A); await p.click('[data-sample="small"]'); await p.waitForSelector('#grid, #sec-prep-check:not([hidden])', { timeout: 30000 });
+  await p.goto(base + '/#overview'); await p.reload(); await p.waitForSelector('#collist .ccard');
+  ok('college A saved and open', (await p.$$eval('#collist .ccard.active h3', e => e.map(x => x.textContent))).join() === A);
+  await p.evaluate(() => { sessionStorage.removeItem('tt_college'); document.cookie = 'tt_college=; Path=/; Max-Age=0'; }); await p.reload(); await p.waitForSelector('#collist .ccard'); await p.waitForTimeout(600);
+  const un = [await p.$$eval('#collist .ccard', e => e.length), await p.$eval('#tiles', e => e.hidden), await p.$eval('#collegebar', e => e.hidden), await p.$eval('#cname', e => e.value)];
+  ok('unbound tab: list only, no data leaked', un[0] === 1 && un[1] && un[2] && un[3] === ''); console.log('   ', JSON.stringify(un));
+  await p.fill('#cname', B); await p.click('[data-sample="medium"]'); await p.waitForSelector('#sec-prep-check:not([hidden]), #grid', { timeout: 40000 });
+  await p.goto(base + '/#overview'); await p.reload(); await p.waitForSelector('#collist .ccard.active');
+  const two = await list(); ok('two colleges kept, different data', two.length === 2 && two[0][1] !== two[1][1]); console.log('   ', JSON.stringify(two));
+  await p.screenshot({ path: out + '_two.png' });
+  await p.click('#collist .ccard:not(.active) [data-open]'); await p.waitForSelector('#collist .ccard.active');
+  const act = await p.$eval('#collist .ccard.active h3', e => e.textContent); ok('open the other one', act === A);
+  ok('name box follows the open college', await p.$eval('#cname', e => e.value) === A);
+  ok('summary tiles belong to A', await p.$eval('#s_groups', e => e.textContent) === '6');
+  // same name -> asks; cancel changes nothing
+  await p.click('[data-sample="medium"]'); await p.waitForSelector('#dupdlg[open]');
+  ok('duplicate name warns about losing data', (await p.textContent('#dup_warn')).includes('หายไป'));
+  await p.screenshot({ path: out + '_dup.png' }); await p.click('#dup_cancel'); await p.waitForTimeout(500);
+  const after = await list(); ok('cancel: nothing changed', JSON.stringify(after) === JSON.stringify(two));
+  // a near name -> "same college?"
+  await p.fill('#cname', 'เทคนิคเชียงใหม่'); await p.click('[data-sample="small"]'); await p.waitForSelector('#simdlg[open]');
+  ok('similar name asks if it is the same', (await p.textContent('#sim_info')).includes(A)); await p.screenshot({ path: out + '_sim.png' });
+  await p.click('#sim_actions [data-v=""]'); await p.waitForTimeout(400); ok('cancel the question: nothing created', (await list()).length === 2);
+  // replace
+  await p.fill('#cname', A); await p.click('[data-sample="medium"]'); await p.waitForSelector('#dupdlg[open]'); await p.click('#dup_replace');
+  await p.waitForSelector('#sec-prep-check:not([hidden]), #grid', { timeout: 40000 });
+  const rep = await list(); const a = rep.find(r => r[0] === A), bb = rep.find(r => r[0] === B);
+  ok('replace: A has the new data, B untouched, still 2', rep.length === 2 && a[1] !== 6 && bb[1] === two.find(r => r[0] === B)[1]);
+  console.log('errors:', errs);
+  await b.close();
+})();

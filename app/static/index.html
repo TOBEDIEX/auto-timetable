@@ -45,7 +45,7 @@
     <a class="brand" href="#overview"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><use href="#i-mark"/></svg><span>ตารางสอน<small>อัตโนมัติ</small></span></a>
     <button class="iconbtn menu" id="burger" aria-label="เปิดเมนู" aria-expanded="false"><svg width="20" height="20"><use href="#i-menu"/></svg></button>
     <nav id="nav" aria-label="เมนูหลัก">
-      <a href="#overview" data-t="overview">ภาพรวม</a>
+      <a href="#overview" data-t="overview">หน้าแรก</a>
       <a href="#schedule" data-t="schedule">จัดตารางเรียน</a>
       <a href="#manual" data-t="manual">คู่มือการใช้งาน</a>
     </nav>
@@ -57,7 +57,8 @@
     </div>
   </header>
   <div id="warnbar" class="warnbar" role="alert" hidden></div>
-  <h1 id="pagetitle" class="sr">ภาพรวม</h1>
+  <div id="collegebar" class="collegebar" hidden><span class="muted">วิทยาลัยที่เปิดอยู่</span><b id="cb_name"></b><a href="#overview" id="cb_change">เปลี่ยนวิทยาลัย</a></div>
+  <h1 id="pagetitle" class="sr">หน้าแรก</h1>
   <dialog id="guide" aria-labelledby="guidetitle">
     <div class="gbox">
       <div class="ghead"><b id="guidetitle">คู่มือเริ่มต้นใช้งาน</b><span id="gcount" class="muted"></span><button class="btn sm" id="gclose" type="button" aria-label="ปิดคู่มือ">ปิด ✕</button></div>
@@ -115,6 +116,25 @@
       <div class="row" style="margin-top:14px"><button class="btn primary" type="button" id="md_save">บันทึก</button><button class="btn" type="button" id="md_close">ปิด</button></div>
     </form>
   </dialog>
+  <dialog id="dupdlg" aria-labelledby="dup_title">
+    <div class="dupbox">
+      <h3 id="dup_title">มีข้อมูลของวิทยาลัยนี้อยู่แล้ว</h3>
+      <p id="dup_info" class="dup-info"></p>
+      <p class="dup-warn" id="dup_warn">ถ้าเลือก “แทนที่” ข้อมูลเดิมของวิทยาลัยนี้ (ไฟล์ เงื่อนไข และตาราง) จะหายไป กู้คืนไม่ได้</p>
+      <div class="dup-actions">
+        <button class="btn" id="dup_cancel" type="button">ยกเลิก</button>
+        <button class="btn" id="dup_append" type="button" hidden>เพิ่มข้อมูลลงวิทยาลัยนี้</button>
+        <button class="btn danger" id="dup_replace" type="button">แทนที่ (ข้อมูลเดิมหายไป)</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="simdlg" aria-labelledby="sim_title">
+    <div class="dupbox">
+      <h3 id="sim_title">ชื่อนี้ใกล้เคียงกับวิทยาลัยที่มีอยู่</h3>
+      <p id="sim_info" class="dup-info"></p>
+      <div class="dup-actions" id="sim_actions"></div>
+    </div>
+  </dialog>
   <dialog id="loadmodal" aria-labelledby="lm_title">
     <div class="lmbox">
       <div class="lmspin" aria-hidden="true"></div>
@@ -137,15 +157,26 @@
     <ol class="stepper admin-only" id="stepper" aria-label="ขั้นตอนการใช้งาน (คลิกย้อนกลับได้ ไปข้างหน้าได้เมื่อมีผลลัพธ์แล้ว)">
       <li data-n="1"><button type="button" aria-label="ขั้นที่ 1 อัปโหลด"><i>1</i><span>อัปโหลด</span></button></li><li data-n="2"><button type="button" aria-label="ขั้นที่ 2 ตรวจสอบ"><i>2</i><span>ตรวจสอบ</span></button></li><li data-n="3"><button type="button" aria-label="ขั้นที่ 3 รวมไฟล์"><i>3</i><span>รวมไฟล์</span></button></li><li data-n="4"><button type="button" aria-label="ขั้นที่ 4 ใส่เงื่อนไข"><i>4</i><span>ใส่เงื่อนไข</span></button></li><li data-n="5"><button type="button" aria-label="ขั้นที่ 5 ดูตาราง"><i>5</i><span>ดูตาราง</span></button></li><li data-n="6"><button type="button" aria-label="ขั้นที่ 6 ส่งออก"><i>6</i><span>ส่งออก</span></button></li>
     </ol>
-    <!-- ============ ภาพรวม ============ -->
+    <!-- ============ หน้าแรก ============ -->
     <section id="overview" class="page">
+      <section class="colleges" id="colleges" aria-labelledby="colh">
+        <div class="colhead"><h2 id="colh">วิทยาลัยในระบบ</h2><span class="muted" id="colcount"></span></div>
+        <div class="collist" id="collist"></div>
+        <p class="muted colempty" id="colempty" hidden>ยังไม่มีข้อมูลวิทยาลัยในระบบ เริ่มจากกรอกชื่อวิทยาลัยและเลือกไฟล์ข้อมูลด้านล่าง</p>
+      </section>
       <div class="hero">
         <div class="hero-copy">
           <h2 id="herotitle">ตารางสอนทั้งวิทยาลัย<br>จากไฟล์เดียว</h2>
           <p id="herotext">วางไฟล์ข้อมูลที่ช่องด้านขวา หรือเลือกไฟล์จากเครื่อง ระบบจะอ่านไฟล์ เลือกครู จัดห้อง และตรวจทุกคาบโดยอัตโนมัติ ไม่ต้องแก้ไขข้อมูลด้วยตนเอง</p>
           <form class="setup admin-only" id="setup" onsubmit="return false">
+            <fieldset class="opt cname">
+              <legend><span class="hn">1</span>ชื่อวิทยาลัย <em class="req">จำเป็น</em></legend>
+              <input id="cname" list="cnames" autocomplete="off" maxlength="120" placeholder="เช่น วิทยาลัยเทคนิคเชียงใหม่" aria-describedby="cname_hint">
+              <datalist id="cnames"></datalist>
+              <small id="cname_hint" class="muted">ข้อมูลของแต่ละวิทยาลัยเก็บแยกกัน ถ้ากรอกชื่อที่มีอยู่แล้ว ระบบจะถามก่อนว่าจะเพิ่มข้อมูลหรือแทนที่ของเดิม</small>
+            </fieldset>
             <fieldset class="opt">
-              <legend><span class="hn">1</span>เลือกวิธีจัดตาราง</legend>
+              <legend><span class="hn">2</span>เลือกวิธีจัดตาราง</legend>
               <div class="methods" id="methods">
                 <label class="mcard"><input type="radio" name="method" value="cpsat" checked><span><b>CP-SAT <em>แนะนำ</em></b><small>แม่นยำ ไม่ให้คาบชนกัน</small></span></label>
                 <label class="mcard"><input type="radio" name="method" value="ga"><span><b>Genetic Algorithm</b><small>สุ่มและคัดเลือกตารางที่ดี</small></span></label>
@@ -154,7 +185,7 @@
               </div>
             </fieldset>
             <div class="hero-actions">
-              <span class="hn">2</span>
+              <span class="hn">3</span>
               <button class="btn primary big" id="pickfile" type="button"><svg width="20" height="20"><use href="#i-up"/></svg>เลือกไฟล์ แล้วเริ่มอ่านข้อมูล</button>
             </div>
           </form>
@@ -213,7 +244,7 @@
     <section id="schedule" class="page" hidden>
       <div id="noschedule" class="empty" hidden>
         <h2>ยังไม่มีตารางสอน</h2>
-        <p>วางไฟล์ข้อมูลที่หน้า <a href="#overview">ภาพรวม</a> แล้วตารางจะมาปรากฏที่นี่</p>
+        <p>วางไฟล์ข้อมูลที่หน้า <a href="#overview">หน้าแรก</a> แล้วตารางจะมาปรากฏที่นี่</p>
       </div>
       <div id="schedbody" hidden>
         <div id="notice" class="notice" hidden role="status" aria-live="polite"></div>
@@ -372,10 +403,10 @@
       <div class="card" id="manual-1"><div class="cardhead">1. เริ่มใช้งานใน 3 ขั้น</div><div class="cardbody">
         <ol>
           <li><b>เข้าสู่ระบบ</b> ผู้ดูแล (admin) ใช้ได้ทุกฟังก์ชัน ครูและนักเรียนดูตารางและส่งออกได้อย่างเดียว</li>
-          <li>ที่หน้า <b>ภาพรวม</b> วางไฟล์ข้อมูล (Excel / CSV / JSON) ในกรอบ หรือคลิกเลือกไฟล์ ถ้ายังไม่มีไฟล์ ให้เลือกข้อมูลตัวอย่าง เล็ก/กลาง/ใหญ่</li>
+          <li>ที่<b>หน้าแรก</b> กรอกชื่อวิทยาลัย แล้ววางไฟล์ข้อมูล (Excel / CSV / JSON) ในกรอบ หรือคลิกเลือกไฟล์ ถ้ายังไม่มีไฟล์ ให้เลือกข้อมูลตัวอย่าง เล็ก/กลาง/ใหญ่</li>
           <li>รอแถบความคืบหน้าเสร็จ ระบบจะอ่านไฟล์ ปรับข้อมูลที่ขาด และจัดตารางโดยอัตโนมัติ แล้วพาไปหน้า <b>จัดตารางเรียน</b></li>
         </ol>
-        <p class="note">ไม่มีหน้าตรวจ error ให้ต้องแก้ ค่าที่อ่านไม่ได้หรือขาดไปจะถูกเติมให้และจดไว้ในกล่อง "ระบบปรับข้อมูลให้อัตโนมัติ" ที่หน้าภาพรวม</p>
+        <p class="note">ไม่มีหน้าตรวจ error ให้ต้องแก้ ค่าที่อ่านไม่ได้หรือขาดไปจะถูกเติมให้และจดไว้ในกล่อง "ระบบปรับข้อมูลให้อัตโนมัติ" ที่หน้าแรก</p>
         <table class="kv"><tr><th>บัญชีทดสอบ</th><th>สิทธิ์</th></tr>
           <tr><td class="mono">admin / admin1234</td><td>ผู้ดูแล: นำเข้า จัดตาราง ตั้งค่า</td></tr>
           <tr><td class="mono">teacher / teacher1234</td><td>ดูตาราง ค้นหา ส่งออก</td></tr>
@@ -404,7 +435,7 @@
           <tr><td>เงื่อนไข</td><td>เงื่อนไขพิเศษของวิทยาลัยที่ระบุไว้ในไฟล์ (ถ้ามี) ระบบนำไปใช้โดยอัตโนมัติ</td></tr>
           <tr><td>ลงทะเบียน</td><td>ใช้ตรวจว่านักเรียนเรียนตรงกับแผนของกลุ่มหรือไม่</td></tr></table>
         <h3 class="sub" style="margin-top:14px">แบบที่ 2: ตารางแบบรายการ (CSV / Excel)</h3>
-        <p>ไฟล์เดียวที่แต่ละแถวคือหนึ่งรายวิชา เช่น <span class="mono">รหัส, ชื่อวิชา, ครู, กลุ่ม, คาบ, ห้อง</span> หัวคอลัมน์ภาษาไทยหรืออังกฤษที่ใกล้เคียงก็อ่านได้ ถ้ามีไฟล์ครู ห้อง กลุ่ม แยก ระบบจะใช้ด้วย ถ้าไม่มี จะสร้างให้จากรายวิชา ดาวน์โหลด <a href="/api/template/xlsx">แม่แบบ Excel</a> ได้ที่หน้าภาพรวม</p>
+        <p>ไฟล์เดียวที่แต่ละแถวคือหนึ่งรายวิชา เช่น <span class="mono">รหัส, ชื่อวิชา, ครู, กลุ่ม, คาบ, ห้อง</span> หัวคอลัมน์ภาษาไทยหรืออังกฤษที่ใกล้เคียงก็อ่านได้ ถ้ามีไฟล์ครู ห้อง กลุ่ม แยก ระบบจะใช้ด้วย ถ้าไม่มี จะสร้างให้จากรายวิชา ดาวน์โหลด <a href="/api/template/xlsx">แม่แบบ Excel</a> ได้ที่หน้าแรก</p>
         <h3 class="sub" style="margin-top:14px">ตารางเวลา</h3>
         <p>ถ้าไฟล์ไม่ระบุ ระบบใช้ จันทร์–ศุกร์ 12 คาบ คาบละ 1 ชั่วโมง 08:00–20:00 คาบ 5 (12:00–13:00) เป็นคาบพัก ถ้าไฟล์มีชีตวันและคาบเรียน ระบบใช้ตามไฟล์</p>
         <h3 class="sub" style="margin-top:14px">ระบบปรับข้อมูลให้อัตโนมัติอย่างไร</h3>

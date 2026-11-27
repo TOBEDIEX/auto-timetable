@@ -19,7 +19,7 @@ const { chromium } = require('playwright'); const fs = require('fs');
   let p = await mk(desk);
   await p.waitForTimeout(800); await p.screenshot({ path: `${out}/ui_overview_empty.png` });
   await p.addStyleTag({ content: '#toast{display:none!important}' });
-  await p.setInputFiles('#files', files);
+  await p.fill('#cname', 'smoke-' + require('path').basename(__filename, '.js') + '-' + Math.random().toString(36).slice(2, 8)); await p.setInputFiles('#files', files);
   await p.waitForSelector('#sec-prep-check:not([hidden])', { timeout: 30000 });
   await p.waitForSelector('#chk_clean .okpanel'); await p.waitForTimeout(500);
   await p.screenshot({ path: `${out}/ui_step2_clean.png`, fullPage: true });

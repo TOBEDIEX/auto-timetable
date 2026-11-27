@@ -9,7 +9,7 @@ const { chromium } = require('playwright'); const fs = require('fs');
   await p.waitForSelector('#app:not([hidden])'); await p.evaluate(() => localStorage.setItem('tt_guide_off', '1')); await p.reload(); await p.waitForSelector('#app:not([hidden])');
   console.log('quality menu on the upload page:', await p.$('#qualityopt') ? 'STILL THERE' : 'gone', '| quality field visible in advanced:', await p.$eval('#quality', e => e.type));
   await p.route('**/api/auto/import', async r => { await new Promise(x => setTimeout(x, 4500)); r.continue(); });   // a slow upload, so the pop-up can be seen
-  await p.setInputFiles('#files', fs.readdirSync(dir).map(f => dir + '/' + f));
+  await p.fill('#cname', 'smoke-' + require('path').basename(__filename, '.js') + '-' + Math.random().toString(36).slice(2, 8)); await p.setInputFiles('#files', fs.readdirSync(dir).map(f => dir + '/' + f));
   await p.waitForSelector('#loadmodal[open]'); await p.waitForTimeout(2800); await p.screenshot({ path: out + '-loading.png' });
   console.log('pop-up open:', await p.evaluate(() => document.querySelector('#loadmodal').open), '| steps done/on:', await p.$$eval('#lm_steps li.done', e => e.length), await p.$$eval('#lm_steps li.on', e => e.length));
   await p.waitForSelector('#sec-prep-check:not([hidden])', { timeout: 30000 }); await p.waitForTimeout(500);

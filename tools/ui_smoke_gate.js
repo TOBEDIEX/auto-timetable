@@ -14,7 +14,7 @@ files = dict(official.sample_files())
 rows = files['register.csv'].decode('utf-8-sig').splitlines()
 files['register.csv'] = ('\\n'.join([rows[0]] + [r if i < 2 else r.split(',')[0] + ',BAD-%d' % i for i, r in enumerate(rows[1:])]) + '\\n').encode()
 [open(n, 'wb').write(d) for n, d in files.items()]"`);
-  await p.setInputFiles('#files', fs.readdirSync(dir).map(f => dir + '/' + f));
+  await p.fill('#cname', 'smoke-' + require('path').basename(__filename, '.js') + '-' + Math.random().toString(36).slice(2, 8)); await p.setInputFiles('#files', fs.readdirSync(dir).map(f => dir + '/' + f));
   await p.waitForSelector('#sec-prep-check:not([hidden])', { timeout: 30000 });
   await p.waitForSelector('#gatebar:not([hidden])', { timeout: 10000 });
   console.log('gatebar:', (await p.textContent('#gatebar')).slice(0, 90));

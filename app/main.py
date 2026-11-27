@@ -5,6 +5,7 @@ import contextvars
 import hashlib
 import io
 import json
+import re
 import os
 import threading
 import time
@@ -280,18 +281,34 @@ class WorkspaceMiddleware:
             return await self.app(scope, receive, send)
         method = scope["method"]
         headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", [])}
-        from urllib.parse import parse_qs
+        from urllib.parse import parse_qs, unquote
         query = parse_qs(scope.get("query_string", b"").decode("latin1"))
         explicit = self._int(headers.get("x-college")) if headers.get("x-college") else self._int((query.get("college") or [None])[0])   # a plain link carries it in the address
         cookie = self._int(self._cookie(headers.get("cookie", ""), COLLEGE_COOKIE))   # a cookie of its own, NOT the session: the session cookie is rewritten by every concurrent response, which would undo a switch
         ws = _load_workspace(explicit if explicit is not None else cookie)
         creator = path.startswith(self.CREATORS)
+        new_name = unquote(headers["x-college-new"]).strip() if headers.get("x-college-new") else ""   # the home page says "this is a NEW college called ..."
+        if creator and new_name and (scope.get("session") or {}).get("user", {}).get("role") == "admin":
+            old = store.find_by_name(new_name)
+            if old is not None:   # the page asks first (/api/colleges/check); this only stops a stale page from overwriting by accident
+                return await JSONResponse({"detail": f"มีวิทยาลัยชื่อ {old['name']} อยู่แล้ว", "code": "college_exists", "college": old["id"]}, status_code=409)(scope, receive, send)
+            try:
+                ws = _load_workspace(store.create(new_name))
+            except store.StoreError as e:
+                return await JSONResponse({"detail": str(e)}, status_code=422)(scope, receive, send)
+            created_named = True
+        else:
+            created_named = False
         colleges_api = path.startswith("/api/colleges")
         mutating = (method in ("POST", "PUT", "DELETE", "PATCH") or creator) and not colleges_api
-        created = False
+        if explicit is not None and ws is None and not colleges_api and not created_named:   # the tab names a college that is gone: never fall back to another one
+            return await JSONResponse({"detail": "วิทยาลัยที่เปิดอยู่ไม่พบหรือถูกลบแล้ว", "code": "college_gone"}, status_code=409)(scope, receive, send)
+        created = created_named
         user_ = (scope.get("session") or {}).get("user") or {}
         can_write = user_.get("role") == "admin"   # anybody else is refused by the route itself (401 / 403): no college is made or demanded for them
-        if ws is None and not colleges_api and can_write:
+        if created_named:
+            pass
+        elif ws is None and not colleges_api and can_write:
             if creator:
                 ws = _load_workspace(store.create_unnamed())
                 created = True
@@ -1039,6 +1056,16 @@ async def colleges_list(request: Request, _: dict = Depends(user)):
     bound = _ws().college_id
     return {"colleges": [{**c, "active": c["id"] == bound, "running": bool(c["id"] in WORKSPACES and any(j["status"] == "running" for j in WORKSPACES[c["id"]].jobs.values()))}
                          for c in store.list_colleges()], "active": bound}
+
+
+@app.get("/api/colleges/check")
+async def colleges_check(name: str = "", _: dict = Depends(admin)):
+    """Before an upload: is this name already a college? (the page then asks replace / add / cancel) and which names look like it."""
+    name = re.sub(r"\s+", " ", name).strip()
+    if not name:
+        raise HTTPException(422, "ต้องระบุชื่อวิทยาลัย")
+    old = store.find_by_name(name)
+    return {"name": name, "exists": old, "similar": [{"id": c["id"], "name": c["name"]} for c in store.similar(name)]}
 
 
 @app.post("/api/colleges/{cid}/open")

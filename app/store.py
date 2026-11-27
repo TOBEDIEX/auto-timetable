@@ -121,7 +121,9 @@ def find_by_name(name: str) -> Optional[dict]:
 
 
 def similar(name: str, limit: int = 3) -> list[dict]:
-    """Colleges whose name is close to `name` but not the same (one contains the other, or most of the characters agree)."""
+    """Colleges whose name is close to `name` but not the same: one contains the other, or the two read almost alike
+    (a spelling slip, a missing word). Used to ask "is this the same college?" before a second copy is made."""
+    from difflib import SequenceMatcher
     key = norm(name)
     out = []
     if len(key) < 4:
@@ -131,8 +133,7 @@ def similar(name: str, limit: int = 3) -> list[dict]:
         if other == key or is_auto_name(c["name"]):
             continue
         short, long_ = sorted((key, other), key=len)
-        common = sum(1 for ch in short if ch in long_)
-        if (len(short) >= 5 and short in long_) or common / max(1, len(long_)) >= 0.85:
+        if (len(short) >= 5 and short in long_) or SequenceMatcher(None, key, other).ratio() >= 0.85:
             out.append(c)
     return out[:limit]
 
