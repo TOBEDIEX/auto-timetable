@@ -307,7 +307,7 @@ def build_problem(tables: dict, cfg: Optional[Config] = None, mapping: Optional[
             guessed = _infer_columns(table, headers, rows, cmap)
             for f in guessed:
                 issues.append(Issue("fix", fname, first_row - 1,
-                                    f"เดาคอลัมน์ '{headers[cmap[f]]}' เป็น {f} จากเนื้อหา", "", "guess_column"))
+                                    f"กำหนดคอลัมน์ '{headers[cmap[f]]}' เป็น {f} จากเนื้อหา", "", "guess_column"))
             missing = [f for f in REQUIRED[table] if f not in cmap]
             for f in missing:
                 issues.append(Issue("fix", fname, first_row - 1, f"ไม่พบคอลัมน์ {f} ใช้ค่าเริ่มต้นแทน", "", "missing_column"))

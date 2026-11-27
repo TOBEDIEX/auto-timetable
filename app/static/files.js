@@ -45,8 +45,8 @@ function fdRender() {
   $("#fd_mode").hidden = !FD.editable;
   $("#fd_mode").textContent = editing ? "ดูอย่างเดียว" : "✎ แก้ไขข้อมูล";
   $("#fd_hint").textContent = editing
-    ? "คลิกช่องไหนก็พิมพ์แก้ได้ หัวตาราง (แถวสีเข้ม) ก็แก้ได้ กด “บันทึก” เมื่อเสร็จ ระบบจะอ่านไฟล์ทั้งหมดใหม่"
-    : FD.editable ? "ดูข้อมูลทุกแถว กด “แก้ไขข้อมูล” ถ้าต้องการแก้" : "ไฟล์นี้ดูได้อย่างเดียว";
+    ? "คลิกช่องใดก็ได้เพื่อแก้ไข รวมถึงหัวตาราง (แถวสีเข้ม) เมื่อเสร็จแล้วคลิก “บันทึก” ระบบจะอ่านไฟล์ทั้งหมดใหม่"
+    : FD.editable ? "ดูข้อมูลทุกแถว คลิก “แก้ไขข้อมูล” หากต้องการแก้ไข" : "ไฟล์นี้ดูได้อย่างเดียว";
   const head = fdEl("tr", {}, [fdEl("th", { text: "#", className: "rn" })]);
   for (let c = 0; c < FD.cols; c++) head.append(fdEl("th", { text: c + 1, className: "ci" }));
   if (editing) head.append(fdEl("th", { text: "", className: "ac" }));
@@ -108,7 +108,7 @@ async function fdSave() {
   if (!n) return;
   const hasWork = window.hasSchedule === true || (typeof condCount === "function" && condCount() > 0);
   const warn = hasWork ? "\n\nเงื่อนไขที่ตั้งไว้และตารางเดิมจะถูกล้าง เพราะเป็นของข้อมูลชุดเก่า" : "";
-  if (!confirm(`บันทึกการแก้ไข (${$("#fd_status").textContent}) แล้วอ่านไฟล์ทั้งหมดใหม่ใช่ไหม?${warn}`)) return;
+  if (!confirm(`บันทึกการแก้ไข (${$("#fd_status").textContent}) แล้วอ่านไฟล์ทั้งหมดใหม่ใช่หรือไม่?${warn}`)) return;
   const body = { version: FD.version, sheet: FD.sheet,
                  set: [...FD.set].map(([k, v]) => { const [r, c] = k.split(",").map(Number); return [r, c, v]; }),
                  delete: [...FD.del], append: FD.add.filter((row) => row.some((v) => String(v || "").trim())) };
@@ -122,12 +122,12 @@ async function fdSave() {
 }
 
 function fdClose() {
-  if (FD.editing && fdChanges() && !confirm("ยังไม่ได้บันทึกการแก้ไข ปิดและทิ้งการแก้ไขใช่ไหม?")) return;
+  if (FD.editing && fdChanges() && !confirm("ยังไม่ได้บันทึกการแก้ไข ต้องการปิดและยกเลิกการแก้ไขใช่หรือไม่?")) return;
   $("#filedlg").close();
 }
 
 $("#fd_close").addEventListener("click", fdClose);
-$("#filedlg").addEventListener("cancel", (e) => { if (FD.editing && fdChanges() && !confirm("ยังไม่ได้บันทึกการแก้ไข ปิดและทิ้งการแก้ไขใช่ไหม?")) e.preventDefault(); });
+$("#filedlg").addEventListener("cancel", (e) => { if (FD.editing && fdChanges() && !confirm("ยังไม่ได้บันทึกการแก้ไข ต้องการปิดและยกเลิกการแก้ไขใช่หรือไม่?")) e.preventDefault(); });
 $("#fd_prev").addEventListener("click", () => fdGo(FD.offset - FD.pageSize));
 $("#fd_next").addEventListener("click", () => fdGo(FD.offset + FD.pageSize));
 $("#fd_mode").addEventListener("click", () => { FD.editing = !FD.editing; if (!FD.editing) { FD.set.clear(); FD.del.clear(); FD.add = []; } fdRender(); });
@@ -139,7 +139,7 @@ $("#fd_addrow").addEventListener("click", async () => {
 $("#fd_save").addEventListener("click", fdSave);
 $("#fd_discard").addEventListener("click", () => { FD.set.clear(); FD.del.clear(); FD.add = []; fdRender(); });
 $("#fd_sheet").addEventListener("change", async (e) => {
-  if (FD.editing && fdChanges() && !confirm("ยังไม่ได้บันทึกการแก้ไข เปลี่ยนชีตแล้วทิ้งการแก้ไขใช่ไหม?")) { e.target.value = FD.sheet; return; }
+  if (FD.editing && fdChanges() && !confirm("ยังไม่ได้บันทึกการแก้ไข ต้องการเปลี่ยนชีตและยกเลิกการแก้ไขใช่หรือไม่?")) { e.target.value = FD.sheet; return; }
   Object.assign(FD, { sheet: e.target.value, set: new Map(), del: new Set(), add: [], offset: 0 });
   if (await fdLoad()) fdRender();
 });

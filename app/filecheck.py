@@ -69,7 +69,7 @@ def _grid_notes(grid, dup_check: bool = True, header: int = 0) -> tuple[int, lis
             more = f" (และอีก {len(rs) - 3} แถว)" if len(rs) > 3 else ""
             notes.append(f"รหัส {code} ซ้ำกัน {len(rs)} แถว: {lst}{more} · "
                          + ("ข้อมูลเหมือนกันทุกช่อง ไม่มีผลต่อข้อมูล · " if same else "ข้อมูลต่างกัน ระบบใช้แถวแรก (แถว %d) และไม่ใช้แถวที่เหลือ ตรวจว่าแถวแรกถูกต้อง · " % (first[0] + 1))
-                         + "วิธีแก้: กด “แก้ไข” แล้วลบแถวที่ไม่ต้องการ หรือเปลี่ยนรหัสให้ไม่ซ้ำ")
+                         + "วิธีแก้: คลิก “แก้ไข” แล้วลบแถวที่ไม่ต้องการ หรือเปลี่ยนรหัสให้ไม่ซ้ำ")
             where.append(first[0] + 1)
         if len(dups) > 3:
             notes.append(f"และมีรหัสซ้ำอีก {len(dups) - 3} รหัส (รวมซ้ำทั้งหมด {len(dups)} รหัส) ดูทั้งหมดในหน้าต่าง “ดูทั้งหมด”")
@@ -77,7 +77,7 @@ def _grid_notes(grid, dup_check: bool = True, header: int = 0) -> tuple[int, lis
         blank = [i for i, r in data if not any(str(c or "").strip() for c in r[:2])]
         if blank:
             shown = ", ".join(str(i + 1) for i in blank[:8]) + (f" และอีก {len(blank) - 8} แถว" if len(blank) > 8 else "")
-            notes.append(f"แถว {shown} ไม่มีรหัสหรือชื่อ ระบบจะข้ามแถวเหล่านี้ · วิธีแก้: กด “แก้ไข” เติมรหัสและชื่อ หรือลบแถว")
+            notes.append(f"แถว {shown} ไม่มีรหัสหรือชื่อ ระบบจะข้ามแถวเหล่านี้ · วิธีแก้: คลิก “แก้ไข” เติมรหัสและชื่อ หรือลบแถว")
             where.append(blank[0] + 1)
     return len(data), notes, where
 
@@ -112,7 +112,7 @@ def _check_one(fname: str, data: bytes) -> list[dict]:
             elif t:
                 out.append(_entry(fname, ROLE_TH[t], n, "ok", notes, size, _pv(grid), where))
             else:
-                out.append(_entry(fname, "ไม่ทราบชนิด", n, "warn", ["ระบบเดาชนิดตารางจากหัวคอลัมน์ไม่ได้ จะลองใช้เป็นรายวิชา"], size, _pv(grid)))
+                out.append(_entry(fname, "ไม่ทราบชนิด", n, "warn", ["ระบบระบุชนิดตารางจากหัวคอลัมน์ไม่ได้ จะลองใช้เป็นรายวิชา"], size, _pv(grid)))
         elif low.endswith(".xlsx") or low.endswith(".xlsm"):
             import openpyxl
             wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
@@ -130,7 +130,7 @@ def _check_one(fname: str, data: bytes) -> list[dict]:
                 elif t:
                     out.append(_entry(name, ROLE_TH[t], n, "ok", notes, size, _pv(grid[loader.find_header_row(t, grid):]), where))
                 else:
-                    out.append(_entry(name, "ไม่ทราบชนิด", n, "warn", ["ระบบเดาชนิดตารางจากหัวคอลัมน์ไม่ได้"], size, _pv(grid)))
+                    out.append(_entry(name, "ไม่ทราบชนิด", n, "warn", ["ระบบระบุชนิดตารางจากหัวคอลัมน์ไม่ได้"], size, _pv(grid)))
         elif low.endswith(".json"):
             doc = json.loads(loader._decode(data))
             keys = [k for k in ("teachers", "rooms", "groups", "courses", "students") if isinstance(doc, dict) and doc.get(k)]
@@ -238,7 +238,7 @@ def crosscheck(files: list[tuple[str, bytes]], prob) -> list[dict]:
 
         if "room" not in found:
             out.append(_finding("warn", 2, "room.csv", "ไม่มีไฟล์ room.csv (ข้อมูลห้อง) ในชุดนี้",
-                                "ระบบสร้างห้องสมมติให้เอง (ไม่ตรวจความจุ ตรวจไม่ได้ว่าห้องพอ) ถ้ามีไฟล์ห้องจริง ให้เพิ่มแล้วอัปโหลดใหม่", code="room_file_missing"))
+                                "ระบบสร้างห้องขึ้นแทนโดยอัตโนมัติ (ไม่ตรวจความจุ จึงไม่ทราบว่าห้องเพียงพอหรือไม่) ถ้ามีไฟล์ห้องจริง ให้เพิ่มแล้วอัปโหลดใหม่", code="room_file_missing"))
         # subjects that are registered but nobody may teach. A subject that does not exist in subject.csv is a different
         # problem (its register row is already reported above), so it is not blamed on teach.csv here.
         h, rows, _ = found["register"]

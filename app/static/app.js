@@ -112,16 +112,16 @@ async function boot() {
 
 /* ---------- overview ---------- */
 const FIX_LABEL = {
-  default_value: "ใช้ค่าเริ่มต้นแทนค่าที่อ่านไม่ได้", missing_column: "ไม่พบคอลัมน์: ใช้ค่าเริ่มต้น", guess_column: "เดาคอลัมน์จากเนื้อหา",
+  default_value: "ใช้ค่าเริ่มต้นแทนค่าที่อ่านไม่ได้", missing_column: "ไม่พบคอลัมน์: ใช้ค่าเริ่มต้น", guess_column: "กำหนดคอลัมน์จากเนื้อหา",
   gen_id: "สร้างรหัสให้แถวที่ไม่มีรหัส", dup_id: "รหัสซ้ำ", bad_slot: "เวลาไม่ว่างที่อ่านไม่ได้ (ข้าม)", no_teacher: "วิชาไม่มีครู (สร้างครูสมมติ)",
   no_group: "วิชาไม่มีกลุ่ม (สร้างกลุ่มสมมติ)", ref_created: "สร้างครู/กลุ่มที่ถูกอ้างถึงแต่ไม่มีในไฟล์", name_to_id: "แปลงชื่อเป็นรหัส",
   derived_table: "สร้างตารางครู/กลุ่มจากรายวิชา", rooms_generated: "สร้างห้องให้พอกับจำนวนคาบ", room_type_remap: "ย้ายไปใช้ห้องประเภทที่มีอยู่",
   capacity_relaxed: "กลุ่มใหญ่กว่าห้อง: ใช้ห้องใหญ่สุด", block_clamped: "ลดคาบติดกันให้พอดีช่วงเวลา", avail_cleared: "ยกเลิกการไม่ว่างทุกคาบ",
-  cap_raised: "ปรับเพดานคาบสอนต่อวันของครู", overload: "ครูมีคาบเกินเวลาที่มี (จัดเท่าที่ลงได้)", unknown_sheet: "ชีตที่ไม่รู้จัก", guess_sheet: "เดาชีตเป็นรายวิชา",
-  unreadable_file: "อ่านไฟล์ไม่ได้ (ข้าม)", warn: "คำเตือน", fix: "ปรับอัตโนมัติ",
+  cap_raised: "ปรับเพดานคาบสอนต่อวันของครู", overload: "ครูมีคาบเกินเวลาที่มี (จัดเท่าที่ลงได้)", unknown_sheet: "ชีตที่ไม่รู้จัก", guess_sheet: "ระบุชีตเป็นรายวิชาจากเนื้อหา",
+  unreadable_file: "อ่านไฟล์ไม่ได้ (ข้าม)", warn: "คำเตือน", fix: "ปรับข้อมูลโดยอัตโนมัติ",
   grid: "อ่านตารางคาบ", rooms_no_capacity: "ห้องไม่มีความจุ/ประเภท (ใช้ได้ทุกวิชา)", register_loaded: "อ่านการลงทะเบียน",
   block_assumed: "ข้อมูลไม่ระบุคาบติดกัน (ใช้บล็อกไม่เกิน 4 คาบ)", teacher_assigned: "เลือกครูให้อัตโนมัติ", teacher_choice: "เลือกครูจากรายชื่อที่สอนได้",
-  subject_no_teacher: "วิชาไม่มีครูสอนในข้อมูล (จัดไม่ได้)", subject_no_periods: "วิชาไม่มีจำนวนคาบ (ข้าม)", group_unknown: "ข้ามแถวที่กลุ่มไม่มีในไฟล์กลุ่มเรียน (ไม่สร้างกลุ่มเอง)", advisors_read: "อ่านครูที่ปรึกษาของกลุ่ม", teacher_columns: "อ่านข้อมูลเพิ่มของครู (ตำแหน่ง/แผนก/ชั่วโมง/เวลาไม่สะดวก)", subject_columns: "อ่านชนิดห้องของวิชา",
+  subject_no_teacher: "วิชาไม่มีครูสอนในข้อมูล (จัดไม่ได้)", subject_no_periods: "วิชาไม่มีจำนวนคาบ (ข้าม)", group_unknown: "ข้ามแถวที่กลุ่มไม่มีในไฟล์กลุ่มเรียน (ระบบไม่สร้างกลุ่มขึ้นเอง)", advisors_read: "อ่านครูที่ปรึกษาของกลุ่ม", teacher_columns: "อ่านข้อมูลเพิ่มของครู (ตำแหน่ง/แผนก/ชั่วโมง/เวลาไม่สะดวก)", subject_columns: "อ่านชนิดห้องของวิชา",
   unavail_loaded: "อ่านเวลาไม่ว่าง", plan_loaded: "อ่านแผนการเรียน", weights_loaded: "ใช้ค่าเงื่อนไขจากไฟล์", enroll_ok: "ตรวจการลงทะเบียน", enroll_differs: "นักเรียนเรียนต่างจากแผนกลุ่ม",
 };
 
@@ -161,7 +161,7 @@ async function loadOverview() {
     ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = "–"));
     $("#progtext").textContent = "ยังไม่มีข้อมูล"; setRing(0); $("#fixcard").hidden = true; $("#runline").innerHTML = "";
     $("#herotitle").innerHTML = "ตารางสอนทั้งวิทยาลัย<br>จากไฟล์เดียว";
-    $("#herotext").textContent = "ลากไฟล์ข้อมูลมาวางบนตารางทางขวา ระบบอ่านไฟล์ เลือกครู จัดห้อง และตรวจให้ครบทุกคาบ ไม่ต้องแก้ข้อผิดพลาดเอง";
+    $("#herotext").textContent = "วางไฟล์ข้อมูลที่ช่องด้านขวา หรือเลือกไฟล์จากเครื่อง ระบบจะอ่านไฟล์ เลือกครู จัดห้อง และตรวจทุกคาบโดยอัตโนมัติ ไม่ต้องแก้ไขข้อมูลด้วยตนเอง";
     if (!$("#overview").hidden) setStepper(1);   // only when this page is the one on screen: a refresh in the background must not move the bar
     loadHeat(); return;
   }
@@ -183,7 +183,7 @@ async function loadOverview() {
       : `มี ${r.unplaced} บล็อกที่ยังวางไม่ได้ ดูสาเหตุที่หน้าจัดตารางเรียน ตารางที่ได้ไม่มีคาบชนกัน`;
     $("#runline").innerHTML = `<a class="btn primary" href="#schedule">เปิดตาราง</a><span class="pill ${r.ok ? "ok" : "bad"}">${r.ok ? "ผ่านการตรวจสอบ" : "ยังมีข้อขัดแย้ง"}</span><span class="pill ${r.conflicts ? "bad" : "ok"}">ชนกัน ${r.conflicts}</span>${r.unplaced ? `<span class="pill warn">วางไม่ได้ ${r.unplaced} บล็อก</span>` : ""}`;
   } else {
-    $("#herotitle").innerHTML = "ข้อมูลพร้อมแล้ว<br>รอจัดตาราง"; $("#herotext").textContent = "อ่านไฟล์เรียบร้อย ตั้งเงื่อนไขพิเศษก่อนได้ (ไม่ตั้งก็ได้) แล้วกดเริ่มจัดตาราง";
+    $("#herotitle").innerHTML = "ข้อมูลพร้อมแล้ว<br>รอจัดตาราง"; $("#herotext").textContent = "อ่านไฟล์เรียบร้อย สามารถตั้งเงื่อนไขพิเศษก่อนได้ (ไม่บังคับ) แล้วคลิกเริ่มจัดตาราง";
     $("#runline").innerHTML = me.role === "admin" ? '<a class="btn primary big" href="#schedule">ตั้งเงื่อนไข แล้วเริ่มจัดตาราง</a>' : "";
   }
   renderFixes(o.fixes);
@@ -200,21 +200,21 @@ const FIX_PLAIN = {
   teacher_columns: ["read", "อ่านข้อมูลเพิ่มของครูแล้ว (ตำแหน่ง แผนก ชั่วโมงสอน เวลาที่ไม่สะดวก)"], subject_columns: ["read", "อ่านข้อมูลเพิ่มของวิชาแล้ว (ชนิดห้อง เรียนรวม เวลาที่ล็อก)"],
   teacher_assigned: ["read", "เลือกครูให้แต่ละวิชาจากรายชื่อครูที่สอนวิชานั้นได้แล้ว"],
   block_assumed: ["guess", "ไฟล์ไม่ได้บอกว่าวิชาไหนต้องเรียนติดกันกี่คาบ ระบบจึงให้เรียนติดกันครั้งละไม่เกิน 4 คาบ (เช่น 5 คาบ จะเป็น 4 + 1)"],
-  rooms_no_capacity: ["guess", "ไฟล์ห้องไม่บอกความจุและชนิดห้อง ระบบจึงให้ทุกห้องใช้ได้กับทุกวิชา (จึงตรวจไม่ได้ว่าห้องจุพอไหม)"],
+  rooms_no_capacity: ["guess", "ไฟล์ห้องไม่ระบุความจุและชนิดห้อง ระบบจึงถือว่าทุกห้องใช้ได้กับทุกวิชา (ตรวจสอบความจุของห้องไม่ได้)"],
   teacher_choice: ["guess", "บางวิชามีครูสอนได้หลายคน ระบบเลือกให้แล้ว"], rooms_generated: ["guess", "ไม่มีข้อมูลห้อง ระบบสร้างห้องสมมติให้พอกับจำนวนคาบ"],
   room_type_remap: ["guess", "วิชาที่ต้องการห้องชนิดที่ไม่มี ระบบให้ไปใช้ห้องชนิดที่มีอยู่แทน"], derived_table: ["guess", "ไฟล์ไม่มีรายชื่อครู/กลุ่ม ระบบสร้างรายชื่อจากรายวิชาให้"],
-  guess_sheet: ["guess", "ระบบเดาว่าชีตนี้คือรายวิชา"], unknown_sheet: ["guess", "มีชีตที่ระบบไม่รู้จัก"],
+  guess_sheet: ["guess", "ระบบระบุว่าชีตนี้คือรายวิชาจากเนื้อหา"], unknown_sheet: ["guess", "มีชีตที่ระบบไม่รู้จัก"],
   capacity_relaxed: ["fixed", "กลุ่มเรียนที่คนมากกว่าห้องที่ใหญ่ที่สุด ระบบให้ใช้ห้องใหญ่ที่สุด"], block_clamped: ["fixed", "ช่วงเรียนที่ติดกันยาวเกินเวลาที่มี ระบบลดความยาวลงให้พอดี"],
-  avail_cleared: ["fixed", "ครูหรือห้องที่ไม่ว่างทุกคาบ ระบบยกเลิกข้อห้ามนั้น ไม่งั้นจัดไม่ได้เลย"], cap_raised: ["fixed", "ครูที่สอนวันละไม่พอกับจำนวนคาบ ระบบเพิ่มจำนวนคาบสูงสุดต่อวันให้"],
-  overload: ["fixed", "ครูมีคาบมากกว่าเวลาที่มี ระบบจัดให้เท่าที่ลงได้"], dup_id: ["fixed", "มีรหัสซ้ำ ระบบใช้แถวแรกและไม่ใช้แถวที่ซ้ำ"],
-  group_unknown: ["fixed", "มีแถวที่กลุ่มเรียนไม่อยู่ในไฟล์กลุ่ม ระบบข้ามแถวเหล่านั้น (ไม่สร้างกลุ่มเอง)"], subject_no_periods: ["fixed", "วิชาที่ไม่มีจำนวนคาบ ระบบข้ามไป"],
-  subject_no_teacher: ["fixed", "วิชาที่ไม่มีครูสอนได้เลย จัดไม่ได้ ต้องเพิ่มครูให้วิชานี้"], unreadable_file: ["fixed", "ไฟล์ที่อ่านไม่ได้ ระบบข้ามไป"],
+  avail_cleared: ["fixed", "ครูหรือห้องที่ไม่ว่างทุกคาบ ระบบยกเลิกข้อห้ามนั้น มิฉะนั้นจะจัดตารางไม่ได้"], cap_raised: ["fixed", "ครูที่สอนวันละไม่พอกับจำนวนคาบ ระบบเพิ่มจำนวนคาบสูงสุดต่อวันให้"],
+  overload: ["fixed", "ครูมีคาบมากกว่าเวลาที่มี ระบบจัดเท่าที่ลงได้"], dup_id: ["fixed", "มีรหัสซ้ำ ระบบใช้แถวแรกและไม่ใช้แถวที่ซ้ำ"],
+  group_unknown: ["fixed", "มีแถวที่กลุ่มเรียนไม่อยู่ในไฟล์กลุ่ม ระบบข้ามแถวเหล่านั้น (ระบบไม่สร้างกลุ่มขึ้นเอง)"], subject_no_periods: ["fixed", "วิชาที่ไม่มีจำนวนคาบ ระบบข้ามไป"],
+  subject_no_teacher: ["fixed", "วิชาที่ไม่มีครูที่สอนได้ จัดตารางไม่ได้ ต้องเพิ่มครูให้วิชานี้"], unreadable_file: ["fixed", "ไฟล์ที่อ่านไม่ได้ ระบบข้ามไป"],
   enroll_differs: ["fixed", "นักเรียนบางคนเรียนต่างจากแผนของกลุ่ม"],
 };
 const FIX_TONE = {
-  read: { icon: "✓", title: "ระบบอ่านข้อมูลได้ดังนี้", sub: "ไม่ต้องทำอะไร" },
-  guess: { icon: "💡", title: "ไฟล์ไม่ได้บอก ระบบเลยสมมติให้", sub: "ถ้าไม่ตรงกับที่ต้องการ ให้บอกผ่านแชทในขั้นใส่เงื่อนไข หรือแก้ไฟล์" },
-  fixed: { icon: "🔧", title: "ระบบปรับหรือข้ามข้อมูลบางอย่างให้", sub: "ควรเปิดดูว่าถูกต้องไหม" },
+  read: { icon: "✓", title: "ระบบอ่านข้อมูลได้ดังนี้", sub: "ไม่ต้องดำเนินการ" },
+  guess: { icon: "i", title: "ไฟล์ไม่ได้ระบุ ระบบจึงใช้ค่ามาตรฐาน", sub: "หากไม่ตรงกับที่ต้องการ ให้ระบุผ่านแชทในขั้นใส่เงื่อนไข หรือแก้ไขไฟล์" },
+  fixed: { icon: "!", title: "ระบบปรับหรือข้ามข้อมูลบางรายการ", sub: "ควรตรวจสอบว่าถูกต้องหรือไม่" },
 };
 function fixesHtml(f) {
   const by = { read: [], guess: [], fixed: [] };
@@ -243,7 +243,7 @@ function restoreChoice() {
     for (const n of ["method"]) { const el = document.querySelector(`#setup input[name="${n}"][value="${c[n]}"]`); if (el) el.checked = true; }
   } catch { /* storage may be blocked */ }
 }
-function syncAdvanced() { const c = chosen(); $("#alg").value = c.method; }  // "จัดตารางใหม่เอง" starts from the same choice
+function syncAdvanced() { const c = chosen(); $("#alg").value = c.method; }  // "จัดตารางใหม่" starts from the same choice
 $$("#setup input").forEach((i) => i.addEventListener("change", () => { syncAdvanced(); try { localStorage.setItem("tt_choice", JSON.stringify(chosen())); } catch { /* ignore */ } }));
 restoreChoice(); syncAdvanced();
 function sendFiles(files) {
@@ -296,7 +296,7 @@ function startLoad(promise, note) {
     $("#job").hidden = true; $("#herogrid").classList.remove("busy");
     await loadOverview(); await loadConditions(); loadLlm();   // the example sentences are built from this file's names
     setupStep = 2; applyGate(r.gate);
-    toast(r.stopped ? "อ่านไฟล์แล้ว แต่พบปัญหาร้ายแรง ระบบหยุดไว้ก่อน ดูที่ขั้นที่ 2 แล้วแก้ไฟล์" : "อ่านไฟล์แล้ว ตรวจผลที่หน้านี้ แล้วกดถัดไป", 6000);
+    toast(r.stopped ? "อ่านไฟล์แล้ว แต่พบปัญหาร้ายแรง ระบบหยุดไว้ก่อน ดูที่ขั้นที่ 2 แล้วแก้ไฟล์" : "อ่านไฟล์แล้ว โปรดตรวจสอบผลที่หน้านี้ แล้วคลิกถัดไป", 6000);
     location.hash = "#schedule"; route();
   }).catch((e) => { hideLoading(); $("#job").hidden = true; $("#herogrid").classList.remove("busy"); toast(e.message, 8000); });
 }
@@ -396,7 +396,7 @@ async function selectUnit(td, root) {
   try {
     const r = await api(`/api/edit/options?course_id=${encodeURIComponent(sel.course_id)}&index=${sel.index}`);
     r.slots.forEach(([d, s]) => { const c = root.querySelector(`td[data-d="${d}"][data-p="${s}"]:not([data-course])`); if (c) c.classList.add("ok-slot"); });
-    editMsg(r.slots.length ? `ย้ายไปได้ ${r.slots.length} ช่อง (สีเขียว)` : "บล็อกนี้ไม่มีช่องที่ย้ายไปได้เลย");
+    editMsg(r.slots.length ? `ย้ายไปได้ ${r.slots.length} ช่อง (สีเขียว)` : "บล็อกนี้ไม่มีช่องที่ย้ายไปได้");
   } catch (e) { editMsg(e.message, "bad"); }
 }
 async function dropOn(td, root) {
@@ -553,7 +553,7 @@ $("#go").addEventListener("click", async () => {
     try { r = await api("/api/generate", { json: body }); }
     catch (e) {
       // first timetable with known problems in the files: never silent, one explicit "go on anyway"
-      if (!/^พบปัญหา/.test(e.message) || !confirm(e.message + "\n\nจัดต่อโดยข้ามรายการที่ผิดใช่ไหม?")) throw e;
+      if (!/^พบปัญหา/.test(e.message) || !confirm(e.message + "\n\nต้องการจัดต่อโดยข้ามรายการที่ผิดใช่หรือไม่?")) throw e;
       r = await api("/api/generate", { json: { ...body, ack: true } });
     }
     $("#runbox2").hidden = false; renderTrace("#trace2", []); watchJob(r.job_id, { bar: "#jbar2", trace: "#trace2", now: "#nowline2", done: () => { toast("จัดตารางเสร็จแล้ว"); loadSchedule(); } });
@@ -682,7 +682,7 @@ function applyGate(g) {
   g = g || {}; stepInfo.stop = !!g.stop; window._gate = g;
   const bar = $("#gatebar");
   bar.hidden = !g.stop;
-  bar.innerHTML = g.stop ? `<b>⛔ หยุดการทำงาน: ${esc(g.why || "ข้อมูลมีปัญหาร้ายแรง")}</b><small>ยังกดจัดตาราง เพิ่ม หรือแก้เงื่อนไขไม่ได้ ไปที่ขั้นที่ 2 แล้วกด “แก้ไข” ที่ไฟล์ หรืออัปโหลดไฟล์ใหม่ ระบบจะปลดล็อกให้เองเมื่อแก้แล้ว</small>` : "";
+  bar.innerHTML = g.stop ? `<b>⛔ หยุดการทำงาน: ${esc(g.why || "ข้อมูลมีปัญหาร้ายแรง")}</b><small>ขณะนี้ไม่สามารถจัดตาราง เพิ่ม หรือแก้ไขเงื่อนไขได้ ไปที่ขั้นที่ 2 แล้วคลิก “แก้ไข” ที่ไฟล์ หรืออัปโหลดไฟล์ใหม่ ระบบจะปลดล็อกโดยอัตโนมัติเมื่อแก้ไขแล้ว</small>` : "";
   const lockGo = !!g.stop;
   const go = $("#go"); if (go) go.disabled = lockGo || !$("#cancel").disabled;   // a running job (cancel is enabled) keeps it off too
   $$("[data-apply]").forEach((b) => { b.disabled = lockGo; b.title = lockGo ? "ยังเพิ่มเงื่อนไขไม่ได้ ข้อมูลมีปัญหาร้ายแรง" : ""; });
@@ -701,7 +701,7 @@ function paintStepLocks() {
     const n = +li.dataset.n, lock = stepLocked(n), b = li.querySelector("button");
     li.classList.toggle("locked", lock); b.setAttribute("aria-disabled", String(lock));
     li.classList.toggle("stopped", lock && stepInfo.stop && n >= 4);
-    b.title = lock ? (stepInfo.stop && n >= 4 ? "หยุดอยู่: ข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ในขั้นที่ 2 ก่อน" : n >= 5 ? "ยังไม่มีตาราง ต้องกด เริ่มจัดตาราง ก่อน" : "ยังไม่มีข้อมูล ต้องอัปโหลดไฟล์ก่อน") : "กดเพื่อไปขั้นนี้";
+    b.title = lock ? (stepInfo.stop && n >= 4 ? "หยุดอยู่: ข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ในขั้นที่ 2 ก่อน" : n >= 5 ? "ยังไม่มีตาราง ต้องคลิก เริ่มจัดตาราง ก่อน" : "ยังไม่มีข้อมูล ต้องอัปโหลดไฟล์ก่อน") : "กดเพื่อไปขั้นนี้";
   });
 }
 async function syncStepLocks() {
@@ -724,7 +724,7 @@ function goStep(n) {
 $$("#stepper li button").forEach((b) => b.addEventListener("click", async () => {
   const n = +b.closest("li").dataset.n;
   await syncStepLocks();
-  if (stepLocked(n)) { toast(stepInfo.stop && n >= 4 ? "หยุดอยู่ เพราะข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ในขั้นที่ 2 ก่อน (กด “แก้ไข” ที่ไฟล์ หรืออัปโหลดใหม่)" : n >= 5 ? "ยังไปขั้นนี้ไม่ได้ เพราะยังไม่มีตาราง กด เริ่มจัดตาราง ในขั้นที่ 4 ก่อน" : "ยังไปขั้นนี้ไม่ได้ เพราะยังไม่มีข้อมูล อัปโหลดไฟล์ในขั้นที่ 1 ก่อน", 5000); return; }
+  if (stepLocked(n)) { toast(stepInfo.stop && n >= 4 ? "ระบบหยุดการทำงานเนื่องจากข้อมูลมีปัญหาร้ายแรง ให้แก้ไขไฟล์ในขั้นที่ 2 ก่อน (คลิก “แก้ไข” ที่ไฟล์ หรืออัปโหลดใหม่)" : n >= 5 ? "ยังไปขั้นนี้ไม่ได้ เนื่องจากยังไม่มีตาราง ให้คลิก เริ่มจัดตาราง ในขั้นที่ 4 ก่อน" : "ยังไปขั้นนี้ไม่ได้ เพราะยังไม่มีข้อมูล อัปโหลดไฟล์ในขั้นที่ 1 ก่อน", 5000); return; }
   goStep(n);
 }));
 async function afterFileEdit() {   // the files were read again: old conditions and timetable are gone
@@ -740,7 +740,7 @@ async function loadPrep() {
   const rowHtml = (f) => {
     const has = f.idx !== null && f.idx !== undefined;
     const pv = f.preview && f.preview.rows.length
-      ? `<div class="pvbox" hidden><div class="tablewrap"><table><tr>${f.preview.headers.map((x) => `<th>${esc(x)}</th>`).join("")}</tr>${f.preview.rows.map((r) => `<tr>${r.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</table></div><small class="muted">แสดง ${f.preview.rows.length} แถวแรก กด “ดูทั้งหมด” เพื่อดูทุกแถว</small></div>` : "";
+      ? `<div class="pvbox" hidden><div class="tablewrap"><table><tr>${f.preview.headers.map((x) => `<th>${esc(x)}</th>`).join("")}</tr>${f.preview.rows.map((r) => `<tr>${r.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</table></div><small class="muted">แสดง ${f.preview.rows.length} แถวแรก คลิก “ดูทั้งหมด” เพื่อดูทุกแถว</small></div>` : "";
     const btns = has ? `<div class="fileacts">${pv ? FILE_BTN(f, "pv") : ""}${f.editable ? FILE_BTN(f, "all") : ""}${f.editable ? FILE_BTN(f, "edit") : ""}${f.edited ? '<span class="pill ok">แก้ไขแล้ว</span>' : ""}</div>` : "";
     return `<div class="filerow"><span class="st ${f.status}" aria-label="${f.status}">${FILE_ICON[f.status]}</span><div><b>${esc(f.file)}</b><small>${esc(f.kind)}</small></div><div>${f.notes.map((n, i) => `<small class="note">${esc(n)}${has && f.note_rows && f.note_rows[i] ? ` <button class="linkbtn" type="button" data-act="goto" data-idx="${f.idx}" data-sheet="${esc(f.sheet || "")}" data-row="${f.note_rows[i]}" data-ed="${f.editable ? 1 : 0}">ไปที่แถว ${f.note_rows[i]} ›</button>` : ""}</small>`).join("") || '<small>ปกติ</small>'}</div><span class="n">${f.rows.toLocaleString()} แถว</span>${btns || pv ? `<div class="pvwrap">${btns}${pv}</div>` : ""}</div>`;
   };
@@ -756,17 +756,17 @@ async function loadPrep() {
   const fnd = (stage) => (d.findings || []).filter((x) => x.stage === stage).map((x) => { const [c, ic] = LV[x.level] || LV.info; return `<div class="finding ${c}"><span class="st ${c}">${ic}</span><div><b>${esc(x.file)}</b>${wtChip(x)} ${esc(x.message)}${x.fix ? `<small>${esc(x.fix)}</small>` : ""}</div></div>`; }).join("");
   const n2 = (d.findings || []).filter((x) => x.stage === 2).length;
   $("#chk_findings").innerHTML = n2 ? `<h4 style="margin:18px 0 6px">ความสัมพันธ์ระหว่างไฟล์ (${n2} ข้อสังเกต)</h4>${fnd(2)}`
-    : '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ตรวจความสัมพันธ์ระหว่างไฟล์ครบแล้ว ไม่พบปัญหา</b></div><div class="okchips"><span>✓ ครู</span><span>✓ วิชา</span><span>✓ กลุ่มเรียน</span><span>✓ ห้อง</span></div><small>ทุกรหัสที่ไฟล์หนึ่งอ้างถึงอีกไฟล์ มีอยู่จริง ไม่มีรหัสที่ลอยอยู่ลอย ๆ และไม่มีแถวซ้ำ</small></div>';
+    : '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ตรวจความสัมพันธ์ระหว่างไฟล์ครบแล้ว ไม่พบปัญหา</b></div><div class="okchips"><span>✓ ครู</span><span>✓ วิชา</span><span>✓ กลุ่มเรียน</span><span>✓ ห้อง</span></div><small>ทุกรหัสที่ไฟล์หนึ่งอ้างถึงในอีกไฟล์ มีอยู่จริง ไม่มีรหัสที่ไม่มีข้อมูลอ้างอิง และไม่มีแถวซ้ำ</small></div>';
   $("#merge_findings").innerHTML = fnd(3);
   const errs = ((d.gate && d.gate.items) || []).filter((x) => x.tier === "serious" || x.tier === "fatal");
   const bw = $("#blockwarn");
   bw.hidden = !errs.length || !!(d.gate && d.gate.stop);   // a stop has its own red bar at the top
-  bw.innerHTML = errs.length ? `<b>พบ ${errs.length} ปัญหาที่ทำให้จัดตารางไม่ครบ</b><small>${esc(errs[0].file)} ${esc(errs[0].message)} · ดูรายละเอียดที่ขั้นที่ 2 ถ้ากด เริ่มจัดตาราง ระบบจะถามยืนยันอีกครั้ง</small>` : "";
-  $("#chk_clean").innerHTML = d.clean ? '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ไฟล์ครบและถูกต้อง ผ่านอัตโนมัติ</b></div><small>ไม่มีค่าไหนที่ระบบต้องเดา แก้ หรือสมมติแทน กดถัดไปได้เลย รายการที่ระบบอ่านและค่ามาตรฐานที่ใช้ดูได้ด้านล่าง</small></div>' : "";
+  bw.innerHTML = errs.length ? `<b>พบ ${errs.length} ปัญหาที่ทำให้จัดตารางไม่ครบ</b><small>${esc(errs[0].file)} ${esc(errs[0].message)} · ดูรายละเอียดที่ขั้นที่ 2 เมื่อคลิก เริ่มจัดตาราง ระบบจะขอการยืนยันอีกครั้ง</small>` : "";
+  $("#chk_clean").innerHTML = d.clean ? '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ไฟล์ครบและถูกต้อง ผ่านอัตโนมัติ</b></div><small>ไม่มีค่าใดที่ระบบต้องแก้ไขหรือกำหนดแทน สามารถคลิกถัดไปได้ รายการที่ระบบอ่านและค่ามาตรฐานที่ใช้ดูได้ด้านล่าง</small></div>' : "";
   const info = (d.fixes && d.fixes.info) || [];
   const used = info.filter((x) => !String(x.kind).startsWith("unspecified")), unspec = info.filter((x) => String(x.kind).startsWith("unspecified"));
   const li = (x) => `<li>${esc(x.message)}</li>`;
-  $("#chk_info").innerHTML = info.length ? `<details class="infobox"><summary>สิ่งที่ระบบอ่านและค่ามาตรฐานที่ใช้ (${used.length}) · ที่ไฟล์ไม่ได้ระบุ (${unspec.length}) <small class="muted">ข้อมูลเฉย ๆ ไม่ใช่ปัญหา</small></summary>`
+  $("#chk_info").innerHTML = info.length ? `<details class="infobox"><summary>สิ่งที่ระบบอ่านและค่ามาตรฐานที่ใช้ (${used.length}) · ที่ไฟล์ไม่ได้ระบุ (${unspec.length}) <small class="muted">ข้อมูลประกอบ ไม่ใช่ปัญหา</small></summary>`
     + (used.length ? `<h5>ที่ระบบอ่านและใช้ค่าอะไร</h5><ul>${used.map(li).join("")}</ul>` : "")
     + (unspec.length ? `<h5>ที่ไฟล์ไม่ได้ระบุ ระบบจึงถือว่าไม่มีข้อจำกัด และผลที่ตามมา</h5><ul>${unspec.map(li).join("")}</ul>` : "") + "</details>" : "";
   const fx = d.fixes && d.fixes.total ? d.fixes : null;
@@ -779,7 +779,7 @@ async function loadPrep() {
 }
 $$("#sec-prep-check [data-next], #sec-prep-merge [data-next]").forEach((b) => b.addEventListener("click", () => {
   const to = Math.min(4, setupStep + 1);
-  if (stepInfo.stop && to >= 4) { toast("หยุดอยู่ เพราะข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ก่อน (กด “แก้ไข” ที่ไฟล์ หรืออัปโหลดใหม่)", 6000); return; }
+  if (stepInfo.stop && to >= 4) { toast("ระบบหยุดการทำงานเนื่องจากข้อมูลมีปัญหาร้ายแรง ให้แก้ไขไฟล์ก่อน (คลิก “แก้ไข” ที่ไฟล์ หรืออัปโหลดใหม่)", 6000); return; }
   showPrep(to);
 }));
 $$("#sec-prep-merge [data-back]").forEach((b) => b.addEventListener("click", () => showPrep(2)));
@@ -792,8 +792,8 @@ function setSetupMode(on) {
   document.body.classList.toggle("presched", on);
   $("#noschedule").hidden = true; $("#schedbody").hidden = false;
   $("#go").textContent = on ? "เริ่มจัดตาราง" : "จัดตารางใหม่";
-  $("#step1title").textContent = on ? "ตั้งเงื่อนไขก่อนจัดตาราง (ไม่ตั้งก็ได้)" : "บอกสิ่งที่อยากเปลี่ยน";
-  $("#step3title").textContent = on ? "พร้อมแล้ว กดเริ่มจัดตาราง" : "จัดตารางใหม่เอง";
+  $("#step1title").textContent = on ? "ตั้งเงื่อนไขก่อนจัดตาราง (ไม่บังคับ)" : "บอกสิ่งที่อยากเปลี่ยน";
+  $("#step3title").textContent = on ? "พร้อมแล้ว กดเริ่มจัดตาราง" : "จัดตารางใหม่";
   $("#step3lead").textContent = on ? "ระบบจะจัดตารางตามวิธีที่เลือกไว้ และเงื่อนไขที่ตั้งไว้ด้านบน" : "เมื่อยืนยันเงื่อนไข ระบบจัดตารางใหม่ให้อัตโนมัติอยู่แล้ว ปุ่มนี้ใช้เมื่ออยากให้ลองจัดอีกรอบ";
   if (on) { $$("#sec-grid,#sec-report,#sec-find").forEach((e) => (e.hidden = true)); $("#notice").hidden = true; syncAdvanced(); loadPrep(); showPrep(setupStep); }
   else { $$("#sec-prep-check,#sec-prep-merge").forEach((e) => (e.hidden = true)); setStepper(5); }
@@ -810,7 +810,7 @@ function renderConditions(list) {
   if (window._gate && window._gate.stop) $$("#condlist [data-cid]").forEach((b) => { const off = !window._gate.can_remove_conditions; b.disabled = off; b.title = off ? "ลบเงื่อนไขไม่ได้ ข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ก่อน" : ""; });
   $$("#condlist [data-cid]").forEach((b) => b.addEventListener("click", async () => {
     if (busyRegen) { toast("กำลังจัดตารางอยู่ รอสักครู่"); return; }
-    if (!confirm("ยกเลิกเงื่อนไขนี้ แล้วจัดตารางใหม่ใช่ไหม?")) return;
+    if (!confirm("ต้องการยกเลิกเงื่อนไขนี้ แล้วจัดตารางใหม่ใช่หรือไม่?")) return;
     try {
       const r = await api("/api/conditions/" + b.dataset.cid, { method: "DELETE" });
       renderConditions(r.conditions);
@@ -881,14 +881,14 @@ function renderWhy(ex) {
   const legend = kinds.map((k) => `<mark class="k-${esc(k)}">${esc(WHY_KIND[k] || k)}</mark>`).join(" ");
   const means = (ex.spans || []).map((sp) => `<li><mark class="k-${esc(sp.kind)}">${esc(sp.text)}</mark> → ${esc(sp.means)}</li>`).join("");
   const ul = (arr) => (arr && arr.length ? `<ul>${arr.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
-  return `<details class="why"${ex.open ? " open" : ""}><summary>🔍 ดูว่าผมอ่านอะไร รู้อะไร และคิดยังไง</summary>
-    <h5>ผมอ่านข้อความของคุณแบบนี้ <small>(ระบายสีตามชนิด)</small></h5>
+  return `<details class="why"${ex.open ? " open" : ""}><summary>การตีความข้อความ: ระบบอ่านอะไร ทราบอะไร และประมวลผลอย่างไร</summary>
+    <h5>การอ่านข้อความที่ท่านพิมพ์ <small>(ระบายสีตามชนิด)</small></h5>
     <p class="whymsg">${msg}</p>${legend ? `<p class="whyleg">${legend}</p>` : ""}
-    ${means ? `<ul class="whymeans">${means}</ul>` : '<p class="muted">ไม่เจอคำที่รู้จัก (ชื่อ วัน เวลา หรือคำสั่ง)</p>'}
-    ${ex.unused && ex.unused.length ? `<h5>ส่วนที่ผมไม่ได้ใช้</h5><p>${ex.unused.map((u) => `<mark class="k-unused">${esc(u)}</mark>`).join(" ")}</p>` : ""}
-    ${ex.known && ex.known.length ? `<h5>ผมรู้อะไรจากข้อมูลของคุณ</h5>${ul(ex.known)}` : ""}
-    <h5>ผมแปลงเป็นเงื่อนไขอย่างไร</h5><ol>${(ex.steps || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ol>
-    ${ex.tips && ex.tips.length ? `<h5 class="tiph">ควรปรับข้อความตรงไหน</h5>${ul(ex.tips)}` : ""}
+    ${means ? `<ul class="whymeans">${means}</ul>` : '<p class="muted">ไม่พบคำที่ระบบรู้จัก (ชื่อ วัน เวลา หรือคำสั่ง)</p>'}
+    ${ex.unused && ex.unused.length ? `<h5>ส่วนที่ระบบไม่ได้ใช้</h5><p>${ex.unused.map((u) => `<mark class="k-unused">${esc(u)}</mark>`).join(" ")}</p>` : ""}
+    ${ex.known && ex.known.length ? `<h5>ข้อมูลที่ระบบทราบ</h5>${ul(ex.known)}` : ""}
+    <h5>ขั้นตอนการแปลงเป็นเงื่อนไข</h5><ol>${(ex.steps || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ol>
+    ${ex.tips && ex.tips.length ? `<h5 class="tiph">ข้อเสนอแนะในการปรับข้อความ</h5>${ul(ex.tips)}` : ""}
   </details>`;
 }
 function aiBubble(cls, html) { const d = document.createElement("div"); d.className = "bub " + cls; d.innerHTML = html; const log = $("#ai_log"); log.appendChild(d); log.scrollTop = log.scrollHeight; return d; }
@@ -905,13 +905,13 @@ async function aiSend() {
     const rej = (r.rejected || []).map((x) => `<div class="msg w">${esc(x.error)}</div>`).join("");
     const im = r.impact ? `<div class="impact"><b>ผลกระทบต่อตารางตอนนี้</b><span>${r.impact.blocks ? `ต้องย้ายหรือปรับ ${r.impact.blocks} บล็อก (${r.impact.periods} คาบ)` + (r.impact.groups.length ? ` ของกลุ่ม ${r.impact.groups.map(esc).join(", ")}${r.impact.groups_total > r.impact.groups.length ? ` และอีก ${r.impact.groups_total - r.impact.groups.length} กลุ่ม` : ""}` : "") : "ไม่กระทบตารางที่จัดไว้ตอนนี้"}</span></div>` : "";
     const acts = r.actions.length
-      ? `<div class="acts"><b>ผมจะตั้งเงื่อนไขนี้:</b>${r.actions.map((a, i) => `<label class="${a.warn ? "flagged" : ""}"><input type="checkbox" data-i="${i}" ${a.warn ? "" : "checked"}> ${esc(a.text)}${a.warn ? `<small class="warnline">⚠ ${esc(a.warn)} ติ๊กเองถ้าถูกต้อง</small>` : ""}</label>`).join("")}${im}<button class="btn primary lg" type="button" data-apply>${window.hasSchedule === false ? "ยืนยันเงื่อนไขนี้" : "ยืนยัน แล้วจัดตารางใหม่"}</button><small>ไม่ถูกต้อง? พิมพ์บอกใหม่ได้เลย ยังไม่มีอะไรเปลี่ยนจนกว่าจะกดยืนยัน</small></div>` : "";
+      ? `<div class="acts"><b>ระบบจะตั้งเงื่อนไขต่อไปนี้:</b>${r.actions.map((a, i) => `<label class="${a.warn ? "flagged" : ""}"><input type="checkbox" data-i="${i}" ${a.warn ? "" : "checked"}> ${esc(a.text)}${a.warn ? `<small class="warnline">⚠ ${esc(a.warn)} เลือกเครื่องหมายเองหากถูกต้อง</small>` : ""}</label>`).join("")}${im}<button class="btn primary lg" type="button" data-apply>${window.hasSchedule === false ? "ยืนยันเงื่อนไขนี้" : "ยืนยัน แล้วจัดตารางใหม่"}</button><small>หากไม่ถูกต้อง สามารถพิมพ์ข้อความใหม่ได้ ระบบจะไม่เปลี่ยนแปลงข้อมูลจนกว่าจะคลิกยืนยัน</small></div>` : "";
     const b = aiBubble("bot" + (r.type === "ask" ? " ask" : ""), esc(r.text) + acts + rej + renderWhy(r.explain) + (r.mode !== "llm" ? `<div class="muted" style="font-size:13px;margin-top:4px">${esc(r.mode)}</div>` : ""));
     const ap = b.querySelector("[data-apply]");
     if (ap && window._gate && window._gate.stop) { ap.disabled = true; ap.title = "ยังเพิ่มเงื่อนไขไม่ได้ ข้อมูลมีปัญหาร้ายแรง"; }
     if (ap) ap.addEventListener("click", async () => {
       const chosen = [...b.querySelectorAll("input[type=checkbox]")].filter((c) => c.checked).map((c) => r.actions[+c.dataset.i]);
-      if (!chosen.length) { toast("ติ๊กเลือกอย่างน้อยหนึ่งรายการ"); return; }
+      if (!chosen.length) { toast("เลือกอย่างน้อยหนึ่งรายการ"); return; }
       if (busyRegen) { toast("กำลังจัดตารางอยู่ รอสักครู่"); return; }
       ap.disabled = true; b.querySelectorAll("input").forEach((c) => (c.disabled = true));
       try {
@@ -919,7 +919,7 @@ async function aiSend() {
         renderConditions(a.conditions);
         aiHist.push({ role: "assistant", content: "ตั้งเงื่อนไขแล้ว: " + (a.applied.join(" · ") || "ไม่มีรายการใหม่") });
         if (!a.applied.length) { aiBubble("bot", esc((a.skipped || []).join(" · ") || "ไม่มีรายการที่ใช้ได้")); return; }
-        if (window.hasSchedule === false) { loadPrep(); aiBubble("bot", "บันทึกเงื่อนไขแล้ว ตั้งเพิ่มได้อีก หรือกด เริ่มจัดตาราง ด้านล่างเมื่อพร้อม"); toast("บันทึกเงื่อนไขแล้ว"); return; }
+        if (window.hasSchedule === false) { loadPrep(); aiBubble("bot", "บันทึกเงื่อนไขแล้ว สามารถตั้งเพิ่มได้ หรือคลิก เริ่มจัดตาราง ด้านล่างเมื่อพร้อม"); toast("บันทึกเงื่อนไขแล้ว"); return; }
         aiBubble("bot", "รับเงื่อนไขแล้ว กำลังจัดตารางใหม่ให้ ดูความคืบหน้าในกล่องด้านบน");
         goTab("grid");
         await regenerate(a.applied);

@@ -266,7 +266,7 @@ def test_explanation_shows_what_was_read_known_unused_and_what_to_change(prob):
     assert any("ต้องสอน" in k and "คาบ/สัปดาห์" in k for k in ex["known"])
     assert any("เพดาน 6 คาบ/สัปดาห์" in k for k in ex["known"])
     assert any("6 คาบ" in x for x in ex["tips"])                                    # hours vs periods advice
-    assert ex["steps"][-1] == "ยังไม่เปลี่ยนอะไรจนกว่าจะกด ยืนยัน"
+    assert ex["steps"][-1] == "ระบบจะไม่เปลี่ยนแปลงข้อมูลจนกว่าจะคลิก ยืนยัน"
     assert all(ex["message"][s["s"]:s["e"]] == s["text"] for s in ex["spans"])      # every span points at real text
 
 

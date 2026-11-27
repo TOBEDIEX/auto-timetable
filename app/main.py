@@ -526,10 +526,10 @@ def _ingest(data: list, zip_notes: list) -> tuple:
     """Files -> (problem, issues, file report, cross-file findings). Raises 422 with a Thai message and changes nothing."""
     gone = official.describe_missing(data)
     if gone:
-        raise HTTPException(422, gone + " (ระบบไม่เดาข้อมูลแทน)")
+        raise HTTPException(422, gone + " (ระบบจะไม่กำหนดข้อมูลแทน)")
     prob, issues = loader.auto_load(data)
     if not prob.courses:
-        raise HTTPException(422, "อ่านรายวิชาจากไฟล์นี้ไม่ได้เลย (ไม่พบตารางที่มีรหัสวิชา/ครู/กลุ่ม/จำนวนคาบ) ลองส่งไฟล์ที่มีรายวิชา")
+        raise HTTPException(422, "ไม่สามารถอ่านรายวิชาจากไฟล์นี้ได้ (ไม่พบตารางที่มีรหัสวิชา/ครู/กลุ่ม/จำนวนคาบ) ลองส่งไฟล์ที่มีรายวิชา")
     report = filecheck.check_files(data) + [{"file": zn, "kind": "ไฟล์ zip", "rows": 0, "status": "warn", "notes": [msg], "size": 0, "idx": None, "sheet": ""} for zn, msg in zip_notes]
     return prob, issues, report, filecheck.crosscheck(data, prob)
 
@@ -571,11 +571,11 @@ def _ingest_staged(data: list, zip_notes: list) -> tuple:
             except HTTPException as second:
                 if official.missing_files(merged):
                     S.staged = merged[:60]
-                    raise HTTPException(422, f"{second.detail} · ระบบจำไฟล์ที่ส่งมาแล้ว {len(merged)} ไฟล์ไว้ แนบเฉพาะไฟล์ที่ขาดเพิ่มได้เลย")
+                    raise HTTPException(422, f"{second.detail} · ระบบจำไฟล์ที่ส่งมาแล้ว {len(merged)} ไฟล์ไว้ สามารถแนบเฉพาะไฟล์ที่ขาดเพิ่มเติมได้")
                 raise second
         if official.missing_files(data):
             S.staged = data[:60]
-            raise HTTPException(422, f"{first.detail} · ระบบจำไฟล์ที่ส่งมาแล้ว {len(data)} ไฟล์ไว้ แนบเฉพาะไฟล์ที่ขาดเพิ่มได้เลย")
+            raise HTTPException(422, f"{first.detail} · ระบบจำไฟล์ที่ส่งมาแล้ว {len(data)} ไฟล์ไว้ สามารถแนบเฉพาะไฟล์ที่ขาดเพิ่มเติมได้")
         raise
 
 
