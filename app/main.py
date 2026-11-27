@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import archives, assistant, editing, filecheck, loader, official, sample, security, views
+from . import archives, assistant, editing, filecheck, loader, merge, official, sample, security, views
 from . import explain, fontsel, report_pdf, report_xlsx, rubric, severity, sources, store
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
@@ -803,8 +803,10 @@ def _ingest_staged(data: list, zip_notes: list) -> tuple:
 
 @app.post("/api/auto/import")
 async def auto_import(files: list[UploadFile] = File(...), method: str = Form("cpsat"), quality: str = Form("normal"),
-                      start: bool = Form(True), ack: bool = Form(False), _: dict = Depends(admin)):
-    """Any file(s) in -> repaired -> timetable job started. Never asks the user to fix anything."""
+                      start: bool = Form(True), ack: bool = Form(False), append: bool = Form(False), on_conflict: str = Form(""),
+                      _: dict = Depends(admin)):
+    """Any file(s) in -> repaired -> timetable job started. Never asks the user to fix anything.
+    append=true adds the files to the college's existing data instead of replacing it (see merge.py)."""
     data = [(f.filename or "file", await f.read()) for f in files]
     if not data:
         raise HTTPException(400, "ไม่พบไฟล์")
@@ -812,9 +814,33 @@ async def auto_import(files: list[UploadFile] = File(...), method: str = Form("c
         data, zip_notes = archives.expand(data)  # a .zip is treated as the files inside it
     except archives.ArchiveError as e:
         raise HTTPException(422, str(e))
+    if append:
+        return _append(data, zip_notes, on_conflict, ack)
     (prob, issues, report, found), data = _ingest_staged(data, zip_notes)   # data = the files actually used (may include an earlier incomplete set)
     method, quality = _job_choice(method, quality)
     return _adopt(prob, issues, ", ".join(n for n, _ in data), method, quality, start, report, found, ack, raw=data)
+
+
+def _append(data: list, zip_notes: list, on_conflict: str, ack: bool) -> dict:
+    """Add `data` to the open college's own files. Any problem (not mergeable, unreadable result) leaves the college exactly as it was.
+    The conditions and the timetable were made for the old data, so a change clears them (the page says so before it asks)."""
+    if not S.sources:
+        raise HTTPException(422, "วิทยาลัยนี้ยังไม่มีข้อมูลเดิมให้เพิ่มต่อ")
+    if _job_running():
+        raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จ (หรือกดยกเลิก) ก่อนเพิ่มข้อมูล")
+    try:
+        res = merge.merge_files(list(S.sources), data, on_conflict or None)
+    except merge.MergeError as e:
+        raise HTTPException(422, str(e))
+    info = {"report": res["report"], "conflicts": res["conflicts"][:20], "conflict_count": len(res["conflicts"])}
+    if res["needs_choice"]:
+        return {"needs_choice": True, "appended": info}
+    if not res["changed"]:
+        return {"unchanged": True, "appended": info}
+    prob, issues, report, found = _ingest(res["files"], zip_notes)
+    out = _adopt(prob, issues, ", ".join(n for n, _ in res["files"]), "cpsat", "normal", False, report, found, ack, raw=res["files"], edited=set(S.edited))
+    out["appended"] = info
+    return out
 
 
 def _source(idx: int):
@@ -1066,6 +1092,45 @@ async def colleges_check(name: str = "", _: dict = Depends(admin)):
         raise HTTPException(422, "ต้องระบุชื่อวิทยาลัย")
     old = store.find_by_name(name)
     return {"name": name, "exists": old, "similar": [{"id": c["id"], "name": c["name"]} for c in store.similar(name)]}
+
+
+@app.get("/api/colleges/{cid}/files")
+async def colleges_files(cid: int, _: dict = Depends(admin)):
+    """The files this college was loaded from, as one zip (what a user downloads before replacing or deleting the data)."""
+    info = store.get(cid)
+    if info is None:
+        raise HTTPException(404, "ไม่พบวิทยาลัยนี้")
+    ws = _load_workspace(cid)
+    files = list(ws.sources) if ws else []
+    if not files:
+        raise HTTPException(404, "วิทยาลัยนี้ไม่มีไฟล์ต้นฉบับเก็บไว้")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in files:
+            z.writestr(name, data)
+    from urllib.parse import quote
+    fname = re.sub(r'[\\/:*?"<>|]+', "_", info["name"]) + "-ไฟล์ต้นฉบับ.zip"
+    return Response(buf.getvalue(), media_type="application/zip", headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"})
+
+
+@app.delete("/api/colleges/{cid}")
+async def colleges_delete(cid: int, request: Request, _: dict = Depends(admin)):
+    """Really deletes a college (data, files, timetable). The caller must send its exact name, so a stray click or a stale page cannot do it."""
+    info = store.get(cid)
+    if info is None:
+        raise HTTPException(404, "ไม่พบวิทยาลัยนี้")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if store.norm(str(body.get("confirm_name", ""))) != store.norm(info["name"]) or not str(body.get("confirm_name", "")).strip():
+        raise HTTPException(422, "ชื่อที่พิมพ์ยืนยันไม่ตรงกับชื่อวิทยาลัย จึงยังไม่ลบ")
+    ws = _load_workspace(cid)
+    if ws is not None:
+        _discard_workspace(ws)
+    else:
+        store.delete(cid)
+    return {"deleted": cid, "name": info["name"]}
 
 
 @app.post("/api/colleges/{cid}/open")

@@ -42,6 +42,16 @@ const { chromium, devices } = require('playwright');
   await p.waitForSelector('#sec-prep-check:not([hidden]), #grid', { timeout: 40000 });
   const rep = await list(); const a = rep.find(r => r[0] === A), bb = rep.find(r => r[0] === B);
   ok('replace: A has the new data, B untouched, still 2', rep.length === 2 && a[1] !== 6 && bb[1] === two.find(r => r[0] === B)[1]);
+  // download the originals, then delete B (typing the name is required)
+  await p.goto(base + '/#overview'); await p.reload(); await p.waitForSelector('#collist .ccard');
+  const dl = await p.$$eval('#collist .ccard', cs => cs.map(c => [c.querySelector('h3').textContent, c.querySelector('a[download]').getAttribute('href')]));
+  const bl = dl.find(x => x[0] === B)[1]; const code = await p.evaluate(async u => (await fetch(u)).status, bl); ok('originals download as a zip', code === 200);
+  await p.click(`#collist .ccard:has(h3:text-is("${B}")) [data-del]`); await p.waitForSelector('#deldlg[open]'); await p.screenshot({ path: out + '_delete.png' });
+  ok('delete is locked until the name is typed', await p.$eval('#del_go', e => e.disabled));
+  await p.fill('#del_confirm', 'ชื่ออื่น'); ok('wrong name keeps it locked', await p.$eval('#del_go', e => e.disabled));
+  await p.fill('#del_confirm', B); ok('right name unlocks', !(await p.$eval('#del_go', e => e.disabled)));
+  await p.click('#del_go'); await p.waitForTimeout(1500);
+  const left = await list(); ok('B deleted, A still there', left.length === 1 && left[0][0] === A);
   console.log('errors:', errs);
   await b.close();
 })();

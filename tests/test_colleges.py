@@ -154,3 +154,28 @@ def test_similar_names_are_found_without_flagging_unrelated_ones(tmp_path):
         assert store.similar("smoke-ui_smoke_clean-a3f9c1") == []
     finally:
         store.init(os.path.join(os.environ["TT_DATA_DIR"], "timetable.db"))
+
+
+def test_download_originals_and_delete_needs_the_exact_name():
+    import io
+    import zipfile
+    c = _admin()
+    cid = _load(c, "small")
+    z = c.get(f"/api/colleges/{cid}/files")
+    assert z.status_code == 200 and z.headers["content-type"] == "application/zip"
+    assert zipfile.ZipFile(io.BytesIO(z.content)).namelist()
+    name = store.get(cid)["name"]
+    assert c.request("DELETE", f"/api/colleges/{cid}", json={"confirm_name": "ผิดชื่อ"}).status_code == 422
+    assert store.get(cid) is not None
+    other = _admin()
+    cb = _load(other, "small")
+    assert c.request("DELETE", f"/api/colleges/{cid}", json={"confirm_name": name}).json()["deleted"] == cid
+    assert store.get(cid) is None and cid not in M.WORKSPACES
+    assert store.get(cb) is not None and _groups(other, cb) == 6          # the other college is untouched
+    assert c.get(f"/api/colleges/{cid}/files").status_code == 404
+    gone = c.get("/api/problem", headers={"X-College": str(cid)})
+    assert gone.status_code == 409 and gone.json()["code"] == "college_gone"   # a stale tab is told, not shown someone else's data
+    teacher = TestClient(M.app)
+    teacher.post("/api/login", json={"username": "teacher", "password": "teacher1234"})
+    assert teacher.request("DELETE", f"/api/colleges/{cb}", json={"confirm_name": store.get(cb)["name"]}).status_code == 403
+    assert store.get(cb) is not None

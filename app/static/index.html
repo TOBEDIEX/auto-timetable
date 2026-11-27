@@ -121,10 +121,38 @@
       <h3 id="dup_title">มีข้อมูลของวิทยาลัยนี้อยู่แล้ว</h3>
       <p id="dup_info" class="dup-info"></p>
       <p class="dup-warn" id="dup_warn">ถ้าเลือก “แทนที่” ข้อมูลเดิมของวิทยาลัยนี้ (ไฟล์ เงื่อนไข และตาราง) จะหายไป กู้คืนไม่ได้</p>
+      <p class="dup-dl" id="dup_dl_wrap"><a id="dup_dl" class="btn sm" href="#" download>ดาวน์โหลดไฟล์ต้นฉบับเดิมเก็บไว้ก่อน (.zip)</a></p>
+      <p class="muted dup-note" id="dup_note">“เพิ่มข้อมูล” เก็บข้อมูลเดิมไว้ แล้วเพิ่มแถวใหม่จากไฟล์ที่เลือก (แถวที่มีอยู่แล้วจะถูกข้าม) รองรับไฟล์ CSV รูปแบบ 7 ไฟล์ของโจทย์ เงื่อนไขและตารางที่จัดไว้จะถูกล้างเพราะข้อมูลเปลี่ยน ต้องจัดใหม่</p>
       <div class="dup-actions">
         <button class="btn" id="dup_cancel" type="button">ยกเลิก</button>
         <button class="btn" id="dup_append" type="button" hidden>เพิ่มข้อมูลลงวิทยาลัยนี้</button>
         <button class="btn danger" id="dup_replace" type="button">แทนที่ (ข้อมูลเดิมหายไป)</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="cfdlg" aria-labelledby="cf_title">
+    <div class="dupbox">
+      <h3 id="cf_title">ข้อมูลบางแถวไม่ตรงกับของเดิม</h3>
+      <p id="cf_info" class="dup-info"></p>
+      <ul id="cf_list" class="cf-list"></ul>
+      <p class="muted cf-note">เลือกได้ครั้งเดียวสำหรับทั้งชุดที่เพิ่มเข้ามา แถวที่ไม่ซ้ำกับของเดิมจะถูกเพิ่มในทั้งสองกรณี</p>
+      <div class="dup-actions">
+        <button class="btn" id="cf_cancel" type="button">ยกเลิก (ไม่เปลี่ยนอะไร)</button>
+        <button class="btn" id="cf_old" type="button">คงข้อมูลเดิม</button>
+        <button class="btn primary" id="cf_new" type="button">ใช้ข้อมูลใหม่</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="deldlg" aria-labelledby="del_title">
+    <div class="dupbox">
+      <h3 id="del_title">ลบวิทยาลัยนี้ออกจากระบบ</h3>
+      <p class="dup-warn">ข้อมูล ไฟล์ เงื่อนไข และตารางของ <b id="del_name"></b> จะถูกลบถาวร กู้คืนไม่ได้ ควรดาวน์โหลดไฟล์ต้นฉบับเก็บไว้ก่อน</p>
+      <p><a id="del_dl" class="btn sm" href="#" download>ดาวน์โหลดไฟล์ต้นฉบับ (.zip)</a></p>
+      <label for="del_confirm">พิมพ์ชื่อวิทยาลัยให้ตรงเพื่อยืนยัน</label>
+      <input id="del_confirm" autocomplete="off" style="width:100%">
+      <div class="dup-actions" style="margin-top:14px">
+        <button class="btn" id="del_cancel" type="button">ยกเลิก</button>
+        <button class="btn danger" id="del_go" type="button" disabled>ลบถาวร</button>
       </div>
     </div>
   </dialog>

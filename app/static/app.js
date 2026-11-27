@@ -201,14 +201,35 @@ function renderColleges(bound) {
       <div class="cmeta">${on ? '<span class="pill">เปิดอยู่</span>' : ""}${status}</div>
       <div class="cstat"><span>${s.groups ?? 0} กลุ่มเรียน</span><span>${s.courses ?? 0} รายวิชา</span><span>${s.teachers ?? 0} ครู</span><span>${s.rooms ?? 0} ห้อง</span></div>
       <small>อัปเดตล่าสุด ${esc(thDate(c.updated))}</small>
-      <div class="cact">${on ? `<a class="btn primary sm" href="#schedule">${s.has_schedule ? "เปิดตาราง" : "ไปจัดตาราง"}</a>` : `<button class="btn primary sm" type="button" data-open="${c.id}">เปิด</button>`}</div></article>`;
+      <div class="cact">${on ? `<a class="btn primary sm" href="#schedule">${s.has_schedule ? "เปิดตาราง" : "ไปจัดตาราง"}</a>` : `<button class="btn primary sm" type="button" data-open="${c.id}">เปิด</button>`}${me && me.role === "admin" ? `<button class="btn sm" type="button" data-add="${c.id}">เพิ่มข้อมูล</button><a class="btn sm" href="/api/colleges/${c.id}/files" download>ไฟล์ต้นฉบับ</a><button class="btn sm danger" type="button" data-del="${c.id}">ลบ</button>` : ""}</div></article>`;
   }).join("");
   $$("#collist [data-open]").forEach((b) => b.addEventListener("click", () => openCollege(Number(b.dataset.open))));
+  $$("#collist [data-add]").forEach((b) => b.addEventListener("click", () => {   // the name is filled in; the asking happens when the files are chosen
+    const c = COLL.find((x) => x.id === Number(b.dataset.add)); if (!c) return;
+    $("#cname").value = c.name; $("#cname").dataset.typed = "1"; $("#setup").scrollIntoView({ behavior: "smooth", block: "center" });
+    toast(`เลือกไฟล์ที่ต้องการเพิ่มใน “${c.name}” ได้เลย แล้วเลือก “เพิ่มข้อมูล”`, 7000);
+  }));
+  $$("#collist [data-del]").forEach((b) => b.addEventListener("click", () => askDelete(COLL.find((x) => x.id === Number(b.dataset.del)))));
 }
 async function openCollege(id) {
   try { await api(`/api/colleges/${id}/open`, { method: "POST" }); } catch (e) { toast(e.message, 6000); return; }
   setCollege(id); location.hash = "#overview"; location.reload();   // every panel starts clean for the college that was opened
 }
+function askDelete(c) {
+  if (!c) return;
+  $("#del_name").textContent = c.name; $("#del_dl").href = `/api/colleges/${c.id}/files`; $("#del_confirm").value = ""; $("#del_go").disabled = true;
+  $("#del_go").dataset.id = c.id; $("#del_go").dataset.name = c.name; $("#deldlg").showModal(); $("#del_confirm").focus();
+}
+$("#del_confirm").addEventListener("input", (e) => { $("#del_go").disabled = e.target.value.replace(/\s+/g, "").toLowerCase() !== $("#del_go").dataset.name.replace(/\s+/g, "").toLowerCase(); });
+$("#del_cancel").addEventListener("click", () => $("#deldlg").close());
+$("#del_go").addEventListener("click", async () => {
+  const id = Number($("#del_go").dataset.id);
+  try { await api(`/api/colleges/${id}`, { method: "DELETE", json: { confirm_name: $("#del_confirm").value } }); }
+  catch (e) { toast(e.message, 6000); return; }
+  $("#deldlg").close();
+  if (String(id) === collegeId()) { forgetCollege(); location.hash = "#overview"; location.reload(); return; }
+  toast("ลบวิทยาลัยแล้ว", 4000); loadColleges();
+});
 $("#cname").addEventListener("input", (e) => { e.target.dataset.typed = "1"; });
 
 /* Which college does this upload belong to? The name is asked first. A name that exists (or nearly) is asked about before anything is touched. */
@@ -216,7 +237,7 @@ function ask(dlg) { return new Promise((res) => { dlg.returnValue = ""; dlg.addE
 $("#dup_cancel").addEventListener("click", () => $("#dupdlg").close(""));
 $("#dup_replace").addEventListener("click", () => $("#dupdlg").close("replace"));
 $("#dup_append").addEventListener("click", () => $("#dupdlg").close("append"));
-async function resolveCollege() {
+async function resolveCollege(allowAppend = true) {
   const box = $("#cname"), name = box.value.replace(/\s+/g, " ").trim();
   if (!name) { toast("โปรดกรอกชื่อวิทยาลัยก่อนเลือกไฟล์", 5000); box.focus(); box.scrollIntoView({ block: "center", behavior: "smooth" }); return null; }
   let chk; try { chk = await api("/api/colleges/check?name=" + encodeURIComponent(name)); } catch (e) { toast(e.message, 6000); return null; }
@@ -235,8 +256,10 @@ async function resolveCollege() {
   if (!target) return { newName: name };
   const s = target.summary || {};
   $("#dup_info").textContent = `“${target.name}” มีข้อมูลอยู่แล้ว: ${s.groups ?? 0} กลุ่มเรียน ${s.courses ?? 0} รายวิชา ${s.teachers ?? 0} ครู${s.has_schedule ? " และมีตารางแล้ว" : ""} (อัปเดตล่าสุด ${target.updated ? thDate(target.updated) : "-"})`;
+  $("#dup_append").hidden = !allowAppend; $("#dup_note").hidden = !allowAppend; $("#dup_dl").href = `/api/colleges/${target.id}/files`;
   const pick = await ask($("#dupdlg"));
   if (pick === "replace") return { college: target.id };
+  if (pick === "append") return { college: target.id, append: true };
   return null;
 }
 
@@ -337,10 +360,43 @@ restoreChoice(); syncAdvanced();
 async function sendFiles(picked) {
   const files = [...picked];   // a copy: the input's own list is emptied as soon as the event handler returns, before the questions below are answered
   const target = await resolveCollege(); if (!target) return;
-  const fd = new FormData(); files.forEach((f) => fd.append("files", f));
-  const c = chosen(); fd.append("method", c.method); fd.append("quality", c.quality); fd.append("start", "false");
-  const names = files.map((f) => f.name);
-  startLoad(api("/api/auto/import", { method: "POST", body: fd, ...target }), `${names.length} ไฟล์: ${names.slice(0, 3).join(", ")}${names.length > 3 ? " …" : ""}`);
+  const names = files.map((f) => f.name), c = chosen();
+  const send = (conflict) => {
+    const fd = new FormData(); files.forEach((f) => fd.append("files", f));
+    fd.append("method", c.method); fd.append("quality", c.quality); fd.append("start", "false");
+    if (target.append) fd.append("append", "true");
+    if (conflict) fd.append("on_conflict", conflict);
+    return api("/api/auto/import", { method: "POST", body: fd, college: target.college, newName: target.newName });
+  };
+  const run = !target.append ? send() : (async () => {
+    let r = await send();
+    if (r.needs_choice) {   // some rows have the same code as a row already there but say something else: ask once for the whole set
+      hideLoading();
+      const pick = await askConflict(r.appended);
+      if (!pick) throw new Error("ยกเลิกการเพิ่มข้อมูล ข้อมูลเดิมไม่เปลี่ยนแปลง");
+      showLoading(`${names.length} ไฟล์`); r = await send(pick);
+    }
+    if (r.unchanged) throw new Error("ข้อมูลที่ส่งมามีอยู่แล้วทั้งหมด จึงไม่มีอะไรเปลี่ยน ข้อมูล เงื่อนไข และตารางเดิมยังอยู่ครบ");
+    return r;
+  })();
+  startLoad(run, `${names.length} ไฟล์: ${names.slice(0, 3).join(", ")}${names.length > 3 ? " …" : ""}`);
+}
+async function askConflict(info) {
+  $("#cf_info").textContent = `พบ ${info.conflict_count} แถวที่รหัสตรงกับข้อมูลเดิม แต่ค่าไม่เหมือนกัน`;
+  $("#cf_list").innerHTML = info.conflicts.slice(0, 6).map((x) => `<li>${esc(x.kind)} ${esc(x.key)}: ` + x.columns.map((col, i) => `${esc(col)} เดิม “${esc(x.old[i])}” ใหม่ “${esc(x.new[i])}”`).join(", ") + "</li>").join("")
+    + (info.conflict_count > 6 ? `<li class="muted">และอีก ${info.conflict_count - 6} แถว</li>` : "");
+  const dlg = $("#cfdlg");
+  const pick = await new Promise((res) => {
+    dlg.returnValue = ""; dlg.addEventListener("close", () => res(dlg.returnValue), { once: true }); dlg.showModal();
+  });
+  return pick;
+}
+$("#cf_cancel").addEventListener("click", () => $("#cfdlg").close(""));
+$("#cf_old").addEventListener("click", () => $("#cfdlg").close("old"));
+$("#cf_new").addEventListener("click", () => $("#cfdlg").close("new"));
+function appendNote(a) {
+  const added = a.report.filter((x) => x.added).map((x) => `${x.kind} +${x.added}`), same = a.report.reduce((n, x) => n + x.same, 0);
+  return `เพิ่มข้อมูลแล้ว: ${added.join(" · ") || "ไม่มีแถวใหม่"}${same ? ` (ข้ามแถวที่ซ้ำ ${same} แถว)` : ""} เงื่อนไขและตารางเดิมถูกล้าง ต้องจัดตารางใหม่`;
 }
 function startWatch(promise) {
   $("#howto").hidden = true; $("#tiles").hidden = false;
@@ -358,7 +414,7 @@ const drop = $("#drop");
 ["dragover", "dragenter"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
 drop.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) sendFiles(e.dataTransfer.files); });
-$$("[data-sample]").forEach((b) => b.addEventListener("click", async () => { const target = await resolveCollege(); if (!target) return; const c = chosen(); startLoad(api(`/api/auto/sample/${b.dataset.sample}?method=${c.method}&quality=${c.quality}&start=false`, target), "ข้อมูลตัวอย่าง"); }));
+$$("[data-sample]").forEach((b) => b.addEventListener("click", async () => { const target = await resolveCollege(false); if (!target) return; const c = chosen(); startLoad(api(`/api/auto/sample/${b.dataset.sample}?method=${c.method}&quality=${c.quality}&start=false`, target), "ข้อมูลตัวอย่าง"); }));
 
 /* a clear "please wait" while the file is read: a pop-up that says what is going on, with a bar that never stops moving */
 let lmTimer = null;
@@ -386,7 +442,7 @@ function startLoad(promise, note) {
     $("#job").hidden = true; $("#herogrid").classList.remove("busy");
     await loadOverview(); await loadConditions(); loadLlm();   // the example sentences are built from this file's names
     setupStep = 2; applyGate(r.gate);
-    toast(r.stopped ? "อ่านไฟล์แล้ว แต่พบปัญหาร้ายแรง ระบบหยุดไว้ก่อน ดูที่ขั้นที่ 2 แล้วแก้ไฟล์" : "อ่านไฟล์แล้ว โปรดตรวจสอบผลที่หน้านี้ แล้วคลิกถัดไป", 6000);
+    toast(r.stopped ? "อ่านไฟล์แล้ว แต่พบปัญหาร้ายแรง ระบบหยุดไว้ก่อน ดูที่ขั้นที่ 2 แล้วแก้ไฟล์" : r.appended ? appendNote(r.appended) : "อ่านไฟล์แล้ว โปรดตรวจสอบผลที่หน้านี้ แล้วคลิกถัดไป", r.appended ? 9000 : 6000);
     location.hash = "#schedule"; route();
   }).catch((e) => { hideLoading(); $("#job").hidden = true; $("#herogrid").classList.remove("busy"); toast(e.message, 8000); });
 }
