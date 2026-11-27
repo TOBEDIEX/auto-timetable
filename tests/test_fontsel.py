@@ -34,14 +34,30 @@ def _th_dir(tmp_path, names=("THSarabunNew.ttf", "THSarabunNew Bold.ttf")):
     d.mkdir()
     shutil.copy(os.path.join(BUNDLED, "Sarabun-Regular.ttf"), d / names[0])
     shutil.copy(os.path.join(BUNDLED, "Sarabun-Bold.ttf"), d / names[1])
-    return d
+    return d   # Sarabun copied under TH names: it proves the lookup by file name; a folder given by TT_FONT_DIR wins over the bundled font
 
 
-def test_without_th_files_sarabun_is_used(monkeypatch, tmp_path):
+def test_without_th_files_sarabun_is_the_fallback(monkeypatch, tmp_path):
     monkeypatch.setenv("TT_FONT_DIR", str(tmp_path / "empty"))
     monkeypatch.setenv("TT_DATA_DIR", str(tmp_path / "nodata"))
+    monkeypatch.setattr(fontsel, "BUNDLED", tmp_path / "nobundled")      # as if the bundled TH Sarabun New were not there
     f = fontsel.active()
     assert f.label == "Sarabun" and f.scale == 1.0
+
+
+def test_th_sarabun_new_is_bundled_and_used_by_default(monkeypatch, tmp_path, run):
+    monkeypatch.delenv("TT_FONT_DIR", raising=False)
+    monkeypatch.setenv("TT_DATA_DIR", str(tmp_path / "nodata"))
+    f = fontsel.active()
+    assert f.label == "THSarabunNew.ttf" and f.scale == fontsel.TH_SCALE and f.regular != f.bold
+    assert os.path.exists(os.path.join(BUNDLED, "LICENSE-TH-SIPA-fonts.txt"))          # the licence travels with the font files
+    prob, r = run
+    pdf = report_pdf.build(prob, r.placements, "teacher", "T02", {})
+    p = tmp_path / "x.pdf"
+    p.write_bytes(pdf)
+    if shutil.which("pdffonts"):
+        out = subprocess.run(["pdffonts", str(p)], capture_output=True, text=True).stdout
+        assert "THSarabunNew-Bold" in out and "THSarabunNew " in out + " " and "Sarabun-Regular" not in out
 
 
 @pytest.mark.parametrize("names", [("THSarabunNew.ttf", "THSarabunNew Bold.ttf"), ("THSarabunPSK.ttf", "THSarabunPSK-Bold.ttf"), ("THSarabun.ttf", "THSarabun_Bold.ttf")])

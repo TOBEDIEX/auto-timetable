@@ -1,9 +1,10 @@
 """Which font the PDF export uses.
 
-The college's own forms use TH SarabunNew / TH SarabunPSK. Those font files are not in this project (their licence is the owner's to
-accept), so the export uses Sarabun, which is bundled. If a TH Sarabun file is found, it is used instead:
+The college's own forms use TH SarabunNew / TH SarabunPSK. TH Sarabun New (SIPA, Version 1.35) is bundled in app/fonts/ with its licence
+(free to use and to copy unmodified; it must not be sold by itself) and is used by default. Sarabun (OFL) is the fallback. A TH Sarabun file
+in <data dir>/fonts/ or in the folder named by TT_FONT_DIR is preferred over the bundled one (for example the PSK files):
 
-  put THSarabunNew.ttf and THSarabunNew Bold.ttf (or the PSK files) in  app/fonts/  or  <data dir>/fonts/  or the folder named by TT_FONT_DIR.
+  THSarabunNew.ttf and THSarabunNew Bold.ttf (or THSarabunPSK ...).
 
 On Windows they are in C:\\Windows\\Fonts when the college's fonts are installed. TH Sarabun draws smaller than Sarabun at the same point
 size, so every size is scaled up (SCALE) when it is used.
@@ -19,8 +20,9 @@ from pathlib import Path
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 
-BUNDLED = Path(__file__).with_name("fonts")
-TH_SCALE = 1.25     # TH SarabunNew at 16 pt looks like Sarabun at about 12.5 pt
+BUNDLED = Path(__file__).with_name("fonts")   # TH SarabunNew (SIPA, free licence, see LICENSE-TH-SIPA-fonts.txt) and Sarabun (the fallback) live here
+FALLBACK = Path(__file__).with_name("fonts")
+TH_SCALE = 1.5      # TH SarabunNew is small for its point size (the college prints it at 14-16 pt): 8 pt of the layout becomes 12 pt
 
 
 @dataclass(frozen=True)
@@ -74,4 +76,4 @@ def active() -> Face:
             return Face(_register("THSarabun", th[0]), _register("THSarabun", th[1]), TH_SCALE, th[0].name)
         except Exception:
             pass   # a broken file must never stop the export
-    return Face(_register("Sarabun", BUNDLED / "Sarabun-Regular.ttf"), _register("Sarabun", BUNDLED / "Sarabun-Bold.ttf"), 1.0, "Sarabun")
+    return Face(_register("Sarabun", FALLBACK / "Sarabun-Regular.ttf"), _register("Sarabun", FALLBACK / "Sarabun-Bold.ttf"), 1.0, "Sarabun")
