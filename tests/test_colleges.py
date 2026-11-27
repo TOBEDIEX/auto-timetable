@@ -1,0 +1,115 @@
+"""Several colleges in one server: each keeps its own data, nothing leaks between them, everything survives a restart."""
+import os
+import sys
+import tempfile
+import time
+
+os.environ.setdefault("TT_DATA_DIR", tempfile.mkdtemp())
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+from fastapi.testclient import TestClient
+
+from app import main as M
+from app import store
+
+
+def _admin():
+    c = TestClient(M.app)
+    assert c.post("/api/login", json={"username": "admin", "password": "admin1234"}).status_code == 200
+    return c
+
+
+def _load(c, size, **hdr):
+    r = c.get(f"/api/auto/sample/{size}?start=false", headers=hdr)
+    assert r.status_code == 200, r.text
+    return int(r.headers["x-college"])
+
+
+def _groups(c, cid):
+    return c.get("/api/problem", headers={"X-College": str(cid)}).json()["summary"]["groups"]
+
+
+def test_second_upload_creates_a_new_college_and_keeps_the_first():
+    a, b = _admin(), _admin()                      # two browsers: no cookie, no header
+    ca = _load(a, "small")
+    cb = _load(b, "medium")
+    assert ca != cb
+    assert _groups(a, ca) == 6 and _groups(b, cb) != 6
+    ids = [c["id"] for c in a.get("/api/colleges").json()["colleges"]]
+    assert ca in ids and cb in ids
+
+
+def test_tab_header_wins_over_the_cookie():
+    c = _admin()
+    ca = _load(c, "small")
+    cb = _load(c, "medium", **{"X-College": ""})   # empty header: the cookie (college a) decides, so this REPLACES a ... see below
+    assert cb == ca                                  # same session, no header: still the same college (replace)
+    d = _admin()
+    other = _load(d, "small")
+    assert other != ca
+    assert _groups(c, other) == 6                    # c reads another college by header without touching its own cookie
+    assert _groups(c, ca) != 6
+
+
+def test_unbound_write_is_refused_for_admin_and_role_checks_come_first():
+    fresh = TestClient(M.app)
+    assert fresh.post("/api/generate", json={}).status_code == 401
+    M._LAST[0] = None
+    c = _admin()
+    r = c.post("/api/generate", json={})
+    assert r.status_code == 409 and "วิทยาลัย" in r.json()["detail"]
+
+
+def test_reload_from_the_database_is_identical():
+    c = _admin()
+    cid = _load(c, "small")
+    ws = M._load_workspace(cid)
+    ws.report_meta = {"college": "วิทยาลัยทดสอบ"}
+    M.save_state(ws)
+    before = M._doc_of(ws)
+    M.WORKSPACES.clear()
+    again = M._load_workspace(cid)
+    assert again is not ws and M._doc_of(again) == before
+    assert [n for n, _ in again.sources] == [n for n, _ in ws.sources]
+
+
+def test_a_job_lands_in_its_own_college_while_another_is_open():
+    c = _admin()
+    ca = _load(c, "small")
+    r = c.post("/api/generate", json={"method": "cpsat", "seed": 1, "time_limit": 3, "quality": "fast"}, headers={"X-College": str(ca)})
+    assert r.status_code == 200, r.text
+    job = r.json()["job_id"]
+    d = _admin()
+    cb = _load(d, "small")                           # another college is opened and becomes "last"
+    for _ in range(120):
+        s = c.get(f"/api/jobs/{job}").json()
+        if s["status"] != "running":
+            break
+        time.sleep(0.5)
+    assert s["status"] == "done", s
+    assert M._load_workspace(ca).current_run() is not None
+    assert M._load_workspace(cb).current_run() is None
+
+
+def test_legacy_import_runs_once(tmp_path):
+    store.init(tmp_path / "x.db")
+    try:
+        doc = {"problem": {"groups": []}}
+        assert store.import_legacy("ข้อมูลเดิม", doc, {"groups": 1}, [("a.csv", b"x")], set()) is not None
+        assert store.import_legacy("ข้อมูลเดิม", doc, {"groups": 1}, [("a.csv", b"x")], set()) is None
+        assert len(store.list_colleges(with_data_only=False)) == 1
+    finally:
+        store.init(os.path.join(os.environ["TT_DATA_DIR"], "timetable.db"))
+
+
+def test_names_compare_without_spaces_or_punctuation(tmp_path):
+    store.init(tmp_path / "y.db")
+    try:
+        store.create("วิทยาลัย เทคนิค A")
+        try:
+            store.create("วิทยาลัยเทคนิค-a")
+            raise AssertionError("duplicate accepted")
+        except store.StoreError:
+            pass
+        assert store.find_by_name("วิทยาลัยเทคนิค  A")["name"] == "วิทยาลัย เทคนิค A"
+    finally:
+        store.init(os.path.join(os.environ["TT_DATA_DIR"], "timetable.db"))

@@ -271,12 +271,13 @@ def test_report_exposes_incompleteness_for_the_ui():
 
 # ---- B. the "go on anyway" gate survives a restart and also guards an import that starts straight away
 def test_blocking_findings_survive_a_restart():
-    from app.main import load_state, save_state
+    from app import main as M
     c = _client()
     _upload(c, _register_with(official.sample_files(), b"G1,UNKNOWN1"))
-    save_state()
-    S.findings, S.file_report = [], []
-    load_state()
+    M.save_state()
+    cid = M._ws().college_id
+    M.WORKSPACES.clear()            # a restart: nothing in memory, everything comes back from the database
+    M._LAST[0] = M._load_workspace(cid)
     assert any(f["level"] == "error" for f in S.findings) and S.file_report
     g = c.post("/api/generate", json={"method": "cpsat", "seed": 1, "time_limit": 3, "quality": "fast"})
     assert g.status_code == 409

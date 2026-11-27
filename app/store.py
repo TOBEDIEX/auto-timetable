@@ -1,0 +1,256 @@
+"""The database of colleges (SQLite, one file): every college keeps its own data set, conditions, timetable, uploaded files, form header and logo.
+
+  colleges  one row per college. `norm` is the name with spaces and punctuation removed; it is UNIQUE, so two rows can never be the same college.
+  states    the college's working state as one JSON document (problem, conditions, findings, timetable, form header ...)
+  sources   the uploaded files as they were (zips expanded), so step 2 can show and edit them after a restart
+
+Nothing here knows about the timetable itself: main.py hands over documents and gets them back. Writes are serialised by one lock and
+done in transactions (WAL mode), so a crash never leaves half a college.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Optional
+
+_LOCK = threading.RLock()
+_DB: Optional[sqlite3.Connection] = None
+_PATH: Optional[Path] = None
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS colleges (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  norm TEXT NOT NULL UNIQUE,
+  created REAL NOT NULL,
+  updated REAL NOT NULL,
+  summary TEXT NOT NULL DEFAULT '{}',
+  logo BLOB
+);
+CREATE TABLE IF NOT EXISTS states (
+  college_id INTEGER PRIMARY KEY REFERENCES colleges(id) ON DELETE CASCADE,
+  doc TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sources (
+  college_id INTEGER NOT NULL REFERENCES colleges(id) ON DELETE CASCADE,
+  idx INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  data BLOB NOT NULL,
+  edited INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (college_id, idx)
+);
+"""
+AUTO_PREFIX = "ไม่ระบุชื่อ"
+
+
+class StoreError(Exception):
+    """A request the database cannot honour; the message is shown to the user (Thai)."""
+
+
+def norm(name: str) -> str:
+    """Two spellings of one name must compare equal: case, spaces and punctuation do not count."""
+    return re.sub(r"[\s\.\,\-\_\/\(\)\[\]\"'“”‘’:;·]+", "", str(name or "")).lower()
+
+
+def is_auto_name(name: str) -> bool:
+    return str(name or "").startswith(AUTO_PREFIX)
+
+
+def init(path) -> None:
+    """Open (and create) the database. Calling it again with another path switches to that file (used by tests)."""
+    global _DB, _PATH
+    with _LOCK:
+        if _DB is not None:
+            _DB.close()
+        _PATH = Path(path)
+        _PATH.parent.mkdir(parents=True, exist_ok=True)
+        _DB = sqlite3.connect(str(_PATH), check_same_thread=False, isolation_level=None)
+        _DB.row_factory = sqlite3.Row
+        _DB.execute("PRAGMA journal_mode=WAL")
+        _DB.execute("PRAGMA foreign_keys=ON")
+        _DB.executescript(SCHEMA)
+
+
+def _db() -> sqlite3.Connection:
+    if _DB is None:
+        raise StoreError("ฐานข้อมูลยังไม่พร้อม")
+    return _DB
+
+
+class _Tx:
+    def __enter__(self):
+        _LOCK.acquire()
+        _db().execute("BEGIN IMMEDIATE")
+        return _db()
+
+    def __exit__(self, et, ev, tb):
+        try:
+            _db().execute("ROLLBACK" if et else "COMMIT")
+        finally:
+            _LOCK.release()
+        return False
+
+
+# ---------------------------------------------------------------- colleges
+def _row(r) -> dict:
+    return {"id": r["id"], "name": r["name"], "created": r["created"], "updated": r["updated"], "summary": json.loads(r["summary"] or "{}"),
+            "has_logo": bool(r["logo"]) if "logo" in r.keys() else False}
+
+
+def list_colleges(with_data_only: bool = True) -> list[dict]:
+    with _LOCK:
+        rows = _db().execute("SELECT id, name, created, updated, summary, (logo IS NOT NULL) AS logo FROM colleges ORDER BY updated DESC").fetchall()
+    out = [_row(r) for r in rows]
+    return [c for c in out if c["summary"].get("groups")] if with_data_only else out
+
+
+def get(cid: int) -> Optional[dict]:
+    with _LOCK:
+        r = _db().execute("SELECT id, name, created, updated, summary, (logo IS NOT NULL) AS logo FROM colleges WHERE id=?", (cid,)).fetchone()
+    return _row(r) if r else None
+
+
+def find_by_name(name: str) -> Optional[dict]:
+    with _LOCK:
+        r = _db().execute("SELECT id, name, created, updated, summary, (logo IS NOT NULL) AS logo FROM colleges WHERE norm=?", (norm(name),)).fetchone()
+    return _row(r) if r else None
+
+
+def similar(name: str, limit: int = 3) -> list[dict]:
+    """Colleges whose name is close to `name` but not the same (one contains the other, or most of the characters agree)."""
+    key = norm(name)
+    out = []
+    if len(key) < 4:
+        return out
+    for c in list_colleges(with_data_only=False):
+        other = norm(c["name"])
+        if other == key or is_auto_name(c["name"]):
+            continue
+        short, long_ = sorted((key, other), key=len)
+        common = sum(1 for ch in short if ch in long_)
+        if (len(short) >= 5 and short in long_) or common / max(1, len(long_)) >= 0.85:
+            out.append(c)
+    return out[:limit]
+
+
+def create(name: str) -> int:
+    """A new college. The name must be new: a repeated name raises StoreError (the caller decides between replace and add)."""
+    name = re.sub(r"\s+", " ", str(name or "")).strip()[:120]
+    if not name:
+        raise StoreError("ต้องระบุชื่อวิทยาลัย")
+    with _Tx() as db:
+        if db.execute("SELECT 1 FROM colleges WHERE norm=?", (norm(name),)).fetchone():
+            raise StoreError(f"มีวิทยาลัยชื่อ {name} อยู่แล้ว")
+        now = time.time()
+        cur = db.execute("INSERT INTO colleges (name, norm, created, updated) VALUES (?,?,?,?)", (name, norm(name), now, now))
+        return int(cur.lastrowid)
+
+
+def create_unnamed() -> int:
+    """A college whose name is not known yet ("ไม่ระบุชื่อ 1", 2 ...): the first upload of a client that did not say which college this is."""
+    with _Tx() as db:
+        n = 1
+        while db.execute("SELECT 1 FROM colleges WHERE norm=?", (norm(f"{AUTO_PREFIX} {n}"),)).fetchone():
+            n += 1
+        name = f"{AUTO_PREFIX} {n}"
+        now = time.time()
+        return int(db.execute("INSERT INTO colleges (name, norm, created, updated) VALUES (?,?,?,?)", (name, norm(name), now, now)).lastrowid)
+
+
+def rename(cid: int, name: str) -> None:
+    name = re.sub(r"\s+", " ", str(name or "")).strip()[:120]
+    if not name:
+        raise StoreError("ต้องระบุชื่อวิทยาลัย")
+    with _Tx() as db:
+        other = db.execute("SELECT id FROM colleges WHERE norm=?", (norm(name),)).fetchone()
+        if other and other["id"] != cid:
+            raise StoreError(f"มีวิทยาลัยชื่อ {name} อยู่แล้ว")
+        db.execute("UPDATE colleges SET name=?, norm=?, updated=? WHERE id=?", (name, norm(name), time.time(), cid))
+
+
+def delete(cid: int) -> None:
+    with _Tx() as db:
+        db.execute("DELETE FROM sources WHERE college_id=?", (cid,))
+        db.execute("DELETE FROM states WHERE college_id=?", (cid,))
+        db.execute("DELETE FROM colleges WHERE id=?", (cid,))
+
+
+def purge_empty() -> int:
+    """Colleges that never got a data set (an upload that failed after the row was made). Returns how many were removed."""
+    n = 0
+    for c in list_colleges(with_data_only=False):
+        if not c["summary"].get("groups") and not _has_state(c["id"]):
+            delete(c["id"])
+            n += 1
+    return n
+
+
+def _has_state(cid: int) -> bool:
+    with _LOCK:
+        r = _db().execute("SELECT doc FROM states WHERE college_id=?", (cid,)).fetchone()
+    if not r:
+        return False
+    try:
+        return bool(json.loads(r["doc"]).get("problem"))
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------- state document
+def save_state(cid: int, doc: dict, summary: dict) -> None:
+    text = json.dumps(doc, ensure_ascii=False)
+    with _Tx() as db:
+        db.execute("INSERT INTO states (college_id, doc) VALUES (?,?) ON CONFLICT(college_id) DO UPDATE SET doc=excluded.doc", (cid, text))
+        db.execute("UPDATE colleges SET updated=?, summary=? WHERE id=?", (time.time(), json.dumps(summary, ensure_ascii=False), cid))
+
+
+def load_state(cid: int) -> Optional[dict]:
+    with _LOCK:
+        r = _db().execute("SELECT doc FROM states WHERE college_id=?", (cid,)).fetchone()
+    return json.loads(r["doc"]) if r else None
+
+
+# ---------------------------------------------------------------- uploaded files
+def save_sources(cid: int, files: list[tuple[str, bytes]], edited: Optional[set] = None) -> None:
+    with _Tx() as db:
+        db.execute("DELETE FROM sources WHERE college_id=?", (cid,))
+        db.executemany("INSERT INTO sources (college_id, idx, name, data, edited) VALUES (?,?,?,?,?)",
+                       [(cid, i, n, d, 1 if edited and n in edited else 0) for i, (n, d) in enumerate(files)])
+
+
+def load_sources(cid: int) -> tuple[list[tuple[str, bytes]], set]:
+    with _LOCK:
+        rows = _db().execute("SELECT name, data, edited FROM sources WHERE college_id=? ORDER BY idx", (cid,)).fetchall()
+    return [(r["name"], bytes(r["data"])) for r in rows], {r["name"] for r in rows if r["edited"]}
+
+
+# ---------------------------------------------------------------- logo
+def set_logo(cid: int, data: Optional[bytes]) -> None:
+    with _Tx() as db:
+        db.execute("UPDATE colleges SET logo=? WHERE id=?", (data, cid))
+
+
+def get_logo(cid: int) -> Optional[bytes]:
+    with _LOCK:
+        r = _db().execute("SELECT logo FROM colleges WHERE id=?", (cid,)).fetchone()
+    return bytes(r["logo"]) if r and r["logo"] else None
+
+
+# ---------------------------------------------------------------- one-time import of the old single-project files
+def import_legacy(name: str, doc: dict, summary: dict, files: list[tuple[str, bytes]], edited: set) -> Optional[int]:
+    """The data/state.json of the version with one project becomes a college, in one transaction. Nothing is imported twice:
+    if the database already holds any college, or one with this name, nothing happens."""
+    with _Tx() as db:
+        if db.execute("SELECT 1 FROM colleges LIMIT 1").fetchone():
+            return None
+        now = time.time()
+        cid = int(db.execute("INSERT INTO colleges (name, norm, created, updated, summary) VALUES (?,?,?,?,?)",
+                             (name, norm(name), now, now, json.dumps(summary, ensure_ascii=False))).lastrowid)
+        db.execute("INSERT INTO states (college_id, doc) VALUES (?,?)", (cid, json.dumps(doc, ensure_ascii=False)))
+        db.executemany("INSERT INTO sources (college_id, idx, name, data, edited) VALUES (?,?,?,?,?)",
+                       [(cid, i, n, d, 1 if n in edited else 0) for i, (n, d) in enumerate(files)])
+        return cid

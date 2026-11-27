@@ -1,6 +1,8 @@
 """FastAPI app: auth, import, generate (background job), view, export."""
 from __future__ import annotations
 
+import contextvars
+import hashlib
 import io
 import json
 import os
@@ -17,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import archives, assistant, editing, filecheck, loader, official, sample, security, views
-from . import explain, fontsel, report_pdf, report_xlsx, rubric, severity, sources
+from . import explain, fontsel, report_pdf, report_xlsx, rubric, severity, sources, store
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -40,8 +42,7 @@ USERS = {
 security.enforce()  # exits when TT_REQUIRE_SECURE=1 and a default password/secret is still in use
 INSECURE = security.insecure_defaults()
 app = FastAPI(title="Auto Timetable")
-app.add_middleware(SessionMiddleware, secret_key=os.environ.get("TT_SECRET", "dev-secret-change-me"),
-                   max_age=60 * 60 * 12, same_site="lax")
+# the session middleware is added after the workspace middleware (below): the later one added is the outer one
 
 
 # ---------------------------------------------------------------- state
@@ -71,59 +72,243 @@ class State:
         self.staged: list = []       # an incomplete competition set, kept so the missing files can be added one by one
         self.sources: list = []      # [(file name, bytes)] as uploaded (zips expanded): what step 2 can show and edit
         self.edited: set = set()     # names of files the admin changed in step 2
+        self.college_id: Optional[int] = None   # the college this workspace belongs to (None = a scratch workspace that is never saved)
+        self.college_name: str = ""
+        self.sources_dirty: bool = False        # the uploaded files changed since they were last written to the database
 
     def current_run(self) -> Optional[RunResult]:
         return self.runs.get(self.current) if self.current else None
 
 
-S = State()
+# ---------------------------------------------------------------- workspaces: one per college
+# `S` is not one state any more: it forwards to the workspace of the college the current request is about (a context variable set by
+# WorkspaceMiddleware, or by a job thread for its own college). All the code that says S.problem, S.conditions ... keeps working unchanged.
+_CTX: contextvars.ContextVar = contextvars.ContextVar("tt_workspace", default=None)
+WORKSPACES: dict = {}          # college id -> State (loaded from the database on first use)
+_LAST: list = [None]           # the workspace most recently created / opened / changed: what a request with no college bound may READ
+_SCRATCH = State()             # empty, never saved: what reads see when there is no college at all
+JOB_WS: dict = {}              # job id -> the workspace it belongs to (a tab may poll a job after its cookie moved to another college)
+
+
+def _ws() -> State:
+    return _CTX.get() or _LAST[0] or _SCRATCH
+
+
+class _Proxy:
+    def __getattr__(self, name):
+        return getattr(_ws(), name)
+
+    def __setattr__(self, name, value):
+        setattr(_ws(), name, value)
+
+
+S = _Proxy()
 
 
 def _problem_from_dict(doc: dict) -> Problem:
     return Problem.from_dict(doc)
 
 
-def save_state():
-    with S.lock:
-        doc = {"problem": S.problem.to_dict() if S.problem else None, "weights": S.weights, "conditions": S.conditions,
-               "file_report": S.file_report, "findings": S.findings, "report_meta": S.report_meta, "run": None}
-        r = S.current_run()
-        if r:
-            doc["run"] = {"id": r.id, "method": r.method, "seed": r.seed, "params": r.params, "trace": r.trace,
-                          "comparison": r.comparison, "unplaced": r.unplaced, "seconds": r.seconds,
-                          "placements": [vars(p) for p in r.placements]}
-        tmp = STATE_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(doc, ensure_ascii=False))
-        tmp.replace(STATE_FILE)
+def _doc_of(ws: State) -> dict:
+    doc = {"problem": ws.problem.to_dict() if ws.problem else None, "weights": ws.weights, "conditions": ws.conditions,
+           "file_report": ws.file_report, "findings": ws.findings, "report_meta": ws.report_meta, "run": None}
+    r = ws.current_run()
+    if r:
+        doc["run"] = {"id": r.id, "method": r.method, "seed": r.seed, "params": r.params, "trace": r.trace,
+                      "comparison": r.comparison, "unplaced": r.unplaced, "seconds": r.seconds,
+                      "placements": [vars(p) for p in r.placements]}
+    return doc
 
 
-def load_state():
-    if not STATE_FILE.exists():
+def _summary_of(ws: State) -> dict:
+    """What the home page shows about a college, kept beside the document so listing never has to parse it."""
+    p = ws.problem
+    if p is None:
+        return {}
+    tok = _CTX.set(ws)
+    try:
+        gate, clean = _gate(), _is_clean()
+    finally:
+        _CTX.reset(tok)
+    return {"groups": len(p.groups), "teachers": len(p.teachers), "courses": len(p.courses), "rooms": len(p.rooms),
+            "periods": sum(c.periods for c in p.courses.values()), "has_schedule": ws.current_run() is not None, "tier": gate["tier"], "clean": bool(clean)}
+
+
+def save_state(ws: Optional[State] = None):
+    ws = ws or _ws()
+    if ws.college_id is None:
+        return   # a scratch workspace: nothing to keep
+    with ws.lock:
+        store.save_state(ws.college_id, _doc_of(ws), _summary_of(ws))
+        if ws.sources_dirty:
+            store.save_sources(ws.college_id, ws.sources, ws.edited)
+            ws.sources_dirty = False
+
+
+def _restore(ws: State, doc: dict) -> None:
+    if doc.get("problem"):
+        ws.problem = _problem_from_dict(doc["problem"])
+    ws.weights = {**DEFAULT_WEIGHTS, **doc.get("weights", {})}
+    ws.conditions = list(doc.get("conditions") or [])
+    ws.file_report = list(doc.get("file_report") or [])
+    ws.findings = list(doc.get("findings") or [])
+    ws.report_meta = dict(doc.get("report_meta") or {})
+    r = doc.get("run")
+    if r and ws.problem:
+        pls = [Placement(**p) for p in r["placements"]]
+        run = RunResult(r["id"], r["method"], r["seed"], r["params"], trace=r["trace"], placements=pls,
+                        comparison=r["comparison"], unplaced=r["unplaced"], seconds=r["seconds"], status="done")
+        run.verification = verify(ws.problem, pls)
+        run.metrics = compute_metrics(ws.problem, pls, ws.weights)
+        ws.runs[run.id] = run
+        ws.current = run.id
+
+
+def _load_workspace(cid: Optional[int]) -> Optional[State]:
+    """The workspace of college `cid`: from memory, else built from the database. None when there is no such college."""
+    if cid is None:
+        return None
+    if cid in WORKSPACES:
+        return WORKSPACES[cid]
+    info = store.get(cid)
+    if info is None:
+        return None
+    ws = State()
+    ws.college_id, ws.college_name = cid, info["name"]
+    try:
+        doc = store.load_state(cid)
+        if doc:
+            _restore(ws, doc)
+        ws.sources, ws.edited = store.load_sources(cid)
+    except Exception as e:  # a damaged college must never stop the server or the others
+        print("college", cid, "load failed:", e)
+    WORKSPACES[cid] = ws
+    return ws
+
+
+def _cancel_jobs(ws: State) -> None:
+    with ws.lock:
+        for j in ws.jobs.values():
+            if j["status"] == "running":
+                j["superseded"] = True
+                j["cancel"].set()
+                j["status"] = "cancelled"
+
+
+def _discard_workspace(ws: State) -> None:
+    """Forget a college: stop its jobs, drop it from memory and from the database."""
+    _cancel_jobs(ws)
+    if ws.college_id is not None:
+        WORKSPACES.pop(ws.college_id, None)
+        store.delete(ws.college_id)
+    if _LAST[0] is ws:
+        _LAST[0] = None
+        fresh = store.list_colleges()
+        if fresh:
+            _LAST[0] = _load_workspace(fresh[0]["id"])
+
+
+def _migrate_legacy() -> None:
+    """The first start after upgrading: the old single project (data/state.json and data/sources/) becomes the college "ข้อมูลเดิม"."""
+    if not STATE_FILE.exists() or store.list_colleges(with_data_only=False):
         return
     try:
         doc = json.loads(STATE_FILE.read_text())
-        if doc.get("problem"):
-            S.problem = _problem_from_dict(doc["problem"])
-        S.weights = {**DEFAULT_WEIGHTS, **doc.get("weights", {})}
-        S.conditions = list(doc.get("conditions") or [])
-        S.file_report = list(doc.get("file_report") or [])
-        S.findings = list(doc.get("findings") or [])
-        S.report_meta = dict(doc.get("report_meta") or {})
-        r = doc.get("run")
-        if r and S.problem:
-            pls = [Placement(**p) for p in r["placements"]]
-            run = RunResult(r["id"], r["method"], r["seed"], r["params"], trace=r["trace"], placements=pls,
-                            comparison=r["comparison"], unplaced=r["unplaced"], seconds=r["seconds"], status="done")
-            run.verification = verify(S.problem, pls)
-            run.metrics = compute_metrics(S.problem, pls, S.weights)
-            S.runs[run.id] = run
-            S.current = run.id
-        S.sources, S.edited = sources.load(SOURCE_DIR)
-    except Exception as e:  # corrupt state must never stop the server
-        print("state load failed:", e)
+        if not doc.get("problem"):
+            return
+        files, edited = sources.load(SOURCE_DIR)
+        pr = doc["problem"]
+        summary = {"groups": len(pr.get("groups", [])), "teachers": len(pr.get("teachers", [])), "courses": len(pr.get("courses", [])),
+                   "rooms": len(pr.get("rooms", [])), "periods": sum(c.get("periods", 0) for c in pr.get("courses", [])),
+                   "has_schedule": bool(doc.get("run")), "tier": "ok", "clean": False}
+        if store.import_legacy("ข้อมูลเดิม", doc, summary, files, edited) is not None:
+            STATE_FILE.rename(STATE_FILE.with_name("state.json.migrated"))   # renamed only after the commit: a crash before it just retries
+            if SOURCE_DIR.exists():
+                SOURCE_DIR.rename(SOURCE_DIR.with_name("sources.migrated"))
+    except Exception as e:
+        print("legacy import failed:", e)
 
 
-load_state()
+store.init(DATA_DIR / "timetable.db")
+_migrate_legacy()
+store.purge_empty()
+_first = store.list_colleges()
+if _first:
+    _LAST[0] = _load_workspace(_first[0]["id"])
+
+
+class WorkspaceMiddleware:
+    """Binds every /api request to one college's workspace: the X-College header of the tab first, the session's college second.
+    A request that binds nothing may only READ (it sees the college opened most recently); it can never write into somebody's data.
+    An upload with nothing bound creates a new college. A write that names a college that no longer exists is refused."""
+
+    CREATORS = ("/api/import", "/api/sample/", "/api/auto/import", "/api/auto/sample/")   # (the sample loaders are GET but they replace data)
+    UNBOUND_OK = ("/api/login", "/api/logout", "/api/loginhint", "/api/me")
+
+    def __init__(self, app):
+        self.app = app
+
+    @staticmethod
+    def _int(v):
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            return None
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if scope["type"] != "http" or not path.startswith("/api/") or path in self.UNBOUND_OK:
+            return await self.app(scope, receive, send)
+        method = scope["method"]
+        headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", [])}
+        from urllib.parse import parse_qs
+        query = parse_qs(scope.get("query_string", b"").decode("latin1"))
+        explicit = self._int(headers.get("x-college")) if headers.get("x-college") else self._int((query.get("college") or [None])[0])   # a plain link carries it in the address
+        cookie = self._int((scope.get("session") or {}).get("college"))
+        ws = _load_workspace(explicit if explicit is not None else cookie)
+        creator = path.startswith(self.CREATORS)
+        colleges_api = path.startswith("/api/colleges")
+        mutating = (method in ("POST", "PUT", "DELETE", "PATCH") or creator) and not colleges_api
+        created = False
+        user_ = (scope.get("session") or {}).get("user") or {}
+        can_write = user_.get("role") == "admin"   # anybody else is refused by the route itself (401 / 403): no college is made or demanded for them
+        if ws is None and not colleges_api and can_write:
+            if creator:
+                ws = _load_workspace(store.create_unnamed())
+                created = True
+            elif mutating:
+                msg = ("วิทยาลัยที่เปิดอยู่ไม่พบหรือถูกลบแล้ว โปรดรีเฟรชหน้า" if explicit is not None else "ยังไม่ได้เลือกวิทยาลัย โปรดเลือกหรือเพิ่มข้อมูลวิทยาลัยที่หน้าแรกก่อน")
+                return await JSONResponse({"detail": msg}, status_code=409)(scope, receive, send)
+        if ws is None and not created:
+            ws = _LAST[0]   # reads (and requests that will be refused anyway): the college opened most recently
+        if created:
+            _LAST[0] = ws
+        token = _CTX.set(ws)
+        status = {"code": 200}
+
+        async def send2(message):
+            if message["type"] == "http.response.start":
+                status["code"] = message["status"]
+                keep = ws is not None and ws.college_id is not None and not (created and message["status"] >= 400 and ws.problem is None and not ws.staged)
+                if keep:
+                    message = {**message, "headers": list(message.get("headers", [])) + [(b"x-college", str(ws.college_id).encode())]}
+                    if created and isinstance(scope.get("session"), dict):
+                        scope["session"]["college"] = ws.college_id
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send2)
+        finally:
+            _CTX.reset(token)
+            if created and status["code"] >= 400 and ws.problem is None and not ws.staged:
+                _discard_workspace(ws)   # an upload that failed before any data existed leaves no empty college behind
+            elif mutating and ws is not None:
+                _LAST[0] = ws
+
+
+app.add_middleware(WorkspaceMiddleware)
+app.add_middleware(SessionMiddleware, secret_key=os.environ.get("TT_SECRET", "dev-secret-change-me"),
+                   max_age=60 * 60 * 12, same_site="lax")
 
 
 # ---------------------------------------------------------------- auth
@@ -240,7 +425,7 @@ async def commit(_: dict = Depends(admin)):
         S.conditions, S.file_report, S.findings = [], [], []
         S.sources, S.edited = [], set()
         S.staged = []
-    sources.clear(SOURCE_DIR)
+    S.sources_dirty = True
     save_state()
     return {"ok": True, "summary": S.problem.summary()}
 
@@ -432,9 +617,12 @@ def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = Fal
     job = {"id": job_id, "status": "running", "trace": [], "cancel": threading.Event(), "started": time.time(),
            "run_id": None, "error": None, "limit": tl, "method": method}
     S.jobs[job_id] = job
+    ws = _ws()
+    JOB_WS[job_id] = ws
     prob, weights = S.problem, dict(S.weights)
 
     def work():
+        _CTX.set(ws)   # this thread works for ITS college, whatever the page shows now
         try:
             def log(kind, text):
                 job["trace"].append({"step": kind, "text": text, "t": round(time.time() - job["started"], 1)})
@@ -508,10 +696,7 @@ def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", qual
             if e.get("idx") is not None and e["file"].split(" › ")[0] in S.edited:
                 e["edited"] = True
         S.pending = None
-    if raw:
-        sources.save(SOURCE_DIR, raw, S.edited)
-    else:
-        sources.clear(SOURCE_DIR)
+    S.sources_dirty = True   # written to the database with the state
     save_state()
     # start=False: the data is loaded and the admin may add conditions first; the timetable is generated on request
     gate = _gate()
@@ -799,8 +984,16 @@ async def overview(_: dict = Depends(user)):
     }
 
 
+def _bind_job(job_id: str) -> None:
+    """A job is looked up in the college it was started for (a tab may poll it after the session moved to another college)."""
+    ws = JOB_WS.get(job_id)
+    if ws is not None:
+        _CTX.set(ws)
+
+
 @app.get("/api/jobs/{job_id}")
 async def job_status(job_id: str, _: dict = Depends(user)):
+    _bind_job(job_id)
     j = S.jobs.get(job_id)
     if not j:
         raise HTTPException(404, "ไม่พบงาน")
@@ -811,11 +1004,31 @@ async def job_status(job_id: str, _: dict = Depends(user)):
 
 @app.post("/api/jobs/{job_id}/cancel")
 async def job_cancel(job_id: str, _: dict = Depends(admin)):
+    _bind_job(job_id)
     j = S.jobs.get(job_id)
     if not j:
         raise HTTPException(404, "ไม่พบงาน")
     j["cancel"].set()
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- colleges
+@app.get("/api/colleges")
+async def colleges_list(request: Request, _: dict = Depends(user)):
+    """Every college that holds data, newest first; `active` marks the one this tab is bound to."""
+    bound = _ws().college_id
+    return {"colleges": [{**c, "active": c["id"] == bound, "running": bool(c["id"] in WORKSPACES and any(j["status"] == "running" for j in WORKSPACES[c["id"]].jobs.values()))}
+                         for c in store.list_colleges()], "active": bound}
+
+
+@app.post("/api/colleges/{cid}/open")
+async def colleges_open(cid: int, request: Request, _: dict = Depends(user)):
+    ws = _load_workspace(cid)
+    if ws is None:
+        raise HTTPException(404, "ไม่พบวิทยาลัยนี้")
+    request.session["college"] = cid
+    _LAST[0] = ws
+    return {"id": cid, "name": ws.college_name}
 
 
 # ---------------------------------------------------------------- results
@@ -1051,26 +1264,42 @@ async def student(student_id: str, _: dict = Depends(user)):
     return {"student": {"id": s.id, "name": s.name}, "group": S.problem.groups[s.group_id].name, "grid": g}
 
 
-LOGO_FILE = DATA_DIR / "logo.png"   # the logo the admin uploaded
-DEFAULT_LOGO = BASE / "assets" / "default_logo.png"   # used when none was uploaded
+DEFAULT_LOGO = BASE / "assets" / "default_logo.png"   # used by a college that did not upload its own
+LOGO_DIR = DATA_DIR / "logos"
 
 
 def _logo_path() -> Optional[str]:
-    if LOGO_FILE.exists():
-        return str(LOGO_FILE)
+    """This college's own logo (kept in the database, written to a file for the drawing code), else the default one."""
+    cid = S.college_id
+    data = store.get_logo(cid) if cid is not None else None
+    if data:
+        LOGO_DIR.mkdir(parents=True, exist_ok=True)
+        p = LOGO_DIR / f"{cid}-{hashlib.md5(data).hexdigest()[:10]}.png"
+        if not p.exists():
+            for old in LOGO_DIR.glob(f"{cid}-*.png"):
+                old.unlink(missing_ok=True)
+            p.write_bytes(data)
+        return str(p)
     return str(DEFAULT_LOGO) if DEFAULT_LOGO.exists() else None
+
+
+def _logo_kind() -> str:
+    cid = S.college_id
+    return "custom" if (cid is not None and store.get_logo(cid)) else ("default" if DEFAULT_LOGO.exists() else "none")
+
 META_FIELDS = ("college", "term", "year", "table_no", "date_from", "date_to",
                "sign1_name", "sign1_title", "sign2_name", "sign2_title", "sign3_name", "sign3_title", "sign4_name", "sign4_title")
 
 
 def _report_meta() -> dict:
     """Header of the printed form: what the files' settings table said, then what the admin typed."""
-    return {**(S.problem.meta if S.problem else {}), **S.report_meta}
+    named = {"college": S.college_name} if S.college_name and not store.is_auto_name(S.college_name) else {}   # the college's name is the form's default
+    return {**named, **(S.problem.meta if S.problem else {}), **S.report_meta}
 
 
 @app.get("/api/report/meta")
 async def report_meta_get(_: dict = Depends(user)):
-    return {"meta": _report_meta(), "fields": list(META_FIELDS), "logo": "custom" if LOGO_FILE.exists() else ("default" if DEFAULT_LOGO.exists() else "none"), "font": fontsel.active().label, "env_college": os.environ.get("TT_COLLEGE_NAME", "")}
+    return {"meta": _report_meta(), "fields": list(META_FIELDS), "logo": _logo_kind(), "font": fontsel.active().label, "env_college": os.environ.get("TT_COLLEGE_NAME", "")}
 
 
 @app.put("/api/report/meta")
@@ -1097,15 +1326,17 @@ async def report_logo(file: UploadFile = File(...), _: dict = Depends(admin)):
         raise HTTPException(413, "รูปใหญ่เกิน 1 MB")
     if not (data.startswith(b"\x89PNG\r\n\x1a\n") or data[:3] == b"\xff\xd8\xff"):
         raise HTTPException(422, "ใช้ได้เฉพาะไฟล์ภาพ PNG หรือ JPG")
-    LOGO_FILE.parent.mkdir(parents=True, exist_ok=True)
-    LOGO_FILE.write_bytes(data)
+    if S.college_id is None:
+        raise HTTPException(409, "ยังไม่ได้เลือกวิทยาลัย")
+    store.set_logo(S.college_id, data)
     return {"logo": "custom"}
 
 
 @app.delete("/api/report/logo")
 async def report_logo_delete(_: dict = Depends(admin)):
-    LOGO_FILE.unlink(missing_ok=True)   # back to the default logo
-    return {"logo": "default" if DEFAULT_LOGO.exists() else "none"}
+    if S.college_id is not None:
+        store.set_logo(S.college_id, None)   # back to the default logo
+    return {"logo": _logo_kind()}
 
 
 @app.get("/api/export/{fmt}")

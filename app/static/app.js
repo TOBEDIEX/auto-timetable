@@ -8,10 +8,22 @@ function toast(msg, ms = 3800) {
   const t = $("#toast"); t.textContent = msg; t.hidden = false;
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
 }
+/* The college this tab works on. It is kept per tab (sessionStorage) and sent with every request, because the session cookie is shared by
+   all the tabs: without it a second tab that opened another college would redirect this tab's "apply" and "generate" to that college. */
+function collegeId() { try { return sessionStorage.getItem("tt_college") || ""; } catch { return ""; } }
+function setCollege(id) { try { if (id) sessionStorage.setItem("tt_college", String(id)); else sessionStorage.removeItem("tt_college"); } catch { /* no storage: the cookie is used */ } fixExportLinks(); }
+function fixExportLinks() {   // a link is not an api() call, so it carries the college in the address
+  const id = collegeId();
+  $$('#exportmenu a[href^="/api/export"]').forEach((a) => { const u = new URL(a.getAttribute("href"), location.origin); u.searchParams.delete("college"); if (id) u.searchParams.set("college", id); a.setAttribute("href", u.pathname + u.search); });
+}
 async function api(path, opts = {}) {
   const o = { credentials: "same-origin", ...opts };
   if (o.json !== undefined) { o.method = o.method || "POST"; o.headers = { "Content-Type": "application/json" }; o.body = JSON.stringify(o.json); delete o.json; }
+  const cid = collegeId();
+  if (cid) o.headers = { ...(o.headers || {}), "X-College": cid };
   const r = await fetch(path, o);
+  const made = r.headers.get("x-college");   // the server says which college answered: a tab with none yet takes it, and an upload that created one switches to it
+  if (made && (!cid || /^\/api\/(auto\/|import|sample)/.test(path))) setCollege(made);
   if (r.status === 401 && path !== "/api/login") { showLogin(); throw new Error("กรุณาเข้าสู่ระบบ"); }
   let data = null; try { data = await r.json(); } catch (e) { /* no body */ }
   if (!r.ok) throw new Error((data && data.detail) || `เกิดข้อผิดพลาด (${r.status})`);
@@ -78,7 +90,7 @@ $("#loginform").addEventListener("submit", async (e) => {
   try { await api("/api/login", { json: { username: $("#lu").value, password: $("#lp").value } }); await boot(); }
   catch (ex) { err.textContent = ex.message; err.hidden = false; }
 });
-$("#logout").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); location.reload(); });
+$("#logout").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); setCollege(""); location.reload(); });
 $("#burger").addEventListener("click", () => { const o = $("#nav").classList.toggle("open"); $("#burger").setAttribute("aria-expanded", o); });
 
 /* ---------- routing ---------- */
@@ -440,6 +452,7 @@ async function loadGrid() {
   $("#xpdfall").href = `/api/export/pdf?view=${view}`;
   $("#xxlsx").href = `/api/export/xlsx?style=form&view=${view}&id=${encodeURIComponent(entId)}`;
   $("#xxlsxall").href = `/api/export/xlsx?style=form&view=${view}`;
+  fixExportLinks();
 }
 /* "complete" means every period was placed AND no input row was skipped on reading (the verifier's coverage check agrees) */
 function completeness(rep) {
@@ -997,4 +1010,5 @@ $("#ai_go").addEventListener("click", aiSend);
 $("#ai_text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); aiSend(); } });
 $("#ai_reset").addEventListener("click", aiReset);
 
+fixExportLinks();
 boot();
