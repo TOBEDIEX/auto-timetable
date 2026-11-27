@@ -180,6 +180,7 @@
       <h3 id="lm_title">กำลังอ่านไฟล์ของคุณ</h3>
       <p class="lm_sub" id="lm_sub">รอสักครู่ ระบบกำลังทำงานอยู่ ห้ามปิดหน้านี้</p>
       <div class="bar2 live"><i style="width:100%"></i></div>
+      <div class="hg busy rungrid" data-grid aria-hidden="true"></div>
       <ol class="lmsteps" id="lm_steps">
         <li>อ่านไฟล์ที่เลือก</li>
         <li>ดูว่าแต่ละไฟล์คือข้อมูลอะไร (ครู วิชา กลุ่มเรียน ห้อง)</li>
@@ -198,47 +199,51 @@
     </ol>
     <!-- ============ หน้าแรก ============ -->
     <section id="overview" class="page">
-      <section class="colleges" id="colleges" aria-labelledby="colh">
-        <div class="colhead"><h2 id="colh">วิทยาลัยในระบบ</h2><span class="muted" id="colcount"></span></div>
-        <div class="collist" id="collist"></div>
-        <p class="muted colempty" id="colempty" hidden>ยังไม่มีข้อมูลวิทยาลัยในระบบ เริ่มจากกรอกชื่อวิทยาลัยและเลือกไฟล์ข้อมูลด้านล่าง</p>
+      <section class="current" id="current" hidden aria-label="วิทยาลัยที่เปิดอยู่">
+        <div class="cur-main"><h2 id="cur_name"></h2><p id="cur_state"></p></div>
+        <dl class="cur-nums">
+          <div><dd id="s_groups">–</dd><dt>กลุ่มเรียน</dt></div>
+          <div><dd id="s_courses">–</dd><dt>รายวิชา</dt></div>
+          <div><dd id="s_teachers">–</dd><dt>ครู</dt></div>
+          <div><dd id="s_rooms">–</dd><dt>ห้อง</dt></div>
+        </dl>
+        <div class="runline" id="runline"></div>
       </section>
-      <div class="hero">
-        <div class="hero-copy">
-          <h2 id="herotitle">ตารางสอนทั้งวิทยาลัย<br>จากไฟล์เดียว</h2>
-          <p id="herotext">วางไฟล์ข้อมูลที่ช่องด้านขวา หรือเลือกไฟล์จากเครื่อง ระบบจะอ่านไฟล์ เลือกครู จัดห้อง และตรวจทุกคาบโดยอัตโนมัติ ไม่ต้องแก้ไขข้อมูลด้วยตนเอง</p>
-          <form class="setup admin-only" id="setup" onsubmit="return false">
-            <fieldset class="opt cname">
-              <legend><span class="hn">1</span>ชื่อวิทยาลัย <em class="req">จำเป็น</em></legend>
-              <input id="cname" list="cnames" autocomplete="off" maxlength="120" placeholder="เช่น วิทยาลัยเทคนิคเชียงใหม่" aria-describedby="cname_hint">
-              <datalist id="cnames"></datalist>
-              <small id="cname_hint" class="muted">ข้อมูลของแต่ละวิทยาลัยเก็บแยกกัน ถ้ากรอกชื่อที่มีอยู่แล้ว ระบบจะถามก่อนว่าจะเพิ่มข้อมูลหรือแทนที่ของเดิม</small>
-            </fieldset>
-            <fieldset class="opt">
-              <legend><span class="hn">2</span>เลือกวิธีจัดตาราง</legend>
-              <div class="methods" id="methods">
-                <label class="mcard"><input type="radio" name="method" value="cpsat" checked><span><b>CP-SAT <em>แนะนำ</em></b><small>แม่นยำ ไม่ให้คาบชนกัน</small></span></label>
-                <label class="mcard"><input type="radio" name="method" value="ga"><span><b>Genetic Algorithm</b><small>สุ่มและคัดเลือกตารางที่ดี</small></span></label>
-                <label class="mcard"><input type="radio" name="method" value="greedy"><span><b>Greedy</b><small>เร็ว วิธีพื้นฐาน</small></span></label>
-                <label class="mcard"><input type="radio" name="method" value="compare"><span><b>เทียบทุกวิธี</b><small>ใช้ตอนนำเสนอ ช้ากว่า</small></span></label>
-              </div>
-            </fieldset>
-            <div class="hero-actions">
-              <span class="hn">3</span>
-              <button class="btn primary big" id="pickfile" type="button"><svg width="20" height="20"><use href="#i-up"/></svg>เลือกไฟล์ แล้วเริ่มอ่านข้อมูล</button>
-            </div>
+
+      <div class="homegrid" id="homegrid">
+        <section class="import admin-only" id="import" aria-labelledby="imph">
+          <h2 id="imph">นำเข้าข้อมูล</h2>
+          <form class="setup" id="setup" onsubmit="return false">
+            <label for="cname">ชื่อวิทยาลัย</label>
+            <input id="cname" list="cnames" autocomplete="off" maxlength="120" placeholder="เช่น วิทยาลัยเทคนิคเชียงใหม่">
+            <datalist id="cnames"></datalist>
+            <label class="drop" id="drop" for="files" tabindex="0">
+              <svg width="28" height="28" aria-hidden="true"><use href="#i-up"/></svg>
+              <b>วางไฟล์ที่นี่ หรือคลิกเลือกไฟล์</b>
+              <span>CSV · Excel · ZIP เลือกได้หลายไฟล์</span>
+            </label>
+            <input id="files" type="file" multiple accept=".csv,.xlsx,.xlsm,.json,.tsv,.txt,.zip,.rar,.7z,.tar,.gz,.tgz" hidden>
+            <p class="hero-sample"><span>ไม่มีไฟล์ ลองข้อมูลตัวอย่าง</span><button class="chip" data-sample="small" type="button">เล็ก</button><button class="chip" data-sample="medium" type="button">กลาง</button><button class="chip" data-sample="large" type="button">ใหญ่</button></p>
+            <details class="more" id="moreopt">
+              <summary>ตัวเลือกเพิ่มเติม</summary>
+              <fieldset class="opt">
+                <legend>วิธีจัดตาราง</legend>
+                <div class="methods" id="methods">
+                  <label class="mcard"><input type="radio" name="method" value="cpsat" checked><span><b>CP-SAT <em>แนะนำ</em></b><small>แม่นยำ ไม่ให้คาบชนกัน</small></span></label>
+                  <label class="mcard"><input type="radio" name="method" value="ga"><span><b>Genetic Algorithm</b><small>สุ่มและคัดเลือกตารางที่ดี</small></span></label>
+                  <label class="mcard"><input type="radio" name="method" value="greedy"><span><b>Greedy</b><small>เร็ว วิธีพื้นฐาน</small></span></label>
+                  <label class="mcard"><input type="radio" name="method" value="compare"><span><b>เทียบทุกวิธี</b><small>ใช้ตอนนำเสนอ ช้ากว่า</small></span></label>
+                </div>
+              </fieldset>
+            </details>
           </form>
-          <p class="hero-sample admin-only"><span>ไม่มีไฟล์? ลองกับข้อมูลตัวอย่าง</span><button class="chip" data-sample="small">เล็ก</button><button class="chip" data-sample="medium">กลาง</button><button class="chip" data-sample="large">ใหญ่</button></p>
-          <div class="runline" id="runline"></div>
-        </div>
-        <div class="hero-board">
-          <label class="drop" id="drop" for="files" tabindex="-1">
-            <div class="hg" id="herogrid" role="img" aria-label="ความหนาแน่นการใช้ห้องตามวันและคาบ"></div>
-            <span class="drop-hint admin-only"><svg width="20" height="20"><use href="#i-up"/></svg><b>วางไฟล์ที่นี่</b><span>Excel · CSV · JSON · ZIP · RAR · 7z หลายไฟล์พร้อมกันได้</span></span>
-          </label>
-          <input id="files" type="file" multiple accept=".csv,.xlsx,.xlsm,.json,.tsv,.txt,.zip,.rar,.7z,.tar,.gz,.tgz" hidden>
-          <p class="legend"><span><i class="lg0"></i>ว่าง</span><span><i class="lg1"></i>ใช้ห้องปานกลาง</span><span><i class="lg2"></i>แน่น</span><span><i class="lgb"></i>พัก</span></p>
-        </div>
+        </section>
+
+        <section class="colleges" id="colleges" aria-labelledby="colh">
+          <div class="colhead"><h2 id="colh">วิทยาลัยในระบบ</h2><span class="muted" id="colcount"></span></div>
+          <div class="collist" id="collist"></div>
+          <p class="muted colempty" id="colempty" hidden>ยังไม่มีวิทยาลัย</p>
+        </section>
       </div>
 
       <div id="job" class="job" hidden>
@@ -250,27 +255,8 @@
         </ol>
         <p class="nowline" id="nowline" aria-live="polite"></p>
         <div class="bar2"><i id="jbar" style="width:0"></i></div>
+        <div class="hg busy rungrid" data-grid aria-hidden="true"></div>
         <details class="trace-wrap"><summary>แสดงขั้นตอนการทำงานของระบบ</summary><ol class="trace" id="trace"></ol></details>
-      </div>
-
-      <section class="howto" id="howto">
-        <h3>ขั้นตอนการใช้งาน 3 ขั้น</h3>
-        <ol>
-          <li><span class="hn">1</span><div><b>เลือกวิธีและวางไฟล์ข้อมูล</b><p>รายวิชา ครู ห้อง กลุ่มเรียน ตามไฟล์ที่วิทยาลัยมี ไม่ต้องจัดรูปแบบไฟล์ใหม่</p></div></li>
-          <li><span class="hn">2</span><div><b>ตั้งเงื่อนไข แล้วให้ระบบจัดตาราง</b><p>ระบุเงื่อนไขพิเศษเป็นข้อความ <span class="opt">ไม่บังคับ</span> แล้วคลิกเริ่มจัดตาราง ระบบจะจัดโดยไม่ให้ครู ห้อง หรือกลุ่มเรียนชนกัน</p></div></li>
-          <li><span class="hn">3</span><div><b>ตรวจและส่งออก</b><p>ดูตารางตามกลุ่ม ครู หรือห้อง แล้วส่งออก PDF หรือ Excel</p></div></li>
-        </ol>
-      </section>
-
-      <div class="tiles" id="tiles" hidden>
-        <div class="tile prog">
-          <div class="ring-wrap"><svg class="ring" viewBox="0 0 80 80" aria-hidden="true"><circle class="ring-bg" cx="40" cy="40" r="34"/><circle class="ring-arc" id="ringarc" cx="40" cy="40" r="34" stroke-dasharray="213.6" stroke-dashoffset="213.6"/></svg><b class="ring-n" id="progpct">–</b></div>
-          <div><b>วางตารางได้</b><span id="progtext" class="muted">ยังไม่มีข้อมูล</span></div>
-        </div>
-        <div class="tile"><b id="s_groups">–</b><span>กลุ่มเรียน</span></div>
-        <div class="tile"><b id="s_courses">–</b><span>รายวิชา</span></div>
-        <div class="tile"><b id="s_teachers">–</b><span>ครู</span></div>
-        <div class="tile"><b id="s_rooms">–</b><span>ห้อง</span></div>
       </div>
 
       <details class="fixes" id="fixcard" hidden>
@@ -297,7 +283,7 @@
 
         <div id="sec-prep-check" hidden class="admin-only">
           <section class="panel step">
-            <h3><span class="stepno">2</span>ตรวจสอบไฟล์ที่อัปโหลด</h3>
+            <h3>ตรวจสอบไฟล์ที่อัปโหลด</h3>
             <p class="lead" id="chk_lead"></p>
             <div id="chk_gate"></div>
             <div id="chk_clean"></div>
@@ -311,7 +297,7 @@
 
         <div id="sec-prep-merge" hidden class="admin-only">
           <section class="panel step">
-            <h3><span class="stepno">3</span>รวมไฟล์เป็นชุดข้อมูลเดียว</h3>
+            <h3>รวมไฟล์เป็นชุดข้อมูลเดียว</h3>
             <p class="lead" id="merge_lead"></p>
             <div class="tests" id="merge_counts"></div>
             <p class="muted" id="merge_note" style="margin:14px 0 0"></p>
@@ -382,26 +368,27 @@
           <div class="msg onlypre-block" id="blockwarn" hidden></div>
           <button class="btn linkish onlypre" type="button" id="prep_back4">◀ ย้อนกลับไปดูการรวมไฟล์</button>
           <section class="panel step">
-            <h3><span class="stepno">1</span><span id="step1title">บอกสิ่งที่อยากเปลี่ยน</span> <span class="pill" id="llmmode">rule-based</span></h3>
-            <p class="lead">พิมพ์เป็นภาษาไทย เช่น ครูท่านใดไม่ว่างวันใด หากข้อความไม่ชัดเจน ผู้ช่วยจะถามกลับ แล้วสรุปให้ตรวจสอบก่อน ระบบจะไม่เปลี่ยนแปลงข้อมูลจนกว่าจะคลิกยืนยัน</p>
+            <h3><span id="step1title">บอกสิ่งที่อยากเปลี่ยน</span> <span class="pill" id="llmmode">rule-based</span></h3>
+            <p class="lead">พิมพ์เป็นภาษาไทย แล้วระบบจะสรุปให้ตรวจก่อนใช้ เช่น “ครูสมชายไม่ว่างวันศุกร์”</p>
             <div id="ai_log" class="chatlog" aria-live="polite"></div>
             <div class="chips" id="ai_chips" aria-label="ตัวอย่างข้อความ"></div>
             <div class="chatbox"><input id="ai_text" type="text" placeholder="พิมพ์ข้อความที่นี่ แล้วคลิก ส่ง" aria-label="ข้อความถึงผู้ช่วย"><button class="btn primary lg" id="ai_go" type="button">ส่ง</button></div>
             <button class="btn linkish" id="ai_reset" type="button">เริ่มบทสนทนาใหม่</button>
           </section>
 
-          <section class="panel step">
-            <h3><span class="stepno">2</span>เงื่อนไขที่ตั้งเพิ่มไว้</h3>
+          <section class="panel step" id="condpanel" hidden>
+            <h3>เงื่อนไขที่ตั้งไว้</h3>
             <div id="condlist"></div>
           </section>
 
           <section class="panel step">
-            <h3><span class="stepno">3</span><span id="step3title">จัดตารางใหม่เอง</span></h3>
-            <p class="lead" id="step3lead">เมื่อยืนยันเงื่อนไข ระบบจัดตารางใหม่ให้อัตโนมัติอยู่แล้ว ปุ่มนี้ใช้เมื่ออยากให้ลองจัดอีกรอบ</p>
+            <h3 id="step3title">จัดตารางใหม่เอง</h3>
+            <p class="lead" id="step3lead">ปกติระบบจัดใหม่ให้เองเมื่อยืนยันเงื่อนไข ใช้ปุ่มนี้เมื่ออยากลองจัดอีกรอบ</p>
             <div class="row"><button class="btn primary lg" id="go" type="button">จัดตารางใหม่</button><button class="btn lg" id="cancel" type="button" disabled>ยกเลิก</button></div>
             <div class="runbox" id="runbox2" hidden>
               <p class="nowline" id="nowline2" aria-live="polite"></p>
               <div class="bar2"><i id="jbar2" style="width:0"></i></div>
+              <div class="hg busy rungrid" data-grid aria-hidden="true"></div>
               <details class="trace-wrap" open><summary>แสดงขั้นตอนการทำงานของระบบ</summary><ol class="trace" id="trace2"></ol></details>
             </div>
             <details class="more"><summary>ตัวเลือกขั้นสูง <span class="opt">ไม่บังคับ</span></summary>
@@ -414,7 +401,7 @@
                 <div class="field check"><label><input id="det" type="checkbox"> ทำซ้ำได้แน่นอน (ช้ากว่า)</label></div>
               </div>
             </details>
-            <details class="more"><summary>กฎที่ระบบใช้ และเปรียบเทียบวิธีจัด</summary>
+            <details class="more"><summary>กฎที่ระบบใช้</summary>
               <h4 style="margin:12px 0 8px">กฎที่ผิดไม่ได้</h4>
               <ul class="rules" id="hardlist"></ul>
               <h4 style="margin:16px 0 8px">เปรียบเทียบวิธีจัดตาราง</h4>

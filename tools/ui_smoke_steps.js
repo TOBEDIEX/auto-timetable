@@ -21,6 +21,7 @@ const { chromium, devices } = require('playwright');
   await click(2); console.log('  click 2 -> on', await on(), 'check visible', await p.isVisible('#sec-prep-check'));
   await p.screenshot({ path: out + '-step2.png' });
   // dialogs
+  await p.click('#chk_files .filesok summary');   // the files that read fine are one folded line
   await p.click('#chk_files [data-act="pv"]'); await p.waitForTimeout(200);
   await p.click('#chk_files [data-act="all"]'); await p.waitForSelector('#filedlg[open]'); await p.waitForTimeout(400);
   await p.screenshot({ path: out + '-view.png' });

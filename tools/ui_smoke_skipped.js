@@ -23,6 +23,6 @@ const { chromium } = require('playwright'); const fs = require('fs'); const cp =
   const card = (await p.textContent('#tests4')).replace(/\s+/g, ' ');
   console.log('test card:', card.slice(card.indexOf('ชั่วโมง'), card.indexOf('ชั่วโมง') + 130));
   await p.evaluate(() => { location.hash = '#overview'; }); await p.waitForTimeout(700);
-  console.log('home title:', (await p.textContent('#herotitle')).replace(/\s+/g, ' '));
+  console.log('home state:', (await p.textContent('#cur_state')).replace(/\s+/g, ' '));
   console.log('errors:', errs); await b.close();
 })();

@@ -304,7 +304,7 @@ ul.rules li{display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom
 
 /* AI chat */
 .chatlog{display:flex;flex-direction:column;gap:10px;max-height:420px;overflow:auto;padding:4px 2px}
-.chatlog:empty::before{content:"ยังไม่มีบทสนทนา";color:var(--ink2);font-size:14px}
+.chatlog:empty{display:none}
 .bub{max-width:88%;padding:9px 14px;border-radius:14px;font-size:15px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
 .bub.me{align-self:flex-end;background:var(--brand-soft);color:var(--brand-ink);border-bottom-right-radius:4px}
 .bub.bot{align-self:flex-start;background:var(--mist);border:1px solid var(--line2);border-bottom-left-radius:4px}
@@ -671,3 +671,50 @@ dialog#dupdlg::backdrop,dialog#simdlg::backdrop,dialog#cfdlg::backdrop,dialog#de
 @media (max-width:560px){.dup-actions .btn{flex:1 1 100%;justify-content:center}.collegebar a{margin-left:0}}
 .cf-list{margin:0 0 12px;padding-left:20px;font-size:15px;overflow-wrap:anywhere}.cf-note,.dup-note{font-size:14px;margin:0 0 14px}
 .dup-dl{margin:0 0 12px}.ccard .cact .btn.sm{padding:6px 14px;font-size:14px}
+
+/* ---- หน้าแรก (จัดใหม่): ข้อความน้อย ปุ่มหลักปุ่มเดียวต่อส่วน ---- */
+.page h2{font:600 22px/1.3 var(--display);margin:0 0 14px}
+.current{display:flex;flex-wrap:wrap;align-items:center;gap:14px 36px;background:var(--paper);border:1px solid var(--line);border-left:5px solid var(--brand);border-radius:var(--r-md);padding:18px 24px;margin:0 0 24px}
+.cur-main{flex:1 1 280px;min-width:0}.cur-main h2{margin:0 0 6px;overflow-wrap:anywhere}.cur-main p{margin:0;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:16px}
+.cur-nums{display:flex;gap:26px;margin:0}.cur-nums div{display:flex;flex-direction:column;align-items:flex-start}
+.cur-nums dd{margin:0;font:700 30px/1.1 var(--display);font-variant-numeric:tabular-nums}.cur-nums dt{font-size:14px;color:var(--ink2)}
+.current .runline{margin:0}
+.homegrid{display:grid;grid-template-columns:minmax(300px,5fr) minmax(0,7fr);gap:32px;align-items:start}
+.homegrid.solo{grid-template-columns:minmax(0,560px)}
+.import{background:var(--paper);border:1px solid var(--line);border-radius:var(--r-md);padding:22px 24px}
+.import label:not(.drop):not(.mcard){margin:0 0 6px}
+.import #cname{width:100%;font-size:18px;padding:12px 14px;margin-bottom:16px}
+.drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;padding:30px 18px;border:2px dashed var(--line);border-radius:var(--r-md);background:var(--mist);cursor:pointer;color:var(--ink);transition:border-color .15s,background .15s}
+.drop svg{color:var(--brand)}.drop b{font:600 19px var(--display)}.drop span{color:var(--ink2);font-size:15px}
+.drop:hover,.drop.over,.drop:focus-visible{border-color:var(--brand);background:var(--brand-soft);outline:none}
+.import .hero-sample{margin:14px 0 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:15px;color:var(--ink2)}
+.import .chip{padding:3px 16px;font-size:15px}
+.more{margin-top:16px;border-top:1px solid var(--line2);padding-top:12px}
+.more>summary{cursor:pointer;color:var(--ink2);font-size:15px}.more[open]>summary{margin-bottom:10px}
+.more .opt{margin:0}.more .opt legend{font:600 16px var(--display);margin-bottom:8px}
+.colleges{margin:0}.colhead{margin-bottom:12px}
+.collist{grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.ccard{gap:8px;padding:14px 16px}.ccard h3{font:600 18px/1.35 var(--display)}
+.chead{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
+.cstat{margin:0;font-size:15px;color:var(--ink2);display:block}
+.ccard .cact{display:flex;align-items:center;justify-content:space-between;gap:10px}.ccard .cact small{font-size:13px;color:var(--ink2)}
+.kebab{position:relative;flex:none}.kebab>summary{list-style:none;cursor:pointer;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:22px;line-height:1;color:var(--ink2)}
+.kebab>summary::-webkit-details-marker{display:none}.kebab>summary:hover,.kebab[open]>summary{background:var(--brand-soft);color:var(--ink)}
+.kmenu{position:absolute;right:0;top:38px;z-index:5;min-width:190px;background:var(--paper);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:0 8px 24px rgba(0,0,0,.14);padding:6px;display:flex;flex-direction:column}
+.kmenu button,.kmenu a{background:none;border:0;text-align:left;padding:9px 12px;border-radius:var(--r-sm);font-size:15px;color:var(--ink);cursor:pointer;text-decoration:none}
+.kmenu button:hover,.kmenu a:hover{background:var(--brand-soft)}.kmenu .dng{color:var(--bad)}
+@media (max-width:900px){.homegrid,.homegrid.solo{grid-template-columns:minmax(0,1fr)}.cur-nums{gap:18px}}
+body[data-page=overview] #collegebar{display:none}
+
+/* ---- ขั้น 2 / 4: แสดงเฉพาะสิ่งที่ต้องดู ---- */
+.lead:empty{display:none}
+.filesok{margin:10px 0;border:1px solid var(--line2);border-radius:var(--r-md);background:var(--paper)}
+.filesok>summary{cursor:pointer;padding:10px 16px;color:var(--ink2);font-size:16px}
+.filesok[open]>summary{border-bottom:1px solid var(--line2)}
+.filesok .filerow{padding-left:16px;padding-right:16px}
+.fileacts .btn.sm{padding:4px 12px;font-size:14px}
+.panel.step h3{font:600 21px/1.3 var(--display)}
+.rungrid{margin:14px 0 4px}.rungrid .hc{height:20px}.rungrid .hd,.rungrid .dl{font-size:12px}
+#loadmodal .rungrid{margin:14px 0 10px;max-width:420px;margin-left:auto;margin-right:auto}
+@media (max-width:640px){.rungrid .hc{height:14px}}
+.chatlog:empty ~ #ai_reset{display:none}

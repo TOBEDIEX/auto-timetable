@@ -108,7 +108,7 @@ function route() {
   if (id === "schedule" && !collegeId()) { location.hash = "#overview"; return; }   // nothing to show until a college is opened
   Object.keys(PAGES).forEach((p) => { $("#" + p).hidden = p !== id; });
   $$("#nav a").forEach((a) => (a.dataset.t === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
-  $("#pagetitle").textContent = PAGES[id]; $("#nav").classList.remove("open"); $("#burger").setAttribute("aria-expanded", "false");
+  document.body.dataset.page = id; $("#pagetitle").textContent = PAGES[id]; $("#nav").classList.remove("open"); $("#burger").setAttribute("aria-expanded", "false");
   document.title = PAGES[id] + " · ตารางสอนอัตโนมัติ";
   $("#stepper").style.display = id === "manual" ? "none" : "";
   if (me && me.role === "admin") syncStepLocks();   // the six steps belong to the working pages, not the manual
@@ -128,6 +128,7 @@ async function boot() {
   $("#whoname").textContent = me.username; $("#avatar").textContent = me.username.slice(0, 1).toUpperCase();
   $("#whorole").textContent = { admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" }[me.role] || me.role;
   $$(".admin-only").forEach((e) => { e.hidden = me.role !== "admin"; });
+  $("#gatebar").hidden = !(me.role === "admin" && window._gate && window._gate.stop);   // the red bar only exists while the data is stopped
   if (me.insecure && me.insecure.length) { const w = $("#warnbar"); w.textContent = "ยังใช้รหัสผ่านเริ่มต้น ตั้งค่าใหม่ก่อนเปิดให้คนอื่นใช้ (ดู DEPLOY.md)"; w.title = "ยังเป็นค่าเริ่มต้น: " + me.insecure.join(", "); w.hidden = false; }
   adoptCookie();
   loadRules(); if (collegeId()) { loadLlm(); loadConditions(); }
@@ -152,34 +153,16 @@ const FIX_LABEL = {
 
 const TH_DAY = { mon: "จ.", tue: "อ.", wed: "พ.", thu: "พฤ.", fri: "ศ.", sat: "ส.", sun: "อา.", "จันทร์": "จ.", "อังคาร": "อ.", "พุธ": "พ.", "พฤหัสบดี": "พฤ.", "ศุกร์": "ศ.", "เสาร์": "ส.", "อาทิตย์": "อา." };
 const thaiDay = (d) => TH_DAY[String(d).trim().toLowerCase().slice(0, 3)] || TH_DAY[String(d).trim()] || String(d).slice(0, 3);
-/* hero grid = real occupancy per (day, period); also the upload target */
-function renderHeat(h, state) {
-  const grid = $("#herogrid"); if (!grid) return;
-  const P = h.periods, brk = new Set(h.breaks || []);
-  const total = Math.max(1, h.rooms_total || 1);   // shade = share of ALL rooms in use, so a tiny college looks as empty as it is
-  let html = `<span></span>` + Array.from({ length: P }, (_, p) => `<span class="hd">${p + 1}</span>`).join("");
-  let i = 0;
-  h.days.forEach((dn, d) => {
-    html += `<span class="dl">${esc(thaiDay(dn))}</span>`;
-    for (let p = 0; p < P; p++, i++) {
-      if (brk.has(p)) { html += `<span class="hc brk" style="--i:${i}" title="พัก"></span>`; continue; }
-      const n = h.rooms ? h.rooms[d][p] : 0, v = h.rooms ? (n ? Math.min(1, 0.16 + 0.84 * n / total) : 0) : 0;
-      html += `<span class="hc" style="--i:${i};--v:${v.toFixed(2)}" title="${esc(thaiDay(dn))} ${esc(h.times[p])} · ใช้ห้อง ${n}/${h.rooms_total}"></span>`;
-    }
-  });
-  grid.innerHTML = html;
-  grid.classList.toggle("busy", state === "busy");
-  if (state === "settle") { grid.classList.add("settle"); setTimeout(() => grid.classList.remove("settle"), 1800); }
-  $("#drop").classList.toggle("has-data", !!h.rooms || state === "busy");
+/* The timetable grid "running" while the system works: cells light up in the colours of the groups, the break column stays pale.
+   Pure decoration, shown only while something is being computed (the CSS animates `.hg.busy`). */
+function paintGrids() {
+  const days = ["จ.", "อ.", "พ.", "พฤ.", "ศ."], P = 12;
+  let html = "<span></span>" + Array.from({ length: P }, (_, p) => `<span class="hd">${p + 1}</span>`).join(""), i = 0;
+  days.forEach((d) => { html += `<span class="dl">${d}</span>`; for (let p = 0; p < P; p++, i++) html += p === 4 ? `<span class="hc brk" style="--i:${i}"></span>` : `<span class="hc" style="--i:${i}"></span>`; });
+  $$("[data-grid]").forEach((g) => { g.innerHTML = html; });
 }
-const EMPTY_HEAT = { days: ["จ.", "อ.", "พ.", "พฤ.", "ศ."], periods: 12, breaks: [4], times: Array.from({ length: 12 }, (_, i) => String(8 + i).padStart(2, "0") + ":00"), rooms_total: 0, rooms: null };
-async function loadHeat(state) { if (!collegeId()) { renderHeat(EMPTY_HEAT, state); return; } try { renderHeat(await api("/api/heat"), state); } catch { /* not logged in */ } }
+paintGrids();
 
-function setRing(pct, label) {
-  const arc = $("#ringarc"), C = 2 * Math.PI * 34;
-  arc.style.strokeDasharray = C.toFixed(1); arc.style.strokeDashoffset = (C * (1 - Math.max(0, Math.min(100, pct)) / 100)).toFixed(1);
-  $("#progpct").textContent = label ?? (pct ? pct + "%" : "–");
-}
 /* ---------- home: the colleges in the system ---------- */
 let COLL = [];
 const thDate = (t) => new Date(t * 1000).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" });
@@ -193,16 +176,22 @@ async function loadColleges() {
 }
 function renderColleges(bound) {
   $("#colcount").textContent = COLL.length ? `${COLL.length} แห่ง` : ""; $("#colempty").hidden = COLL.length > 0;
+  $("#colleges").hidden = !COLL.length;
+  const admin = me && me.role === "admin";
   $("#collist").innerHTML = COLL.map((c) => {
     const s = c.summary || {}, on = c.id === bound;
-    const status = c.running ? '<span class="pill warn">กำลังจัดตาราง</span>' : s.tier === "fatal" ? '<span class="pill bad">ข้อมูลมีปัญหาร้ายแรง</span>'
-      : s.has_schedule ? '<span class="pill ok">มีตารางแล้ว</span>' : '<span class="pill">ยังไม่ได้จัดตาราง</span>';
-    return `<article class="ccard${on ? " active" : ""}" data-cid="${c.id}"><h3>${esc(c.name)}</h3>
-      <div class="cmeta">${on ? '<span class="pill">เปิดอยู่</span>' : ""}${status}</div>
-      <div class="cstat"><span>${s.groups ?? 0} กลุ่มเรียน</span><span>${s.courses ?? 0} รายวิชา</span><span>${s.teachers ?? 0} ครู</span><span>${s.rooms ?? 0} ห้อง</span></div>
-      <small>อัปเดตล่าสุด ${esc(thDate(c.updated))}</small>
-      <div class="cact">${on ? `<a class="btn primary sm" href="#schedule">${s.has_schedule ? "เปิดตาราง" : "ไปจัดตาราง"}</a>` : `<button class="btn primary sm" type="button" data-open="${c.id}">เปิด</button>`}${me && me.role === "admin" ? `<button class="btn sm" type="button" data-add="${c.id}">เพิ่มข้อมูล</button><button class="btn sm" type="button" data-rn="${c.id}">เปลี่ยนชื่อ</button><a class="btn sm" href="/api/colleges/${c.id}/files" download>ไฟล์ต้นฉบับ</a><button class="btn sm danger" type="button" data-del="${c.id}">ลบ</button>` : ""}</div></article>`;
+    const status = c.running ? '<span class="pill warn">กำลังจัดตาราง</span>' : s.tier === "fatal" ? '<span class="pill bad">ข้อมูลมีปัญหา</span>'
+      : s.has_schedule ? '<span class="pill ok">มีตารางแล้ว</span>' : '<span class="pill">ยังไม่จัดตาราง</span>';
+    const menu = admin ? `<details class="kebab"><summary aria-label="เมนูของ ${esc(c.name)}">⋯</summary><div class="kmenu">
+        <button type="button" data-add="${c.id}">เพิ่มข้อมูล</button><button type="button" data-rn="${c.id}">เปลี่ยนชื่อ</button>
+        <a href="/api/colleges/${c.id}/files" download>ดาวน์โหลดไฟล์ต้นฉบับ</a><button type="button" class="dng" data-del="${c.id}">ลบ</button></div></details>` : "";
+    return `<article class="ccard${on ? " active" : ""}" data-cid="${c.id}">
+      <div class="chead"><h3>${esc(c.name)}</h3>${menu}</div>
+      <div class="cmeta">${status}${on ? '<span class="pill">เปิดอยู่</span>' : ""}</div>
+      <p class="cstat">${s.groups ?? 0} กลุ่ม · ${s.courses ?? 0} วิชา · ${s.teachers ?? 0} ครู · ${s.rooms ?? 0} ห้อง</p>
+      <div class="cact">${on ? `<a class="btn sm" href="#schedule">${s.has_schedule ? "เปิดตาราง" : "จัดตาราง"}</a>` : `<button class="btn primary sm" type="button" data-open="${c.id}">เปิด</button>`}<small>${esc(thDate(c.updated))}</small></div></article>`;
   }).join("");
+  $$("#collist .kmenu button, #collist .kmenu a").forEach((x) => x.addEventListener("click", () => { const d = x.closest("details"); if (d) d.open = false; }));
   $$("#collist [data-open]").forEach((b) => b.addEventListener("click", () => openCollege(Number(b.dataset.open))));
   $$("#collist [data-add]").forEach((b) => b.addEventListener("click", () => {   // the name is filled in; the asking happens when the files are chosen
     const c = COLL.find((x) => x.id === Number(b.dataset.add)); if (!c) return;
@@ -277,38 +266,30 @@ async function loadOverview() {
   await loadColleges();
   let o = { loaded: false };
   if (collegeId()) { try { o = await api("/api/overview"); } catch { return; } }
-  $("#howto").hidden = !!o.loaded; $("#tiles").hidden = !o.loaded;
+  const cur = $("#current"), cardless = !COLL.length;
+  cur.hidden = !o.loaded; $("#fixcard").hidden = true;
+  $("#homegrid").classList.toggle("solo", cardless);
   if (!o.loaded) {
-    ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = "–"));
-    $("#progtext").textContent = "ยังไม่มีข้อมูล"; setRing(0); $("#fixcard").hidden = true; $("#runline").innerHTML = "";
-    $("#herotitle").innerHTML = "ตารางสอนทั้งวิทยาลัย<br>จากไฟล์เดียว";
-    $("#herotext").textContent = "วางไฟล์ข้อมูลที่ช่องด้านขวา หรือเลือกไฟล์จากเครื่อง ระบบจะอ่านไฟล์ เลือกครู จัดห้อง และตรวจทุกคาบโดยอัตโนมัติ ไม่ต้องแก้ไขข้อมูลด้วยตนเอง";
+    $("#runline").innerHTML = "";
     if (!$("#overview").hidden) setStepper(1);   // only when this page is the one on screen: a refresh in the background must not move the bar
-    loadHeat(); return;
+    return;
   }
   applyGate(o.gate);
-  const s = o.summary, cfg = o.config;
-  $("#s_courses").textContent = s.courses; $("#s_teachers").textContent = s.teachers; $("#s_groups").textContent = s.groups; $("#s_rooms").textContent = s.rooms;
-  $("#progtext").textContent = o.has_schedule
-    ? `${o.placed.toLocaleString()} จาก ${o.demand.toLocaleString()} คาบ`
-    : `ข้อมูล ${o.demand.toLocaleString()} คาบ ยังไม่ได้จัดตาราง`;
-  setRing(o.pct);
+  const s = o.summary, r = o.run, c = COLL.find((x) => x.id === Number(collegeId()));
+  $("#cur_name").textContent = c ? c.name : "";
+  ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = s[k]));
   if (!$("#overview").hidden) setStepper(1);   // the home page is where a run starts, whatever an earlier session left behind
-  const r = o.run;
+  const state = (txt, tone) => `<span class="pill ${tone}">${txt}</span>`;
   if (o.has_schedule && r) {
     const clean = r.ok && !r.unplaced;
-    $("#herotitle").innerHTML = clean ? "ตารางพร้อมใช้งาน<br>ไม่มีคาบชนกัน" : r.skipped ? "ข้ามบางรายการ<br>ผลยังไม่ครบ" : `จัดได้ ${o.pct}%<br>ที่เหลือมีสาเหตุบอกไว้`;
-    $("#herotext").textContent = clean
-      ? `วางครบ ${o.demand.toLocaleString()} คาบของ ${s.groups} กลุ่ม ตัวตรวจอิสระไม่พบคาบที่ชนกัน ใช้เวลาจัด ${r.seconds} วินาที`
-      : r.skipped ? `ไฟล์มี ${r.skipped} รายการที่ระบบอ่านแล้วข้ามไป (เช่น รหัสวิชาที่ไม่มีจริง) จึงไม่อยู่ในตาราง ดูที่แท็บ สรุปผล`
-      : `มี ${r.unplaced} บล็อกที่ยังวางไม่ได้ ดูสาเหตุที่หน้าจัดตารางเรียน ตารางที่ได้ไม่มีคาบชนกัน`;
-    $("#runline").innerHTML = `<a class="btn primary" href="#schedule">เปิดตาราง</a><span class="pill ${r.ok ? "ok" : "bad"}">${r.ok ? "ผ่านการตรวจสอบ" : "ยังมีข้อขัดแย้ง"}</span><span class="pill ${r.conflicts ? "bad" : "ok"}">ชนกัน ${r.conflicts}</span>${r.unplaced ? `<span class="pill warn">วางไม่ได้ ${r.unplaced} บล็อก</span>` : ""}`;
+    $("#cur_state").innerHTML = clean ? state("ตารางพร้อมใช้ ไม่มีคาบชนกัน", "ok") + ` <span class="muted">วางครบ ${o.demand.toLocaleString()} คาบ</span>`
+      : r.skipped ? state(`ข้ามบางรายการ ${r.skipped} รายการ`, "warn") + ` <span class="muted">วางได้ ${o.placed.toLocaleString()} จาก ${o.demand.toLocaleString()} คาบ</span>`
+      : state(`วางได้ ${o.pct}%`, "warn") + ` <span class="muted">เหลือ ${r.unplaced} บล็อก ดูสาเหตุในหน้าตาราง</span>`;
+    $("#runline").innerHTML = `<a class="btn primary" href="#schedule">เปิดตาราง</a>`;
   } else {
-    $("#herotitle").innerHTML = "ข้อมูลพร้อมแล้ว<br>รอจัดตาราง"; $("#herotext").textContent = "อ่านไฟล์เรียบร้อย สามารถตั้งเงื่อนไขพิเศษก่อนได้ (ไม่บังคับ) แล้วคลิกเริ่มจัดตาราง";
-    $("#runline").innerHTML = me.role === "admin" ? '<a class="btn primary big" href="#schedule">ตั้งเงื่อนไข แล้วเริ่มจัดตาราง</a>' : "";
+    $("#cur_state").innerHTML = state("ข้อมูลพร้อม ยังไม่ได้จัดตาราง", "") + ` <span class="muted">${o.demand.toLocaleString()} คาบ</span>`;
+    $("#runline").innerHTML = me.role === "admin" ? '<a class="btn primary" href="#schedule">จัดตาราง</a>' : "";
   }
-  renderFixes(o.fixes);
-  loadHeat();
 }
 /* What the system did with the file, in everyday words and in three colours:
    read  (blue)   it read something: nothing for you to do
@@ -409,17 +390,15 @@ function appendNote(a) {
   return `เพิ่มข้อมูลแล้ว: ${added.join(" · ") || "ไม่มีแถวใหม่"}${same ? ` (ข้ามแถวที่ซ้ำ ${same} แถว)` : ""} เงื่อนไขและตารางเดิมถูกล้าง ต้องจัดตารางใหม่`;
 }
 function startWatch(promise) {
-  $("#howto").hidden = true; $("#tiles").hidden = false;
   $("#job").hidden = false; setBar("#jbar", 3); setSteps([], "starting"); $("#trace").innerHTML = '<li class="muted">กำลังอ่านไฟล์และปรับข้อมูล…</li>';
-  $("#herogrid").classList.add("busy"); $("#drop").classList.add("has-data");
   promise.then((r) => {
     renderFixes(r.fixes);
     ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = r.summary[k] ?? "–"));
-    watchJob(r.job_id, { bar: "#jbar", trace: "#trace", now: "#nowline", steps: true, done: async () => { toast("จัดตารางเสร็จแล้ว"); await loadOverview(); loadHeat("settle"); setTimeout(() => { location.hash = "#schedule"; }, 1900); } });
-  }).catch((e) => { $("#job").hidden = true; $("#herogrid").classList.remove("busy"); toast(e.message, 8000); });
+    watchJob(r.job_id, { bar: "#jbar", trace: "#trace", now: "#nowline", steps: true, done: async () => { toast("จัดตารางเสร็จแล้ว"); await loadOverview(); setTimeout(() => { location.hash = "#schedule"; }, 1900); } });
+  }).catch((e) => { $("#job").hidden = true; toast(e.message, 8000); });
 }
 $("#files").addEventListener("change", (e) => { if (e.target.files.length) sendFiles(e.target.files); e.target.value = ""; });
-$("#pickfile").addEventListener("click", () => $("#files").click());
+$("#drop").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#files").click(); } });
 const drop = $("#drop");
 ["dragover", "dragenter"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
@@ -443,18 +422,18 @@ $("#loadmodal").addEventListener("cancel", (e) => e.preventDefault());   // it c
 /* the file is read first; the timetable is generated only after the admin had the chance to add conditions */
 function startLoad(promise, note) {
   showLoading(note || "");
-  $("#howto").hidden = true; $("#tiles").hidden = false; $("#job").hidden = false; setBar("#jbar", 8); setSteps([], "starting");
-  $("#trace").innerHTML = '<li class="muted">กำลังอ่านไฟล์และปรับข้อมูล…</li>'; $("#herogrid").classList.add("busy");
+  $("#job").hidden = false; setBar("#jbar", 8); setSteps([], "starting");
+  $("#trace").innerHTML = '<li class="muted">กำลังอ่านไฟล์และปรับข้อมูล…</li>';
   promise.then(async (r) => {
     hideLoading();
     renderFixes(r.fixes);
     ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = r.summary[k] ?? "–"));
-    $("#job").hidden = true; $("#herogrid").classList.remove("busy");
+    $("#job").hidden = true;
     await loadOverview(); await loadConditions(); loadLlm();   // the example sentences are built from this file's names
     setupStep = 2; applyGate(r.gate);
     toast(r.stopped ? "อ่านไฟล์แล้ว แต่พบปัญหาร้ายแรง ระบบหยุดไว้ก่อน ดูที่ขั้นที่ 2 แล้วแก้ไฟล์" : r.appended ? appendNote(r.appended) : "อ่านไฟล์แล้ว โปรดตรวจสอบผลที่หน้านี้ แล้วคลิกถัดไป", r.appended ? 9000 : 6000);
     location.hash = "#schedule"; route();
-  }).catch((e) => { hideLoading(); $("#job").hidden = true; $("#herogrid").classList.remove("busy"); toast(e.message, 8000); });
+  }).catch((e) => { hideLoading(); $("#job").hidden = true; toast(e.message, 8000); });
 }
 
 /* ---------- job polling (shared by overview and advanced) ---------- */
@@ -498,7 +477,6 @@ function watchJob(id, ui) {
       if (ui.now) { $(ui.now).textContent = j.status === "running" ? nowText(j) : "เสร็จแล้ว"; $(ui.now).classList.toggle("running", j.status === "running"); }
       if (j.status === "running") { pollTimer = setTimeout(tick, 800); return; }
       $("#go").disabled = false; $("#cancel").disabled = true;
-      const g = $("#herogrid"); if (g) g.classList.remove("busy");
       if (j.status === "error") toast("เกิดข้อผิดพลาด: " + j.error, 8000);
       else if (j.status === "cancelled" && !j.run_id) toast("ยกเลิกแล้ว");
       else if (ui.done) ui.done();
@@ -778,7 +756,7 @@ $("#go").addEventListener("click", async () => {
       if (!/^พบปัญหา/.test(e.message) || !confirm(e.message + "\n\nต้องการจัดต่อโดยข้ามรายการที่ผิดใช่หรือไม่?")) throw e;
       r = await api("/api/generate", { json: { ...body, ack: true } });
     }
-    $("#runbox2").hidden = false; renderTrace("#trace2", []); watchJob(r.job_id, { bar: "#jbar2", trace: "#trace2", now: "#nowline2", done: () => { toast("จัดตารางเสร็จแล้ว"); loadSchedule(); } });
+    $("#runbox2").hidden = false; $("#runbox2").scrollIntoView({ behavior: "smooth", block: "center" }); renderTrace("#trace2", []); watchJob(r.job_id, { bar: "#jbar2", trace: "#trace2", now: "#nowline2", done: () => { toast("จัดตารางเสร็จแล้ว"); loadSchedule(); } });
   } catch (e) { toast(e.message, 8000); }
 });
 $("#cancel").addEventListener("click", async () => { if (curJob) { try { await api(`/api/jobs/${curJob}/cancel`, { method: "POST" }); toast("กำลังยกเลิก…"); } catch (e) { toast(e.message); } } });
@@ -958,7 +936,7 @@ async function loadPrep() {
   let d; try { d = await api("/api/prep"); } catch { return; }
   const bad = d.files.filter((f) => f.status === "error").length, warn = d.files.filter((f) => f.status === "warn" || f.notes.length).length;
   const noted = d.files.filter((f) => f.status === "warn" || f.notes.length).map((f) => f.file.split(" › ")[0]);
-  $("#chk_lead").textContent = `ตรวจ ${d.files.length} ไฟล์/ชีต: ` + (bad ? `อ่านไม่ได้ ${bad} (ระบบข้ามไฟล์เหล่านั้น) · ` : "") + (warn ? `มีข้อสังเกตใน ${[...new Set(noted)].join(", ")} อ่านรายละเอียดใต้ชื่อไฟล์ ระบบจัดการให้แล้ว แต่ควรตรวจว่าถูกต้อง` : "อ่านได้ครบ ไม่พบปัญหา");
+  $("#chk_lead").textContent = d.clean ? "" : `ตรวจ ${d.files.length} ไฟล์: ` + (bad ? `อ่านไม่ได้ ${bad} ไฟล์ (ข้ามไป) · ` : "") + (warn ? `มีข้อสังเกตใน ${[...new Set(noted)].join(", ")} ดูใต้ชื่อไฟล์` : "อ่านได้ครบ");
   const FILE_BTN = (f, k) => `<button class="btn sm out" type="button" data-act="${k}" data-idx="${f.idx}" data-sheet="${esc(f.sheet || "")}">${{ pv: "👁 ดูตัวอย่าง", all: "📄 ดูทั้งหมด", edit: "✎ แก้ไข" }[k]}</button>`;
   const rowHtml = (f) => {
     const has = f.idx !== null && f.idx !== undefined;
@@ -967,7 +945,9 @@ async function loadPrep() {
     const btns = has ? `<div class="fileacts">${pv ? FILE_BTN(f, "pv") : ""}${f.editable ? FILE_BTN(f, "all") : ""}${f.editable ? FILE_BTN(f, "edit") : ""}${f.edited ? '<span class="pill ok">แก้ไขแล้ว</span>' : ""}</div>` : "";
     return `<div class="filerow"><span class="st ${f.status}" aria-label="${f.status}">${FILE_ICON[f.status]}</span><div><b>${esc(f.file)}</b><small>${esc(f.kind)}</small></div><div>${f.notes.map((n, i) => `<small class="note">${esc(n)}${has && f.note_rows && f.note_rows[i] ? ` <button class="linkbtn" type="button" data-act="goto" data-idx="${f.idx}" data-sheet="${esc(f.sheet || "")}" data-row="${f.note_rows[i]}" data-ed="${f.editable ? 1 : 0}">ไปที่แถว ${f.note_rows[i]} ›</button>` : ""}</small>`).join("") || '<small>ปกติ</small>'}</div><span class="n">${f.rows.toLocaleString()} แถว</span>${btns || pv ? `<div class="pvwrap">${btns}${pv}</div>` : ""}</div>`;
   };
-  $("#chk_files").innerHTML = d.files.map(rowHtml).join("");
+  const odd = (f) => f.status !== "ok" || f.notes.length, flagged = d.files.filter(odd), fine = d.files.filter((f) => !odd(f));
+  $("#chk_files").innerHTML = flagged.map(rowHtml).join("")   // only what needs a look is open; the rest is one folded line
+    + (fine.length ? `<details class="filesok"${flagged.length ? "" : ""}><summary>ไฟล์ที่อ่านได้ปกติ ${fine.length} ไฟล์</summary>${fine.map(rowHtml).join("")}</details>` : "");
   $$("#chk_files [data-act]").forEach((b) => b.addEventListener("click", () => {
     if (b.dataset.act === "pv") { const box = b.closest(".pvwrap").querySelector(".pvbox"); box.hidden = !box.hidden; b.setAttribute("aria-expanded", String(!box.hidden)); return; }
     if (b.dataset.act === "goto") { openFile(+b.dataset.idx, b.dataset.sheet, b.dataset.ed === "1", +b.dataset.row); return; }
@@ -979,13 +959,13 @@ async function loadPrep() {
   const fnd = (stage) => (d.findings || []).filter((x) => x.stage === stage).map((x) => { const [c, ic] = LV[x.level] || LV.info; return `<div class="finding ${c}"><span class="st ${c}">${ic}</span><div><b>${esc(x.file)}</b>${wtChip(x)} ${esc(x.message)}${x.fix ? `<small>${esc(x.fix)}</small>` : ""}</div></div>`; }).join("");
   const n2 = (d.findings || []).filter((x) => x.stage === 2).length;
   $("#chk_findings").innerHTML = n2 ? `<h4 style="margin:18px 0 6px">ความสัมพันธ์ระหว่างไฟล์ (${n2} ข้อสังเกต)</h4>${fnd(2)}`
-    : '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ตรวจความสัมพันธ์ระหว่างไฟล์ครบแล้ว ไม่พบปัญหา</b></div><div class="okchips"><span>✓ ครู</span><span>✓ วิชา</span><span>✓ กลุ่มเรียน</span><span>✓ ห้อง</span></div><small>ทุกรหัสที่ไฟล์หนึ่งอ้างถึงในอีกไฟล์ มีอยู่จริง ไม่มีรหัสที่ไม่มีข้อมูลอ้างอิง และไม่มีแถวซ้ำ</small></div>';
+    : d.clean ? "" : '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ความสัมพันธ์ระหว่างไฟล์ถูกต้อง</b></div><small>ทุกรหัสที่ไฟล์หนึ่งอ้างถึงในอีกไฟล์ มีอยู่จริง และไม่มีแถวซ้ำ</small></div>';
   $("#merge_findings").innerHTML = fnd(3);
   const errs = ((d.gate && d.gate.items) || []).filter((x) => x.tier === "serious" || x.tier === "fatal");
   const bw = $("#blockwarn");
   bw.hidden = !errs.length || !!(d.gate && d.gate.stop);   // a stop has its own red bar at the top
   bw.innerHTML = errs.length ? `<b>พบ ${errs.length} ปัญหาที่ทำให้จัดตารางไม่ครบ</b><small>${esc(errs[0].file)} ${esc(errs[0].message)} · ดูรายละเอียดที่ขั้นที่ 2 เมื่อคลิก เริ่มจัดตาราง ระบบจะขอการยืนยันอีกครั้ง</small>` : "";
-  $("#chk_clean").innerHTML = d.clean ? '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ไฟล์ครบและถูกต้อง ผ่านอัตโนมัติ</b></div><small>ไม่มีค่าใดที่ระบบต้องแก้ไขหรือกำหนดแทน สามารถคลิกถัดไปได้ รายการที่ระบบอ่านและค่ามาตรฐานที่ใช้ดูได้ด้านล่าง</small></div>' : "";
+  $("#chk_clean").innerHTML = d.clean ? '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ไฟล์ครบและถูกต้อง ผ่านอัตโนมัติ</b></div><small>ไม่ต้องแก้ไขอะไร กดถัดไปได้เลย</small></div>' : "";
   const info = (d.fixes && d.fixes.info) || [];
   const used = info.filter((x) => !String(x.kind).startsWith("unspecified")), unspec = info.filter((x) => String(x.kind).startsWith("unspecified"));
   const li = (x) => `<li>${esc(x.message)}</li>`;
@@ -1016,9 +996,9 @@ function setSetupMode(on) {
   document.body.classList.toggle("presched", on);
   $("#noschedule").hidden = true; $("#schedbody").hidden = false;
   $("#go").textContent = on ? "เริ่มจัดตาราง" : "จัดตารางใหม่";
-  $("#step1title").textContent = on ? "ตั้งเงื่อนไขก่อนจัดตาราง (ไม่บังคับ)" : "บอกสิ่งที่อยากเปลี่ยน";
-  $("#step3title").textContent = on ? "พร้อมแล้ว คลิกเริ่มจัดตาราง" : "จัดตารางใหม่";
-  $("#step3lead").textContent = on ? "ระบบจะจัดตารางตามวิธีที่เลือกไว้ และเงื่อนไขที่ตั้งไว้ด้านบน" : "เมื่อยืนยันเงื่อนไข ระบบจัดตารางใหม่ให้อัตโนมัติอยู่แล้ว ปุ่มนี้ใช้เมื่ออยากให้ลองจัดอีกรอบ";
+  $("#step1title").textContent = on ? "เงื่อนไขเพิ่มเติม (ไม่บังคับ)" : "บอกสิ่งที่อยากเปลี่ยน";
+  $("#step3title").textContent = on ? "เริ่มจัดตาราง" : "จัดตารางใหม่";
+  $("#step3lead").textContent = on ? "" : "ปกติระบบจัดใหม่ให้เองเมื่อยืนยันเงื่อนไข ใช้ปุ่มนี้เมื่ออยากลองจัดอีกรอบ";
   if (on) { $$("#sec-grid,#sec-report,#sec-find").forEach((e) => (e.hidden = true)); $("#notice").hidden = true; syncAdvanced(); loadPrep(); showPrep(setupStep); }
   else { $$("#sec-prep-check,#sec-prep-merge").forEach((e) => (e.hidden = true)); setStepper(5); }
 }
@@ -1028,7 +1008,7 @@ let busyRegen = false;
 function condCount() { return window._conds || 0; }
 function renderConditions(list) {
   const n = list.length; window._conds = n;
-  const cc = $("#condcount"); cc.hidden = !n; cc.textContent = n;
+  const cc = $("#condcount"); cc.hidden = !n; cc.textContent = n; $("#condpanel").hidden = !n;
   $("#condlist").innerHTML = n ? list.map((c) => `<div class="condrow"><span>${esc(c.text)}</span><button class="btn sm" type="button" data-cid="${esc(c.id)}">ยกเลิกเงื่อนไขนี้</button></div>`).join("")
     : '<p class="muted" style="margin:0">ยังไม่มีเงื่อนไขที่ตั้งเพิ่ม ถ้าตั้งแล้วจะขึ้นที่นี่ และยกเลิกได้</p>';
   if (window._gate && window._gate.stop) $$("#condlist [data-cid]").forEach((b) => { const off = !window._gate.can_remove_conditions; b.disabled = off; b.title = off ? "ลบเงื่อนไขไม่ได้ ข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ก่อน" : ""; });
