@@ -59,7 +59,7 @@ docker compose up -d --build
 git pull origin claude/initial-import
 # แล้วรีสตาร์ต run.sh (Ctrl+C แล้วรันใหม่) หรือ docker compose up -d --build
 ```
-ข้อมูลที่จัดไว้อยู่ในโฟลเดอร์ `data/` (ไม่อยู่ใน git) ไม่หายตอน pull
+ข้อมูลที่จัดไว้ทุกวิทยาลัยอยู่ในไฟล์ฐานข้อมูล `data/timetable.db` (ไม่อยู่ใน git) ไม่หายตอน pull สำรองข้อมูลได้โดยคัดลอกไฟล์นี้ (และ `timetable.db-wal` ถ้ามี) ตอนปิดระบบ
 
 ## ตรวจว่าระบบทำงาน
 - `GET /healthz` ต้องตอบ `{"ok": true}`

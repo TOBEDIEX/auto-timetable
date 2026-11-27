@@ -31,10 +31,12 @@ const { chromium } = require('playwright'); const fs = require('fs');
   await p.waitForTimeout(1500); await p.screenshot({ path: `${out}/ui_schedule.png` });
   await p.click('#subnav button[data-s="report"]'); await p.waitForTimeout(1500); await p.screenshot({ path: `${out}/ui_report.png`, fullPage: true });
   await p.goto(base + '/#overview'); await p.waitForTimeout(1800); await p.screenshot({ path: `${out}/ui_overview.png` });
-  // phone and dark
-  const m = await mk({ width: 390, height: 844 }); await m.goto(base + '/#schedule'); await m.waitForSelector('#grid td.cls', { timeout: 30000 }); await m.waitForTimeout(1200);
+  // phone and dark: the same college, opened in two more browsers
+  const cid = await p.evaluate(() => sessionStorage.getItem('tt_college'));
+  const same = async (x) => { await x.evaluate((id) => sessionStorage.setItem('tt_college', id), cid); };
+  const m = await mk({ width: 390, height: 844 }); await same(m); await m.goto(base + '/#schedule'); await m.reload(); await m.waitForSelector('#grid td.cls', { timeout: 30000 }); await m.waitForTimeout(1200);
   await m.screenshot({ path: `${out}/ui_mobile.png`, fullPage: true });
-  const d = await mk(desk, true); await d.goto(base + '/#schedule'); await d.waitForSelector('#grid td.cls', { timeout: 30000 }); await d.waitForTimeout(1200);
+  const d = await mk(desk, true); await same(d); await d.goto(base + '/#schedule'); await d.reload(); await d.waitForSelector('#grid td.cls', { timeout: 30000 }); await d.waitForTimeout(1200);
   await d.screenshot({ path: `${out}/ui_dark.png` });
   await b.close(); console.log('done');
 })();
