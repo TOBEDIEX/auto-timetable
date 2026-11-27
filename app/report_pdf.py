@@ -181,7 +181,7 @@ def _page(c, prob, placements, view, ent, meta, logo):
     _box(c, M, top, LW, Hh, 1.0)
     if logo:
         try:
-            c.drawImage(logo, M + 6, top - 52, 46, 46, preserveAspectRatio=True, mask="auto")
+            c.drawImage(logo, M + 5, top - 47, 42, 42, preserveAspectRatio=True, mask="auto")
         except Exception:
             pass
     fa = facts(prob, view, ent["id"])

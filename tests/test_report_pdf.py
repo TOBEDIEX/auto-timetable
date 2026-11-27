@@ -131,7 +131,9 @@ def test_api_header_settings_and_both_styles():
     png = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cfc0f01f0005000201a5f645400000000049454e44ae426082")
     assert c.post("/api/report/logo", files={"file": ("x.png", png, "image/png")}).status_code == 200
     assert c.get("/api/export/pdf?view=group").content.startswith(b"%PDF")
-    assert c.delete("/api/report/logo").json() == {"logo": False}
+    assert c.get("/api/report/meta").json()["logo"] == "custom"
+    assert c.delete("/api/report/logo").json() == {"logo": "default"}      # removing the uploaded logo brings back the default one
+    assert c.get("/api/report/meta").json()["logo"] == "default"
     tc = TestClient(app)
     assert tc.post("/api/login", json={"username": "teacher", "password": "teacher1234"}).status_code == 200
     assert tc.put("/api/report/meta", json={"college": "x"}).status_code == 403 and tc.get("/api/export/pdf?view=teacher").status_code == 200
@@ -216,3 +218,51 @@ def test_api_serves_the_spreadsheet_form():
     flat = c.get("/api/export/xlsx")
     assert form.status_code == flat.status_code == 200 and form.content[:2] == b"PK" and form.content != flat.content
     assert c.get("/api/export/xlsx?style=form&view=nope").status_code == 400
+
+
+# ---------------------------------------------------------------- the default logo (the vocational education commission's seal), replaceable
+def test_the_default_logo_is_shipped_and_is_a_real_transparent_png():
+    from PIL import Image
+    from app.main import DEFAULT_LOGO
+    im = Image.open(DEFAULT_LOGO)
+    assert im.format == "PNG" and im.mode == "RGBA" and im.size[0] == im.size[1] >= 256
+    assert im.getpixel((2, 2))[3] == 0                         # the corners are transparent: it sits on the form without a black box
+
+
+def test_pdf_and_sheet_draw_the_logo_when_given(run):
+    import io
+    import openpyxl
+    from app import report_xlsx
+    from app.main import DEFAULT_LOGO
+    prob, r = run
+    without = report_pdf.build(prob, r.placements, "teacher", "T02", META)
+    with_logo = report_pdf.build(prob, r.placements, "teacher", "T02", META, str(DEFAULT_LOGO))
+    assert len(with_logo) > len(without) + 20000               # the image is embedded in the file
+    ws = openpyxl.load_workbook(io.BytesIO(report_xlsx.build(prob, r.placements, "teacher", "T02", META, str(DEFAULT_LOGO)))).active
+    assert len(ws._images) == 1
+    ws = openpyxl.load_workbook(io.BytesIO(report_xlsx.build(prob, r.placements, "teacher", "T02", META))).active
+    assert len(ws._images) == 0
+
+
+def test_exports_use_the_default_logo_until_one_is_uploaded():
+    import io
+    import time
+    import openpyxl
+    from app.main import app
+    c = TestClient(app)
+    assert c.post("/api/login", json={"username": "admin", "password": "admin1234"}).status_code == 200
+    c.delete("/api/report/logo")
+    c.get("/api/auto/sample/small?start=true&quality=fast")
+    for _ in range(80):
+        if c.get("/api/status").json()["has_schedule"]:
+            break
+        time.sleep(0.5)
+    assert c.get("/api/report/meta").json()["logo"] == "default"
+    wb = openpyxl.load_workbook(io.BytesIO(c.get("/api/export/xlsx?style=form&view=teacher&id=T001").content))
+    assert len(wb.active._images) == 1                          # no upload needed: the default is already on the sheet
+    default_pdf = c.get("/api/export/pdf?view=teacher").content
+    png = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cfc0f01f0005000201a5f645400000000049454e44ae426082")
+    assert c.post("/api/report/logo", files={"file": ("x.png", png, "image/png")}).status_code == 200
+    assert c.get("/api/report/meta").json()["logo"] == "custom"
+    assert len(c.get("/api/export/pdf?view=teacher").content) < len(default_pdf) - 20000     # the small uploaded logo replaced the big default
+    assert c.delete("/api/report/logo").json() == {"logo": "default"}

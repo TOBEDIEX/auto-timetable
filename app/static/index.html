@@ -111,7 +111,7 @@
       <p class="muted" style="margin:0 0 10px">กรอกครั้งเดียว ใช้กับ PDF ทุกใบ ช่องที่เว้นว่างจะพิมพ์ว่างให้เขียนมือ ระบบจะไม่กำหนดค่าแทน</p>
       <div class="mdgrid" id="md_fields"></div>
       <p class="muted" id="md_font" style="margin:10px 0 0"></p>
-      <div class="mdlogo"><label>ตราสถานศึกษา (PNG/JPG ไม่เกิน 1 MB) <input type="file" id="md_logo" accept="image/png,image/jpeg"></label> <button type="button" class="btn sm out" id="md_logo_del">ลบตรา</button> <span class="muted" id="md_logo_state"></span></div>
+      <div class="mdlogo"><label>เปลี่ยนตรา (PNG/JPG ไม่เกิน 1 MB) <input type="file" id="md_logo" accept="image/png,image/jpeg"></label> <button type="button" class="btn sm out" id="md_logo_del">ใช้ตราเริ่มต้น</button> <span class="muted" id="md_logo_state"></span></div>
       <div class="row" style="margin-top:14px"><button class="btn primary" type="button" id="md_save">บันทึก</button><button class="btn" type="button" id="md_close">ปิด</button></div>
     </form>
   </dialog>
@@ -134,7 +134,7 @@
 
   <main>
     <div class="gatebar admin-only" id="gatebar" role="alert" hidden></div>
-    <ol class="stepper admin-only" id="stepper" aria-label="ขั้นตอนการใช้งาน (กดย้อนกลับได้ ไปข้างหน้าได้เมื่อมีผลลัพธ์แล้ว)">
+    <ol class="stepper admin-only" id="stepper" aria-label="ขั้นตอนการใช้งาน (คลิกย้อนกลับได้ ไปข้างหน้าได้เมื่อมีผลลัพธ์แล้ว)">
       <li data-n="1"><button type="button" aria-label="ขั้นที่ 1 อัปโหลด"><i>1</i><span>อัปโหลด</span></button></li><li data-n="2"><button type="button" aria-label="ขั้นที่ 2 ตรวจสอบ"><i>2</i><span>ตรวจสอบ</span></button></li><li data-n="3"><button type="button" aria-label="ขั้นที่ 3 รวมไฟล์"><i>3</i><span>รวมไฟล์</span></button></li><li data-n="4"><button type="button" aria-label="ขั้นที่ 4 ใส่เงื่อนไข"><i>4</i><span>ใส่เงื่อนไข</span></button></li><li data-n="5"><button type="button" aria-label="ขั้นที่ 5 ดูตาราง"><i>5</i><span>ดูตาราง</span></button></li><li data-n="6"><button type="button" aria-label="ขั้นที่ 6 ส่งออก"><i>6</i><span>ส่งออก</span></button></li>
     </ol>
     <!-- ============ ภาพรวม ============ -->
@@ -317,7 +317,7 @@
             <div id="ai_log" class="chatlog" aria-live="polite"></div>
             <div class="chips" id="ai_chips" aria-label="ตัวอย่างข้อความ"></div>
             <div class="chatbox"><input id="ai_text" type="text" placeholder="พิมพ์ข้อความที่นี่ แล้วคลิก ส่ง" aria-label="ข้อความถึงผู้ช่วย"><button class="btn primary lg" id="ai_go" type="button">ส่ง</button></div>
-            <button class="btn linkish" id="ai_reset" type="button">เริ่มคุยใหม่</button>
+            <button class="btn linkish" id="ai_reset" type="button">เริ่มบทสนทนาใหม่</button>
           </section>
 
           <section class="panel step">
@@ -372,7 +372,7 @@
       <div class="card" id="manual-1"><div class="cardhead">1. เริ่มใช้งานใน 3 ขั้น</div><div class="cardbody">
         <ol>
           <li><b>เข้าสู่ระบบ</b> ผู้ดูแล (admin) ใช้ได้ทุกฟังก์ชัน ครูและนักเรียนดูตารางและส่งออกได้อย่างเดียว</li>
-          <li>ที่หน้า <b>ภาพรวม</b> ลากไฟล์ข้อมูล (Excel / CSV / JSON) มาวางในกรอบ หรือกดเลือกไฟล์ ถ้ายังไม่มีไฟล์ให้กดข้อมูลตัวอย่าง เล็ก/กลาง/ใหญ่</li>
+          <li>ที่หน้า <b>ภาพรวม</b> วางไฟล์ข้อมูล (Excel / CSV / JSON) ในกรอบ หรือคลิกเลือกไฟล์ ถ้ายังไม่มีไฟล์ ให้เลือกข้อมูลตัวอย่าง เล็ก/กลาง/ใหญ่</li>
           <li>รอแถบความคืบหน้าเสร็จ ระบบจะอ่านไฟล์ ปรับข้อมูลที่ขาด และจัดตารางโดยอัตโนมัติ แล้วพาไปหน้า <b>จัดตารางเรียน</b></li>
         </ol>
         <p class="note">ไม่มีหน้าตรวจ error ให้ต้องแก้ ค่าที่อ่านไม่ได้หรือขาดไปจะถูกเติมให้และจดไว้ในกล่อง "ระบบปรับข้อมูลให้อัตโนมัติ" ที่หน้าภาพรวม</p>
@@ -432,7 +432,7 @@
       <div class="card" id="manual-4"><div class="cardhead">4. ลำดับ 6 ขั้นตอน</div><div class="cardbody">
         <ol>
           <li><b>อัปโหลดไฟล์</b> เลือกวิธีจัดตาราง แล้วเลือกไฟล์ (หรือใช้ข้อมูลตัวอย่าง)</li>
-          <li><b>แถบ 6 ขั้นด้านบนกดได้</b> กดย้อนกลับไปขั้นก่อนหน้าได้เสมอ ส่วนขั้นที่ยังไม่มีผลลัพธ์ (เช่น ดูตารางก่อนจัด) จะเป็นสีจางเส้นประและกดไม่ได้</li>
+          <li><b>แถบ 6 ขั้นด้านบนคลิกได้</b> คลิกย้อนกลับไปขั้นก่อนหน้าได้เสมอ ส่วนขั้นที่ยังไม่มีผลลัพธ์ (เช่น ดูตารางก่อนจัด) จะเป็นสีจางเส้นประและคลิกไม่ได้</li>
           <li><b>ขั้นตรวจสอบ</b> คลิก ดูตัวอย่าง หรือ ดูทั้งหมด เพื่อดูทุกแถวของไฟล์ คลิก แก้ไข เพื่อแก้ไขข้อมูลในช่องใดก็ได้ (รวมถึงหัวตาราง) ลบหรือเพิ่มแถว แล้วระบบจะอ่านไฟล์ทั้งหมดใหม่ (เงื่อนไขและตารางสอนเดิมจะถูกล้าง) แก้ไขได้เฉพาะไฟล์ข้อมูลที่อัปโหลด ไม่สามารถแก้ไขตารางสอนที่จัดแล้วโดยตรง</li>
           <li><b>ตรวจสอบไฟล์</b> ระบบบอกว่าแต่ละไฟล์คืออะไร มีกี่แถว มีปัญหาตรงไหน และการปรับข้อมูลที่ระบบดำเนินการ</li>
           <li><b>รวมไฟล์</b> ระบบรวมทุกไฟล์เป็นชุดข้อมูลเดียว แสดงจำนวนกลุ่ม รายวิชา ครู ห้อง ให้ตรวจก่อน</li>

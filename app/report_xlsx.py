@@ -8,6 +8,7 @@ and the second 18 columns later; the teacher form has a 3-column "ก่อน�
 from __future__ import annotations
 
 import io
+import os
 import re
 
 from openpyxl import Workbook
@@ -197,9 +198,8 @@ def _fill(ws, prob, placements, view, ent, meta):
     ws.page_margins.top = ws.page_margins.bottom = 0.4
 
 
-def build(prob, placements, view: str = "group", ent_id: str | None = None, meta: dict | None = None) -> bytes:
+def build(prob, placements, view: str = "group", ent_id: str | None = None, meta: dict | None = None, logo: str | None = None) -> bytes:
     """One workbook: a sheet for the chosen teacher / class / room, or for every one of them when ent_id is empty."""
-    import os
     from openpyxl.worksheet.properties import PageSetupProperties
     from .views import entities
     meta = {**{"college": os.environ.get("TT_COLLEGE_NAME", "")}, **{k: v for k, v in (meta or {}).items() if v not in (None, "")}}
@@ -211,6 +211,11 @@ def build(prob, placements, view: str = "group", ent_id: str | None = None, meta
         ws = wb.create_sheet(_sheet_name(prob, view, e["id"], used))
         ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
         _fill(ws, prob, placements, view, e, meta)
+        if logo and os.path.exists(logo):
+            from openpyxl.drawing.image import Image as XlImage
+            img = XlImage(logo)
+            img.width = img.height = 62   # the top-left corner of the left box, as on the college's sheet
+            ws.add_image(img, "A1")
     if not ents:
         wb.create_sheet("ไม่พบข้อมูล")
     out = io.BytesIO()

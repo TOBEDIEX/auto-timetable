@@ -528,7 +528,7 @@ const MD_LABEL = { college: "ชื่อสถานศึกษา", term: "�
 async function openMeta() {
   let d; try { d = await api("/api/report/meta"); } catch (e) { toast(e.message); return; }
   $("#md_fields").replaceChildren(...d.fields.map((k) => { const l = document.createElement("label"); l.textContent = MD_LABEL[k] || k; const i = document.createElement("input"); i.id = "md_" + k; i.maxLength = 120; i.value = d.meta[k] || ""; l.append(i); return l; }));
-  $("#md_logo_state").textContent = d.logo ? "มีตราแล้ว" : "ยังไม่มีตรา";
+  $("#md_logo_state").textContent = d.logo === "custom" ? "ใช้ตราที่อัปโหลดไว้" : d.logo === "default" ? "ใช้ตราเริ่มต้น (สำนักงานคณะกรรมการการอาชีวศึกษา)" : "ไม่มีตรา";
   $("#md_font").textContent = d.font === "Sarabun" ? "ฟอนต์ของ PDF: Sarabun (ฟอนต์สำรอง ไม่พบไฟล์ TH Sarabun)" : `ฟอนต์ของ PDF: ${d.font.replace(/\.ttf$/i, "")}`;
   $("#metadlg").showModal();
 }
@@ -541,10 +541,10 @@ $("#md_save").addEventListener("click", async () => {
 $("#md_logo").addEventListener("change", async (e) => {
   const f = e.target.files[0]; if (!f) return;
   const fd = new FormData(); fd.append("file", f);
-  try { await api("/api/report/logo", { method: "POST", body: fd }); $("#md_logo_state").textContent = "อัปโหลดตราแล้ว"; } catch (er) { toast(er.message, 6000); }
+  try { await api("/api/report/logo", { method: "POST", body: fd }); $("#md_logo_state").textContent = "ใช้ตราที่อัปโหลดไว้"; } catch (er) { toast(er.message, 6000); }
   e.target.value = "";
 });
-$("#md_logo_del").addEventListener("click", async () => { try { await api("/api/report/logo", { method: "DELETE" }); $("#md_logo_state").textContent = "ลบตราแล้ว"; } catch (er) { toast(er.message); } });
+$("#md_logo_del").addEventListener("click", async () => { try { await api("/api/report/logo", { method: "DELETE" }); $("#md_logo_state").textContent = "กลับไปใช้ตราเริ่มต้น"; } catch (er) { toast(er.message); } });
 
 /* ---------- the optional settings card (step 3): what can be set, its current state, one button each ---------- */
 const UNSPEC_HINT = {
@@ -558,8 +558,8 @@ const UNSPEC_HINT = {
 };
 async function renderOptCard(d) {
   const box = $("#opt_card"); if (!box) return;
-  let meta = {}, logo = false;
-  try { const m = await api("/api/report/meta"); meta = m.meta || {}; logo = !!m.logo; } catch { /* the card still shows the rest */ }
+  let meta = {}, logo = "none";
+  try { const m = await api("/api/report/meta"); meta = m.meta || {}; logo = m.logo; } catch { /* the card still shows the rest */ }
   const filled = Object.keys(meta).length;
   const st = d.settings || {}, src = st.sources || {};
   const unspec = ((d.fixes && d.fixes.info) || []).filter((x) => String(x.kind).startsWith("unspecified"));
@@ -568,8 +568,8 @@ async function renderOptCard(d) {
   const gridLines = `<ul><li>คาบพัก: <b>${esc(brk)}</b> <em>(${esc(src.break || "")})</em></li><li>จำนวนคาบสูงสุดต่อวันของกลุ่มเรียน: <b>${st.cap ? st.cap + " คาบ" : "ไม่จำกัด"}</b> <em>(${esc(src.cap || "")})</em></li><li>จำนวนคาบติดกันสูงสุดของหนึ่งช่วงเรียน: <b>${st.block ?? "-"} คาบ</b> <em>(${esc(src.block || "")})</em></li></ul>`;
   box.innerHTML = `<h4 id="opt_title">ตั้งค่าเพิ่มเติม <span class="opt">ไม่บังคับ</span></h4>
     <p>ระบบใช้ค่ามาตรฐานอยู่แล้ว สามารถข้ามส่วนนี้และคลิกถัดไปได้ ตั้งค่าเฉพาะเมื่อต้องการ</p>`
-    + row("หัวกระดาษของตารางพิมพ์ (PDF / Excel)", "ชื่อสถานศึกษา ภาคเรียน ปีการศึกษา วันที่ ผู้ลงนาม และตรา ใช้กับตารางสอนที่ส่งออก",
-        filled || logo ? `<span class="st2 done">กรอกแล้ว ${filled} รายการ${logo ? " และมีตรา" : ""}</span>` : '<span class="st2 todo">ยังไม่ได้กรอก (ช่องว่างจะพิมพ์ว่างให้เขียนด้วยมือ)</span>',
+    + row("หัวกระดาษของตารางพิมพ์ (PDF / Excel)", "ชื่อสถานศึกษา ภาคเรียน ปีการศึกษา วันที่ ผู้ลงนาม และตรา (ตราเริ่มต้นคือของสำนักงานคณะกรรมการการอาชีวศึกษา เปลี่ยนได้) ใช้กับตารางสอนที่ส่งออก",
+        filled || logo === "custom" ? `<span class="st2 done">กรอกแล้ว ${filled} รายการ${logo === "custom" ? " และเปลี่ยนตราแล้ว" : ""}</span>` : '<span class="st2 todo">ยังไม่ได้กรอก (ช่องว่างจะพิมพ์ว่างให้เขียนด้วยมือ)</span>',
         `<button class="btn sm out" type="button" data-opt="meta">กรอกข้อมูล</button>`)
     + row("ค่าของตารางเวลา", "ค่าที่ระบบใช้อยู่ในขณะนี้และที่มาของค่า", gridLines,
         st.editable ? `<button class="btn sm out" type="button" data-opt="grid">เปลี่ยนค่า</button>` : `<small class="muted">แก้ไขในไฟล์ต้นฉบับ</small>`)
@@ -766,7 +766,7 @@ function paintStepLocks() {
     const n = +li.dataset.n, lock = stepLocked(n), b = li.querySelector("button");
     li.classList.toggle("locked", lock); b.setAttribute("aria-disabled", String(lock));
     li.classList.toggle("stopped", lock && stepInfo.stop && n >= 4);
-    b.title = lock ? (stepInfo.stop && n >= 4 ? "หยุดอยู่: ข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ในขั้นที่ 2 ก่อน" : n >= 5 ? "ยังไม่มีตาราง ต้องคลิก เริ่มจัดตาราง ก่อน" : "ยังไม่มีข้อมูล ต้องอัปโหลดไฟล์ก่อน") : "กดเพื่อไปขั้นนี้";
+    b.title = lock ? (stepInfo.stop && n >= 4 ? "หยุดอยู่: ข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ในขั้นที่ 2 ก่อน" : n >= 5 ? "ยังไม่มีตาราง ต้องคลิก เริ่มจัดตาราง ก่อน" : "ยังไม่มีข้อมูล ต้องอัปโหลดไฟล์ก่อน") : "คลิกเพื่อไปขั้นนี้";
   });
 }
 async function syncStepLocks() {
@@ -859,7 +859,7 @@ function setSetupMode(on) {
   $("#noschedule").hidden = true; $("#schedbody").hidden = false;
   $("#go").textContent = on ? "เริ่มจัดตาราง" : "จัดตารางใหม่";
   $("#step1title").textContent = on ? "ตั้งเงื่อนไขก่อนจัดตาราง (ไม่บังคับ)" : "บอกสิ่งที่อยากเปลี่ยน";
-  $("#step3title").textContent = on ? "พร้อมแล้ว กดเริ่มจัดตาราง" : "จัดตารางใหม่";
+  $("#step3title").textContent = on ? "พร้อมแล้ว คลิกเริ่มจัดตาราง" : "จัดตารางใหม่";
   $("#step3lead").textContent = on ? "ระบบจะจัดตารางตามวิธีที่เลือกไว้ และเงื่อนไขที่ตั้งไว้ด้านบน" : "เมื่อยืนยันเงื่อนไข ระบบจัดตารางใหม่ให้อัตโนมัติอยู่แล้ว ปุ่มนี้ใช้เมื่ออยากให้ลองจัดอีกรอบ";
   if (on) { $$("#sec-grid,#sec-report,#sec-find").forEach((e) => (e.hidden = true)); $("#notice").hidden = true; syncAdvanced(); loadPrep(); showPrep(setupStep); }
   else { $$("#sec-prep-check,#sec-prep-merge").forEach((e) => (e.hidden = true)); setStepper(5); }
@@ -902,7 +902,7 @@ async function regenerate(reasons) {
   const finish = async (j) => {
     busyRegen = false; $("#go").disabled = false;
     if (j.status === "error") { showNotice("bad", `<b>จัดตารางใหม่ไม่สำเร็จ</b><p>${esc(j.error)}</p>`); return; }
-    if (j.status === "cancelled" && !j.run_id) { showNotice("warn", "<b>ยกเลิกการจัดตารางแล้ว</b><p>เงื่อนไขที่ตั้งไว้ยังอยู่ กดจัดตารางใหม่ได้ที่แท็บ แก้เงื่อนไข</p>"); return; }
+    if (j.status === "cancelled" && !j.run_id) { showNotice("warn", "<b>ยกเลิกการจัดตารางแล้ว</b><p>เงื่อนไขที่ตั้งไว้ยังอยู่ สามารถคลิกจัดตารางใหม่ได้ที่แท็บ แก้เงื่อนไข</p>"); return; }
     await loadSchedule(); loadOverview();
     let rep = null; try { rep = await api("/api/report"); } catch { /* ignore */ }
     const m = rep && rep.metrics, v = rep && rep.verification;

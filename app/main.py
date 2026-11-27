@@ -1051,7 +1051,14 @@ async def student(student_id: str, _: dict = Depends(user)):
     return {"student": {"id": s.id, "name": s.name}, "group": S.problem.groups[s.group_id].name, "grid": g}
 
 
-LOGO_FILE = DATA_DIR / "logo.png"
+LOGO_FILE = DATA_DIR / "logo.png"   # the logo the admin uploaded
+DEFAULT_LOGO = BASE / "assets" / "default_logo.png"   # used when none was uploaded
+
+
+def _logo_path() -> Optional[str]:
+    if LOGO_FILE.exists():
+        return str(LOGO_FILE)
+    return str(DEFAULT_LOGO) if DEFAULT_LOGO.exists() else None
 META_FIELDS = ("college", "term", "year", "table_no", "date_from", "date_to",
                "sign1_name", "sign1_title", "sign2_name", "sign2_title", "sign3_name", "sign3_title", "sign4_name", "sign4_title")
 
@@ -1063,7 +1070,7 @@ def _report_meta() -> dict:
 
 @app.get("/api/report/meta")
 async def report_meta_get(_: dict = Depends(user)):
-    return {"meta": _report_meta(), "fields": list(META_FIELDS), "logo": LOGO_FILE.exists(), "font": fontsel.active().label, "env_college": os.environ.get("TT_COLLEGE_NAME", "")}
+    return {"meta": _report_meta(), "fields": list(META_FIELDS), "logo": "custom" if LOGO_FILE.exists() else ("default" if DEFAULT_LOGO.exists() else "none"), "font": fontsel.active().label, "env_college": os.environ.get("TT_COLLEGE_NAME", "")}
 
 
 @app.put("/api/report/meta")
@@ -1092,13 +1099,13 @@ async def report_logo(file: UploadFile = File(...), _: dict = Depends(admin)):
         raise HTTPException(422, "ใช้ได้เฉพาะไฟล์ภาพ PNG หรือ JPG")
     LOGO_FILE.parent.mkdir(parents=True, exist_ok=True)
     LOGO_FILE.write_bytes(data)
-    return {"logo": True}
+    return {"logo": "custom"}
 
 
 @app.delete("/api/report/logo")
 async def report_logo_delete(_: dict = Depends(admin)):
-    LOGO_FILE.unlink(missing_ok=True)
-    return {"logo": False}
+    LOGO_FILE.unlink(missing_ok=True)   # back to the default logo
+    return {"logo": "default" if DEFAULT_LOGO.exists() else "none"}
 
 
 @app.get("/api/export/{fmt}")
@@ -1111,7 +1118,7 @@ async def export(fmt: str, view: str = "group", id: str = "", style: str = "form
     if fmt == "xlsx" and style == "form":   # the college's own spreadsheet form: one sheet per teacher / class / room
         if view not in views.VIEWS:
             raise HTTPException(400)
-        return Response(report_xlsx.build(p, r.placements, view, id or None, _report_meta()),
+        return Response(report_xlsx.build(p, r.placements, view, id or None, _report_meta(), _logo_path()),
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": f'attachment; filename="timetable_{view}_form.xlsx"'})
     if fmt == "xlsx":
@@ -1127,7 +1134,7 @@ async def export(fmt: str, view: str = "group", id: str = "", style: str = "form
         if style == "simple":   # the plain grid; the default is the college's printed form
             data = views.to_pdf(p, r.placements, view, id or None)
         else:
-            data = report_pdf.build(p, r.placements, view, id or None, _report_meta(), str(LOGO_FILE))
+            data = report_pdf.build(p, r.placements, view, id or None, _report_meta(), _logo_path())
         return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="timetable_{view}.pdf"'})
     raise HTTPException(404)
 
