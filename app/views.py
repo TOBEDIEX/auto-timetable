@@ -152,12 +152,12 @@ def to_pdf(prob, placements, view: str = "group", ent_id: str | None = None) -> 
     from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
     fdir = os.path.join(os.path.dirname(__file__), "fonts")
-    for name, fn in (("Sarabun", "Sarabun-Regular.ttf"), ("Sarabun-Bold", "Sarabun-Bold.ttf")):
-        if name not in pdfmetrics.getRegisteredFontNames():
-            pdfmetrics.registerFont(TTFont(name, os.path.join(fdir, fn)))
-    h = ParagraphStyle("h", fontName="Sarabun-Bold", fontSize=15, leading=20)
-    cs = ParagraphStyle("c", fontName="Sarabun", fontSize=6.5, leading=8, alignment=1)
-    hs = ParagraphStyle("hh", fontName="Sarabun-Bold", fontSize=8, leading=10, alignment=1)
+    from . import fontsel
+    face = fontsel.active()   # TH Sarabun when its files are in app/fonts, else the bundled Sarabun
+    k = face.scale
+    h = ParagraphStyle("h", fontName=face.bold, fontSize=15 * k, leading=20 * k)
+    cs = ParagraphStyle("c", fontName=face.regular, fontSize=6.5 * k, leading=8 * k, alignment=1)
+    hs = ParagraphStyle("hh", fontName=face.bold, fontSize=8 * k, leading=10 * k, alignment=1)
 
     col_w = (landscape(A4)[0] - 48 - 52) / prob.config.periods
     buf = io.BytesIO()
@@ -186,7 +186,7 @@ def to_pdf(prob, placements, view: str = "group", ent_id: str | None = None) -> 
                     p += 1
                 elif info:
                     cell_w = col_w * info["length"] - 8   # the cell's width minus its padding: lines are broken here, between words
-                    row.append(Paragraph(thaiwrap.paragraph_text(_text_for(view, info), cell_w, "Sarabun", 6.5), cs))
+                    row.append(Paragraph(thaiwrap.paragraph_text(_text_for(view, info), cell_w, face.regular, 6.5 * k), cs))
                     if info["length"] > 1:
                         style.append(("SPAN", (1 + p, 1 + d), (p + info["length"], 1 + d)))
                         row.extend([""] * (info["length"] - 1))

@@ -20,7 +20,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
-from . import thaiwrap
+from . import fontsel, thaiwrap
 from .model import DAY_NAMES
 
 W, H = landscape(A4)
@@ -35,11 +35,20 @@ LEVELS = (("ปวช.", r"^ปวช"), ("ปวส.", r"^ปวส"), ("ทล
 DEFAULT_TITLES = ("หัวหน้าแผนกวิชา{dept}", "หัวหน้างานพัฒนาหลักสูตรและการจัดการเรียนรู้", "รองผู้อำนวยการฝ่ายวิชาการ", "ผู้อำนวยการวิทยาลัย")
 
 
+FACE = fontsel.active()   # replaced at the start of every build: the font files may have been added since
+
+
 def _fonts():
-    d = os.path.join(os.path.dirname(__file__), "fonts")
-    for name, fn in (("Sarabun", "Sarabun-Regular.ttf"), ("Sarabun-Bold", "Sarabun-Bold.ttf")):
-        if name not in pdfmetrics.getRegisteredFontNames():
-            pdfmetrics.registerFont(TTFont(name, os.path.join(d, fn)))
+    global FACE
+    FACE = fontsel.active()
+
+
+def _font(logical: str) -> str:
+    return FACE.bold if logical.endswith("Bold") else FACE.regular
+
+
+def _w(text: str, size: float, bold: bool = False) -> float:
+    return stringWidth(text, FACE.bold if bold else FACE.regular, size * FACE.scale)
 
 
 def _fit(text: str, font: str, size: float, width: float, floor: float = 5.5) -> tuple[str, float]:
@@ -54,6 +63,7 @@ def _fit(text: str, font: str, size: float, width: float, floor: float = 5.5) ->
 
 def _t(c, x, y_mid, text, font="Sarabun", size=8, align="l", width=None, color=INK):
     """Text vertically centred on y_mid (y up). align l / c / r relative to x; `width` = room to fit into."""
+    font, size = _font(font), size * FACE.scale
     if width:
         text, size = _fit(text, font, size, width)
     c.setFont(font, size)
@@ -189,7 +199,8 @@ def _page(c, prob, placements, view, ent, meta, logo):
     for i, (label, val) in enumerate(fa["rows"]):
         y = top - slot * (4.5 + i)
         _t(c, M + 4, y, label, "Sarabun", 8.5)
-        _t(c, M + 66, y, val, "Sarabun", 8.5, "l", LW - 70)
+        vx = max(M + 66, M + 4 + _w(label, 8.5) + 6)   # a longer label (a bigger font) pushes the value along instead of running into it
+        _t(c, vx, y, val, "Sarabun", 8.5, "l", M + LW - vx - 4)
 
     # ---- the two subject tables
     BW = (CW - LW) / 2
@@ -291,11 +302,12 @@ def _page(c, prob, placements, view, ent, meta, logo):
                 _box(c, x, yt, w, rh, 0.8)
                 lines = []
                 for k, ln in enumerate(_cell_lines(view, info)):
-                    lines += thaiwrap.wrap(ln, w - 6, lambda s: stringWidth(s, "Sarabun", 7)) if k else [ln]
-                ty = yt - 9
-                for ln in lines[:int((rh - 6) // 9)]:
+                    lines += thaiwrap.wrap(ln, w - 6, lambda s: _w(s, 7)) if k else [ln]
+                pitch = 9 * FACE.scale
+                ty = yt - pitch
+                for ln in lines[:int((rh - 6) // pitch)]:
                     _t(c, x + w / 2, ty, ln, "Sarabun", 7, "c", w - 3, GREY)
-                    ty -= 9
+                    ty -= pitch
                 p += span
             else:
                 _box(c, x, yt, pw, rh, 0.5)
@@ -332,7 +344,7 @@ def build(prob, placements, view: str = "group", ent_id: str | None = None, meta
         c.showPage()
     if not ents:
         _fonts()
-        c.setFont("Sarabun", 12)
+        c.setFont(FACE.regular, 12)
         c.drawString(M, H - M - 12, "ไม่พบข้อมูล")
     c.save()
     return buf.getvalue()

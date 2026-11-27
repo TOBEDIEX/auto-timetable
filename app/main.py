@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import archives, assistant, editing, filecheck, loader, official, sample, security, views
-from . import explain, report_pdf, report_xlsx, rubric, severity, sources
+from . import explain, fontsel, report_pdf, report_xlsx, rubric, severity, sources
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -1063,7 +1063,7 @@ def _report_meta() -> dict:
 
 @app.get("/api/report/meta")
 async def report_meta_get(_: dict = Depends(user)):
-    return {"meta": _report_meta(), "fields": list(META_FIELDS), "logo": LOGO_FILE.exists(), "env_college": os.environ.get("TT_COLLEGE_NAME", "")}
+    return {"meta": _report_meta(), "fields": list(META_FIELDS), "logo": LOGO_FILE.exists(), "font": fontsel.active().label, "env_college": os.environ.get("TT_COLLEGE_NAME", "")}
 
 
 @app.put("/api/report/meta")

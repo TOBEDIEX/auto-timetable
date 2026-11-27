@@ -529,6 +529,7 @@ async function openMeta() {
   let d; try { d = await api("/api/report/meta"); } catch (e) { toast(e.message); return; }
   $("#md_fields").replaceChildren(...d.fields.map((k) => { const l = document.createElement("label"); l.textContent = MD_LABEL[k] || k; const i = document.createElement("input"); i.id = "md_" + k; i.maxLength = 120; i.value = d.meta[k] || ""; l.append(i); return l; }));
   $("#md_logo_state").textContent = d.logo ? "มีตราแล้ว" : "ยังไม่มีตรา";
+  $("#md_font").textContent = d.font === "Sarabun" ? "ฟอนต์ของ PDF: Sarabun (มากับระบบ) หากต้องการใช้ฟอนต์ TH SarabunNew ให้นำไฟล์ THSarabunNew.ttf และ THSarabunNew Bold.ttf ไปไว้ในโฟลเดอร์ app/fonts แล้วเปิดระบบใหม่" : `ฟอนต์ของ PDF: ${d.font} (ฟอนต์ของวิทยาลัย)`;
   $("#metadlg").showModal();
 }
 $("#metabtn").addEventListener("click", (e) => { e.preventDefault(); $("#exportmenu").open = false; openMeta(); });
