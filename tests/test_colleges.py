@@ -113,3 +113,12 @@ def test_names_compare_without_spaces_or_punctuation(tmp_path):
         assert store.find_by_name("วิทยาลัยเทคนิค  A")["name"] == "วิทยาลัย เทคนิค A"
     finally:
         store.init(os.path.join(os.environ["TT_DATA_DIR"], "timetable.db"))
+
+
+def test_a_late_response_with_the_old_session_cookie_cannot_unbind_the_college():
+    c = _admin()
+    old_session = c.cookies.get("session")           # what a request already in flight would hand back after the upload
+    cid = _load(c, "small")
+    c.cookies.set("session", old_session)
+    assert c.cookies.get("tt_college") == str(cid)
+    assert c.post("/api/generate", json={}).status_code != 409   # still bound (the request is judged on its merits, not refused as unbound)

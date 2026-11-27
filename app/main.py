@@ -237,6 +237,15 @@ if _first:
     _LAST[0] = _load_workspace(_first[0]["id"])
 
 
+COLLEGE_COOKIE = "tt_college"
+
+
+def college_cookie(cid: Optional[int]) -> str:
+    """The Set-Cookie value remembering which college this browser last worked on (empty id = forget). It only names a college;
+    every request is still checked against the login."""
+    return f"{COLLEGE_COOKIE}={cid if cid is not None else ''}; Path=/; SameSite=Lax; Max-Age={60 * 60 * 12 if cid is not None else 0}"
+
+
 class WorkspaceMiddleware:
     """Binds every /api request to one college's workspace: the X-College header of the tab first, the session's college second.
     A request that binds nothing may only READ (it sees the college opened most recently); it can never write into somebody's data.
@@ -247,6 +256,16 @@ class WorkspaceMiddleware:
 
     def __init__(self, app):
         self.app = app
+
+    @staticmethod
+    def _cookie(raw: str, name: str):
+        from http.cookies import SimpleCookie
+        try:
+            jar = SimpleCookie()
+            jar.load(raw)
+            return jar[name].value if name in jar else None
+        except Exception:
+            return None
 
     @staticmethod
     def _int(v):
@@ -264,7 +283,7 @@ class WorkspaceMiddleware:
         from urllib.parse import parse_qs
         query = parse_qs(scope.get("query_string", b"").decode("latin1"))
         explicit = self._int(headers.get("x-college")) if headers.get("x-college") else self._int((query.get("college") or [None])[0])   # a plain link carries it in the address
-        cookie = self._int((scope.get("session") or {}).get("college"))
+        cookie = self._int(self._cookie(headers.get("cookie", ""), COLLEGE_COOKIE))   # a cookie of its own, NOT the session: the session cookie is rewritten by every concurrent response, which would undo a switch
         ws = _load_workspace(explicit if explicit is not None else cookie)
         creator = path.startswith(self.CREATORS)
         colleges_api = path.startswith("/api/colleges")
@@ -292,8 +311,8 @@ class WorkspaceMiddleware:
                 keep = ws is not None and ws.college_id is not None and not (created and message["status"] >= 400 and ws.problem is None and not ws.staged)
                 if keep:
                     message = {**message, "headers": list(message.get("headers", [])) + [(b"x-college", str(ws.college_id).encode())]}
-                    if created and isinstance(scope.get("session"), dict):
-                        scope["session"]["college"] = ws.college_id
+                    if created:
+                        message = {**message, "headers": message["headers"] + [(b"set-cookie", college_cookie(ws.college_id).encode())]}
             await send(message)
 
         try:
@@ -336,8 +355,9 @@ async def login(request: Request):
 
 
 @app.post("/api/logout")
-async def logout(request: Request):
+async def logout(request: Request, response: Response):
     request.session.clear()
+    response.headers.append("set-cookie", college_cookie(None))
     return {"ok": True}
 
 
@@ -1022,12 +1042,12 @@ async def colleges_list(request: Request, _: dict = Depends(user)):
 
 
 @app.post("/api/colleges/{cid}/open")
-async def colleges_open(cid: int, request: Request, _: dict = Depends(user)):
+async def colleges_open(cid: int, response: Response, _: dict = Depends(user)):
     ws = _load_workspace(cid)
     if ws is None:
         raise HTTPException(404, "ไม่พบวิทยาลัยนี้")
-    request.session["college"] = cid
     _LAST[0] = ws
+    response.headers.append("set-cookie", college_cookie(cid))
     return {"id": cid, "name": ws.college_name}
 
 
