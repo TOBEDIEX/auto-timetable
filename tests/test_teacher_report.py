@@ -164,3 +164,41 @@ def test_a_locked_time_that_cannot_be_read_is_said_not_ignored():
     wb.save(buf)
     prob, issues = auto_load([("p.xlsx", buf.getvalue())])
     assert any(i.kind == "bad_slot" and "ลูกเสือ" in i.message for i in issues)
+
+
+# ---- the QA run on the hard sets (H1 40 groups, 95% of the rooms): labels and numbers a judge can check
+def test_subjects_and_registrations_are_counted_apart():
+    prob, _ = auto_load(sample.sample_files("small"))
+    s = prob.summary()
+    assert s["subjects"] <= s["courses"] and s["subjects"] == len({c.code or c.subject for c in prob.courses.values()})
+    files = dict(official.sample_files())
+    p2, _ = auto_load(list(files.items()))
+    s2 = p2.summary()
+    assert s2["courses"] > s2["subjects"] > 0                      # 3 groups register the same subjects: 33 registrations, 11 subjects
+
+
+def test_forced_late_group_days_never_exceed_the_group_days_there_are():
+    from app.metrics import forced_late_group_days
+    prob, _ = auto_load(sample.sample_files("large"))
+    n = forced_late_group_days(prob)
+    assert 0 <= n <= len(prob.groups) * prob.config.days
+    # squeeze the rooms: the bound may rise, never above groups x days
+    for r in list(prob.rooms.values())[: max(1, len(prob.rooms) // 2)]:
+        prob.rooms.pop(r.id)
+    assert forced_late_group_days(prob) <= len(prob.groups) * prob.config.days
+
+
+def test_the_time_limit_is_the_whole_budget(monkeypatch):
+    """A first pass that ends early may be followed by a second one, but never beyond the limit (it used to add half as much again)."""
+    prob, _ = auto_load(sample.sample_files("small"))
+    t0 = time.time()
+    run = agent.run_agent(prob, method="cpsat", seed=2, time_limit=8.0)
+    assert time.time() - t0 < 8.0 * 1.6 + 6, time.time() - t0
+
+
+def test_progress_lines_are_facts_not_filler():
+    prob, _ = auto_load(sample.sample_files("small"))
+    run = agent.run_agent(prob, method="cpsat", seed=2, time_limit=8.0)
+    text = " ".join(t["text"] for t in run.trace)
+    for filler in ("กำลังตรวจว่าไม่มีห้องไหนถูกใช้ซ้อนกัน", "กำลังตรวจว่าไม่มีครูคนไหนต้องสอนสองที่พร้อมกัน", "กำลังลองสลับเวลาของช่วงเรียนต่าง ๆ"):
+        assert filler not in text

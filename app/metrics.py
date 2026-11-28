@@ -11,8 +11,8 @@ def forced_late_group_days(prob: Problem) -> int:
     """Lower bound on how many (group, day) pairs must have a class in the late periods.
 
     Per room type: if the rooms are (nearly) full, some room-periods in the late periods
-    *have* to be used. Each such room-period is a different group, so it is at least that
-    many late group-days. Ignores everything else, so it is a true lower bound.
+    *have* to be used. A group-day holds at most one such room-period per late period, so there are at least
+    ceil(cells / late periods) late group-days (never more than groups x days). Ignores everything else: a true lower bound.
     """
     from .solvers.common import late_from
     cfg = prob.config
@@ -23,14 +23,16 @@ def forced_late_group_days(prob: Problem) -> int:
     demand = defaultdict(int)
     for c in prob.courses.values():
         demand[c.room_type] += c.periods
-    total = 0
+    cells = 0
     for rtype, dem in demand.items():
         rooms = [r for r in prob.rooms.values() if r.type == rtype]
         cap = sum(cfg.total_slots - len(r.unavailable) for r in rooms)
         late_cap = sum(len(late_periods) * cfg.days - sum(1 for (d, p) in r.unavailable if p in late_periods) for r in rooms)
         slack = cap - dem
-        total += max(0, late_cap - max(0, slack))
-    return total
+        cells += max(0, late_cap - max(0, slack))
+    # `cells` counts room-periods that must be used late. One group on one day can fill several late periods (one room each), so
+    # that many cells fill at least cells / (late periods per day) group-days, and never more than there are group-days at all.
+    return min(-(-cells // len(late_periods)), len(prob.groups) * cfg.days)
 
 
 def heatmap(prob: Problem, placements: list[Placement]) -> dict:

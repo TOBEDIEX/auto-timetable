@@ -196,7 +196,7 @@ function renderColleges(bound) {
     return `<article class="ccard${on ? " active" : ""}" data-cid="${c.id}">
       <div class="chead">${collegeAvatar(c.name)}<h3>${esc(c.name)}</h3>${menu}</div>
       <div class="cmeta">${status}${on ? '<span class="pill">เปิดอยู่</span>' : ""}</div>
-      <p class="cstat">${s.groups ?? 0} กลุ่ม · ${s.courses ?? 0} วิชา · ${s.teachers ?? 0} ครู · ${s.rooms ?? 0} ห้อง</p>
+      <p class="cstat">${s.groups ?? 0} กลุ่ม · ${s.subjects ?? s.courses ?? 0} วิชา · ${s.teachers ?? 0} ครู · ${s.rooms ?? 0} ห้อง</p>
       <div class="cact">${on ? `<a class="btn sm" href="#schedule">${s.has_schedule ? "เปิดตาราง" : "จัดตาราง"}</a>` : `<button class="btn primary sm" type="button" data-open="${c.id}">เปิด</button>`}<small>${esc(thDate(c.updated))}</small></div></article>`;
   }).join("");
   $$("#collist .kmenu button, #collist .kmenu a").forEach((x) => x.addEventListener("click", () => { const d = x.closest("details"); if (d) d.open = false; }));
@@ -262,7 +262,7 @@ async function resolveCollege(allowAppend = true) {
   if (!target) return { newName: name };
   if (!(target.summary || {}).groups) return { college: target.id };   // a college still waiting for the rest of its files (an incomplete set was sent first): nothing to lose, no question
   const s = target.summary || {};
-  $("#dup_info").textContent = `“${target.name}” มีข้อมูลอยู่แล้ว: ${s.groups ?? 0} กลุ่มเรียน ${s.courses ?? 0} รายวิชา ${s.teachers ?? 0} ครู${s.has_schedule ? " และมีตารางแล้ว" : ""} (อัปเดตล่าสุด ${target.updated ? thDate(target.updated) : "-"})`;
+  $("#dup_info").textContent = `“${target.name}” มีข้อมูลอยู่แล้ว: ${s.groups ?? 0} กลุ่มเรียน ${s.subjects ?? s.courses ?? 0} รายวิชา ${s.teachers ?? 0} ครู${s.has_schedule ? " และมีตารางแล้ว" : ""} (อัปเดตล่าสุด ${target.updated ? thDate(target.updated) : "-"})`;
   $("#dup_append").hidden = !allowAppend; $("#dup_note").hidden = !allowAppend; $("#dup_dl").href = `/api/colleges/${target.id}/files`;
   const pick = await ask($("#dupdlg"));
   if (pick === "replace") return { college: target.id };
@@ -285,7 +285,7 @@ async function loadOverview() {
   applyGate(o.gate);
   const s = o.summary, r = o.run, c = COLL.find((x) => x.id === Number(collegeId()));
   $("#cur_name").textContent = c ? c.name : "";
-  ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = s[k]));
+  ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = k === "courses" ? (s.subjects ?? s.courses) : s[k]));
   if (!$("#overview").hidden) setStepper(1);   // the home page is where a run starts, whatever an earlier session left behind
   const state = (txt, tone) => `<span class="pill ${tone}">${txt}</span>`;
   if (o.has_schedule && r) {
@@ -404,7 +404,7 @@ function startWatch(promise) {
   $("#job").hidden = false; setBar("#jbar", 3); setSteps([], "starting"); $("#trace").innerHTML = '<li class="muted">กำลังอ่านไฟล์และปรับข้อมูล…</li>';
   promise.then((r) => {
     renderFixes(r.fixes);
-    ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = r.summary[k] ?? "–"));
+    ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = (k === "courses" ? (r.summary.subjects ?? r.summary.courses) : r.summary[k]) ?? "–"));
     watchJob(r.job_id, { bar: "#jbar", trace: "#trace", now: "#nowline", steps: true, done: async () => { toast("จัดตารางเสร็จแล้ว"); await loadOverview(); setTimeout(() => { location.hash = "#schedule"; }, 1900); } });
   }).catch((e) => { $("#job").hidden = true; toast(e.message, 8000); });
 }
@@ -438,7 +438,7 @@ function startLoad(promise, note) {
   promise.then(async (r) => {
     hideLoading();
     renderFixes(r.fixes);
-    ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = r.summary[k] ?? "–"));
+    ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = (k === "courses" ? (r.summary.subjects ?? r.summary.courses) : r.summary[k]) ?? "–"));
     $("#job").hidden = true;
     await loadOverview(); await loadConditions(); loadLlm();   // the example sentences are built from this file's names
     setupStep = 2; applyGate(r.gate);
@@ -988,7 +988,7 @@ async function loadPrep() {
   if (fx) { const x = fixesHtml(fx); $("#chk_fixes").innerHTML = `<h4 class="fxhead">ระบบทำอะไรกับไฟล์ของคุณบ้าง <span class="fxchips">${x.chips}</span></h4>${x.body}`; } else $("#chk_fixes").innerHTML = "";
   const c = d.merge.counts;
   $("#merge_lead").textContent = `รวมทุกไฟล์เป็นชุดข้อมูลเดียวแล้ว (${d.merge.format}) ตรวจตัวเลขด้านล่างว่าตรงกับที่คาดไว้`;
-  $("#merge_counts").innerHTML = [["กลุ่มเรียน", c.groups], ["รายวิชา", c.courses], ["ครู", c.teachers], ["ห้อง", c.rooms], ["คาบเรียนรวม/สัปดาห์", c.periods_total]]
+  $("#merge_counts").innerHTML = [["กลุ่มเรียน", c.groups], ["รายวิชา", c.subjects ?? c.courses], ["รายการลงทะเบียน", c.courses], ["ครู", c.teachers], ["ห้อง", c.rooms], ["คาบเรียนรวม/สัปดาห์", c.periods_total]]
     .map(([k, v]) => `<div class="test ok"><span>${k}</span><b>${Number(v).toLocaleString()}</b></div>`).join("");
   $("#merge_note").textContent = `ตารางเวลา ${c.days} วัน วันละ ${c.periods_per_day} คาบ · ข้อมูลที่ใช้: ${d.merge.tables.join(", ")}`;
 }

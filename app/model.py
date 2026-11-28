@@ -217,7 +217,8 @@ class Problem:
             "teachers": len(self.teachers),
             "rooms": len(self.rooms),
             "groups": len(self.groups),
-            "courses": len(self.courses),
+            "courses": len(self.courses),   # registrations: one per (group, subject) row
+            "subjects": len({c.code or c.subject for c in self.courses.values()}),   # distinct subjects
             "students": len(self.students),
             "periods_total": sum(c.periods for c in self.courses.values()),
             "days": self.config.days,

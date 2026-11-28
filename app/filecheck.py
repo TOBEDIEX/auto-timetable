@@ -159,7 +159,7 @@ def merge_summary(prob, files_report: list[dict]) -> dict:
     """Step 3: what the files became once joined into one data set."""
     s = prob.summary()
     kinds = sorted({f["kind"] for f in files_report if f["status"] != "error"})
-    return {"counts": {"groups": s["groups"], "courses": s["courses"], "teachers": s["teachers"], "rooms": s["rooms"],
+    return {"counts": {"groups": s["groups"], "courses": s["courses"], "subjects": s.get("subjects", s["courses"]), "teachers": s["teachers"], "rooms": s["rooms"],
                        "periods_total": s["periods_total"], "days": s["days"], "periods_per_day": s["periods_per_day"]},
             "tables": kinds, "format": "7 ไฟล์ตามรูปแบบกรรมการ" if prob.source_format == "official" else "ไฟล์ทั่วไป / หลายชีต"}
 

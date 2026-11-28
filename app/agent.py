@@ -193,7 +193,7 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
 
     # ---- PLAN
     pf = preflight(prob)
-    step("plan", f"อ่านข้อมูลครบแล้ว: ต้องหาที่ลงให้ {pf['units']} ช่วงเรียน (จาก {len(prob.courses)} วิชา {len(prob.groups)} กลุ่มเรียน ครู {len(prob.teachers)} คน ห้อง {len(prob.rooms)} ห้อง) "
+    step("plan", f"อ่านข้อมูลครบแล้ว: ต้องหาที่ลงให้ {pf['units']} ช่วงเรียน (จาก {len(prob.courses)} รายการลงทะเบียน {len({c.code or c.subject for c in prob.courses.values()})} รายวิชา {len(prob.groups)} กลุ่มเรียน ครู {len(prob.teachers)} คน ห้อง {len(prob.rooms)} ห้อง) "
                  f"แต่ละช่วงมีที่ลงได้เฉลี่ย {pf['avg_options']} แบบ")
     if pf["busiest_teachers"]:
         txt = ", ".join(f"{n} (ใช้เวลาว่างไป {p}%)" for n, p in pf["busiest_teachers"])
@@ -221,6 +221,7 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
             phase["now"] = "place"
             step("act", f"กำลังหาที่ลงให้ครบทั้ง {kw['units']} ช่วงเรียน โดยไม่ให้ใครชนกัน (เป็นขั้นที่ใช้เวลามากที่สุด)")
         elif kind == "placed":
+            phase["placed"], phase["total"] = kw["placed"], kw["total"]
             step("act", f"ตอนนี้วางได้แล้ว {kw['placed']} จาก {kw['total']} คาบ")
         elif kind == "phaseA_done":
             full = kw["placed"] >= kw["total"]
@@ -229,18 +230,13 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
             phase["now"] = "polish"
             step("act", f"ต่อไปจัดให้ตารางเรียบร้อยขึ้น: ลดคาบว่างคั่นกลางวันของนักเรียนและครู ไม่ให้เลิกดึก และกระจายคาบให้พอดีในแต่ละวัน (ให้เวลาอีกไม่เกิน {kw['seconds']} วินาที)")
         elif kind == "polish":
+            phase["rounds"] = kw["rounds"]
             step("act", f"ปรับแล้วดีขึ้นอีก (ครั้งที่ {kw['rounds']}) ยังหาทางที่ดีกว่านี้ต่อ")
         elif kind == "rooms":
-            phase["now"] = "rooms"
+            phase["now"], phase["rooms"] = "rooms", kw["n"]
             step("act", f"กำลังจัดห้องให้ทั้ง {kw['n']} ช่วงเรียน ให้ห้องจุพอและตรงชนิด")
 
-    HEART = {"place": ["กำลังลองสลับเวลาของช่วงเรียนต่าง ๆ เพื่อหาเวลาที่ครู ห้อง และกลุ่มเรียนว่างตรงกัน",
-                       "กำลังตรวจว่าไม่มีครูคนไหนต้องสอนสองที่พร้อมกัน",
-                       "กำลังตรวจว่าไม่มีห้องไหนถูกใช้ซ้อนกัน"],
-             "polish": ["กำลังลองย้ายคาบเพื่อให้เรียนติดกันมากขึ้นและมีคาบว่างน้อยลง",
-                        "กำลังเทียบตารางที่ได้กับตารางที่ดีที่สุดที่เจอมาแล้ว",
-                        "กำลังดูว่าวันไหนเรียนหนักเกินไป จะได้กระจายให้พอดี"],
-             "rooms": ["กำลังหาห้องให้แต่ละช่วงเรียน ให้นักเรียนอยู่ห้องเดิมให้มากที่สุด"]}
+    phase.update({"placed": None, "total": None, "rounds": 0, "rooms": None})
     hb_stop = threading.Event()
 
     def heartbeat():
@@ -249,9 +245,16 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
             if time.time() - t0 > time_limit * 5 + 60:
                 break   # safety: a run that died must not leave a talking thread behind
             if time.time() - phase["last"] >= 3.0 and not (cancel is not None and cancel.is_set()):
-                lines = HEART.get(phase["now"], HEART["place"])
-                step("act", f"ยังทำงานอยู่ (ผ่านไป {round(time.time() - t0)} วินาที) {lines[n % len(lines)]}")
-                n += 1
+                # only what is really known: the time, and the latest count the solver reported (no made-up "now checking ..." lines)
+                sec = round(time.time() - t0)
+                if phase["now"] == "place" and phase["placed"] is not None:
+                    step("act", f"ยังทำงานอยู่ ผ่านไป {sec} วินาที · ล่าสุดวางได้ {phase['placed']} จาก {phase['total']} คาบ")
+                elif phase["now"] == "polish":
+                    step("act", f"ยังทำงานอยู่ ผ่านไป {sec} วินาที · ปรับตารางให้ดีขึ้นแล้ว {phase['rounds']} ครั้ง")
+                elif phase["now"] == "rooms":
+                    step("act", f"ยังทำงานอยู่ ผ่านไป {sec} วินาที · กำลังจัดห้องให้ {phase['rooms']} ช่วงเรียน")
+                else:
+                    step("act", f"ยังทำงานอยู่ ผ่านไป {sec} วินาที")
                 phase["last"] = time.time()
 
     from .solvers import cpsat as _cp
@@ -311,10 +314,12 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
     step("check", "ตรวจทุกคาบอีกรอบด้วยตัวตรวจที่แยกต่างหากจากตัวจัด: " + ("ไม่พบครู ห้อง หรือกลุ่มเรียนชนกัน" if not v["conflicts"] else f"พบคาบชนกัน {v['conflicts']} จุด")
          + (f" · วิชาที่ยังวางไม่ครบ {v['unplaced_courses']} วิชา" if v["unplaced_courses"] else ""))
     if (primary.unplaced or v["unplaced_courses"]) and primary.method == "cpsat" and not primary.placement_optimal and primary.status not in ("OPTIMAL", "BATCHED", "BATCHED_PARTIAL") \
-            and not cancelled() and time.time() - t0 < time_limit * 3:
-        step("act", "ยังวางไม่ครบ จึงลองอีกรอบ ให้เวลาเพิ่มอีกครึ่งหนึ่ง โดยเริ่มจากผลรอบแรก")
-        tl_bak = time_limit
-        r2 = solve_cpsat(prob, seed + 1, tl_bak * 1.5, weights, deterministic, primary.placements, cancel, quick=quick, keep=keep)
+            and not cancelled() and time_limit - (time.time() - t0) >= max(5.0, 0.15 * time_limit):
+        # the time limit is the whole budget: a second try only gets what is left of it (it used to add half as much again, so a
+        # 90 second limit could take four minutes)
+        left = time_limit - (time.time() - t0)
+        step("act", f"ยังวางไม่ครบและยังมีเวลาเหลือ {left:.0f} วินาที จึงลองอีกรอบโดยเริ่มจากผลรอบแรก")
+        r2 = solve_cpsat(prob, seed + 1, left, weights, deterministic, primary.placements, cancel, quick=quick, keep=keep)
         if sum(p.length for p in r2.placements) >= sum(p.length for p in primary.placements):
             primary = r2
             results["cpsat"] = r2
