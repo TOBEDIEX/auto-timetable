@@ -58,10 +58,15 @@ def test_minor_problems_pass_serious_ask_fatal_stops():
 
 
 def test_many_serious_problems_together_stop():
-    many = [_f("subject_no_teacher", 0.05), _f("capacity_group", 0.05), _f("capacity_teacher", 0.05), _f("register_unknown_group", 0.05), _f("subject_zero_hours", 0.9)]
+    many = [_f("subject_no_teacher", 0.05), _f("capacity_group", 0.05), _f("capacity_teacher", 0.05), _f("register_unknown_group", 0.05), _f("subject_zero_hours", 0.5)]
     assert all(f["tier"] == "serious" for f in many)
     g = severity.assess(many)
     assert g["stop"] and "สะสม" in g["why"] and g["total"] >= severity.TOTAL_STOP
+
+
+def test_even_one_dropped_registered_subject_asks_and_almost_all_dropped_stops():
+    assert severity.assess([_f("subject_zero_hours", 0.01)])["tier"] == "serious"
+    assert severity.assess([_f("subject_zero_hours", 0.9)])["stop"]
 
 
 def test_a_fatal_problem_caused_by_a_condition_can_be_undone_by_removing_it():
