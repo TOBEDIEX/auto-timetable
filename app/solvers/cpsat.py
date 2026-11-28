@@ -55,6 +55,7 @@ KEEP_WEIGHT = 15  # cost of moving one block away from the earlier timetable: a 
 MAX_VARS = 60_000  # above this many start-time variables the problem is solved group-batch by group-batch
 B_MIN_SECONDS = 8.0  # soft-polish budget once everything is placed: at least this ...
 B_FACTOR = 1.5       # ... or this many times the time phase A took
+DENSE_FIRST_AT = 0.90  # when the rooms are used this much, the dense model goes first (the ordinary one is tried first below it)
 
 
 _tl = threading.local()
@@ -100,11 +101,11 @@ class _Progress(cp_model.CpSolverSolutionCallback):
 
 
 def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int = 0, busy0: Optional[set] = None,
-                 prefer: Optional[dict] = None, kept_times: Optional[dict] = None):
+                 prefer: Optional[dict] = None, kept_times: Optional[dict] = None, cancel=None):
     """Rooms for every timed block. A joint class (one session for several groups) gets ONE room big enough for all of
     its groups together, shared by every group of the session."""
     if not any(prob.courses[u.course_id].joint for u, _d, _s in timed):
-        return _assign_rooms(prob, timed, workers, seed, busy0, prefer, kept_times)
+        return _assign_rooms(prob, timed, workers, seed, busy0, prefer, kept_times, cancel)
     first: dict = {}
     follower: dict = {}
     keep = []
@@ -118,7 +119,7 @@ def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int 
                 continue
             first[key] = u.uid
         keep.append(t)
-    assign, failed = _assign_rooms(prob, keep, workers, seed, busy0, prefer, kept_times)
+    assign, failed = _assign_rooms(prob, keep, workers, seed, busy0, prefer, kept_times, cancel)
     for uid, ref in follower.items():
         if ref in assign:
             assign[uid] = assign[ref]
@@ -128,7 +129,7 @@ def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int 
 
 
 def _assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int = 0, busy0: Optional[set] = None,
-                  prefer: Optional[dict] = None, kept_times: Optional[dict] = None):
+                  prefer: Optional[dict] = None, kept_times: Optional[dict] = None, cancel=None):
     """timed: [(unit, day, start)] -> ({uid: room_id}, [uids that got no room]).
     prefer: {(course_id, index): room_id} tried first, so a re-run keeps rooms where it can.
     kept_times: {(course_id, index): (day, start)} earlier times; blocks still at their old time are served first, so
@@ -165,8 +166,8 @@ def _assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int
                 break
         else:
             failed.append(u.uid)
-    if not failed:
-        return assign, []
+    if not failed or (cancel is not None and cancel.is_set()):
+        return assign, failed       # (cancelled: the exact search is skipped, the best-fit answer is kept)
 
     # best-fit got stuck: solve the assignment exactly
     m = cp_model.CpModel()
@@ -195,7 +196,21 @@ def _assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int
     sv.parameters.max_time_in_seconds = 10
     sv.parameters.num_workers = workers
     sv.parameters.random_seed = seed
-    st = sv.solve(m)
+    best_fit = (assign, failed)
+    stop = threading.Event()
+    if cancel is not None:
+        def _watch():
+            while not stop.is_set():
+                if cancel.is_set():
+                    sv.stop_search()
+                stop.wait(0.2)
+        threading.Thread(target=_watch, daemon=True).start()
+    try:
+        st = sv.solve(m)
+    finally:
+        stop.set()
+    if cancel is not None and cancel.is_set() and st not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return best_fit
     assign, failed = {}, []
     if st in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         for uid in by_uid:
@@ -483,8 +498,11 @@ def _filter_opts(prob, units, opts, fixed: Fixed):
 
 
 def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel, t0, progress, fixed: Fixed,
-                  quick: bool = False, keep: Optional[dict] = None, freeze: Optional[set] = None):
-    """Two-phase CP-SAT over `units`. Returns (timed, unplaced_uids, notes, status_name, objective)."""
+                  quick: bool = False, keep: Optional[dict] = None, freeze: Optional[set] = None, dense: bool = False,
+                  info: Optional[dict] = None):
+    """Two-phase CP-SAT over `units`. Returns (timed, unplaced_uids, notes, status_name, objective).
+    When the dense model is adopted the sessions are cut differently from `units`: info["dense"] is set and the caller must
+    work out what is unplaced from the placements (the uids of the returned timed units belong to the new cut)."""
     ok = (cp_model.OPTIMAL, cp_model.FEASIBLE)
     notes: list[str] = []
     opts = _filter_opts(prob, units, opts, fixed)
@@ -492,29 +510,87 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     unplaced = [u.uid for u in units if not opts[u.uid].times]
 
     # Phase A: place everything (no soft terms, small model)
-    A = _build(prob, units, opts, w, False, fixed, keep, freeze)
-    if hint:
-        for key, val in _hint_from_placements(units, opts, hint).items():
+    from . import dense as _dn
+    use_dense = bool(dense) and not keep and not freeze and bool(_dn.free_courses(prob))
+    limit = float(time_limit)
+    cancelled = lambda: cancel is not None and cancel.is_set()
+    dres = None
+    proved = {"no": False}
+
+    def dense_try(budget: float, why: str):
+        """The dense model (sessions of free length, teacher chosen with the time). Adopted only when it places EVERY period."""
+        _say("dense", why=why)
+        r = _dn.solve_dense(prob, units, opts, fixed, budget, workers, seed, cancel, tidy_seconds=min(8.0, 0.1 * limit))
+        proved["no"] = r is not None and r.status == "INFEASIBLE"   # no complete timetable exists: more tries cannot find one
+        if r is not None:
+            notes.extend(r.notes)
+        if r is not None and r.timed and r.placed >= r.demand:
+            return r
+        return None
+
+    if use_dense and _dn.room_pressure(prob) >= DENSE_FIRST_AT:   # nearly every room-period is needed: the fixed blocks cannot fit
+        dres = dense_try(0.5 * limit, "tight")
+
+    def classic_a(budget, hint_vals=None):
+        A = _build(prob, units, opts, w, False, fixed, keep, freeze)
+        starting = dict(_hint_from_placements(units, opts, hint)) if hint else {}
+        starting.update(hint_vals or {})         # one hint per variable: a repeated hint makes the model invalid
+        for key, val in starting.items():
             if key in A.x:
                 A.m.add_hint(A.x[key], val)
-    budget_a = max(3.0, (0.7 if len(units) > 500 else 0.4) * float(time_limit) - (time.time() - started))
-    _say("phaseA", units=len(units))
-    solverA, stA = _run(A, budget_a, seed, workers, cancel, t0, progress, "A")
-    a_vals, a_len = None, 0
-    if stA in ok:
-        a_vals = {k: solverA.value(v) for k, v in A.x.items()}
-        a_len = int(round(solverA.value(A.placed_len))) if A.total_len else 0
+        _say("phaseA", units=len(units))
+        solverA, stA = _run(A, budget, seed, workers, cancel, t0, progress, "A")
+        vals, ln = None, 0
+        if stA in ok:
+            vals = {k: solverA.value(v) for k, v in A.x.items()}
+            ln = int(round(solverA.value(A.placed_len))) if A.total_len else 0
+        return A, solverA, stA, vals, ln
+
+    if dres is None:
+        full = max(3.0, (0.7 if len(units) > 500 else 0.4) * limit - (time.time() - started))
+        A, solverA, stA, a_vals, a_len = classic_a(max(3.0, 0.3 * limit) if use_dense else full)
+        if use_dense and a_len < A.total_len and not cancelled() and limit - (time.time() - started) > 6:
+            notes.append(f"A={solverA.status_name(stA)} {a_len}/{A.total_len} ({time.time() - started:.1f}s) → ลองตัวจัดแบบตัดคาบเองและเลือกครูไปพร้อมกัน")
+            dres = dense_try(min(0.55 * limit, limit - (time.time() - started) - 3), "incomplete")
+            left = full - (time.time() - started)
+            if dres is None and not cancelled() and not proved["no"] and left > 3:
+                # it could not do better: go on with the ordinary model for what is left, keeping the better of the two answers
+                A2, solver2, st2, vals2, len2 = classic_a(left, a_vals)
+                if st2 in ok and len2 >= a_len:
+                    A, solverA, stA, a_vals, a_len = A2, solver2, st2, vals2, len2
+    if dres is not None:
+        if info is not None:
+            info["dense"] = True
+        for cid, tid in dres.teachers.items():
+            prob.courses[cid].teacher_id = tid
+        if cancelled():             # stopped: the complete answer already found is returned as it is, nothing more is built
+            notes.append("ยกเลิก: ใช้ผลที่ได้ตอนนี้")
+            return list(dres.timed), [], notes, "CANCELLED_PLACED", None
+        units = dres.units
+        opts = build_options(prob, units)
+        hint2 = [Placement(u.course_id, u.index, d, s_, u.length, "") for u, d, s_ in dres.timed]
+        A = _build(prob, units, opts, w, False, fixed, keep, freeze)
+        for key, val in _hint_from_placements(units, opts, hint2).items():
+            if key in A.x:
+                A.m.add_hint(A.x[key], val)
+        solverA, stA = _run(A, max(3.0, min(20.0, limit - (time.time() - started))), seed, workers, cancel, t0, progress, "A")
+        a_vals, a_len = None, 0
+        if stA in ok:
+            a_vals = {k: solverA.value(v) for k, v in A.x.items()}
+            a_len = int(round(solverA.value(A.placed_len))) if A.total_len else 0
     notes.append(f"A={solverA.status_name(stA)} {a_len}/{A.total_len} ({time.time() - started:.1f}s)")
     _say("phaseA_done", placed=a_len, total=A.total_len, seconds=round(time.time() - started, 1))
 
     chosen, status_name, soft_ok = None, solverA.status_name(stA), False
-    run_b = stA in ok and not (cancel is not None and cancel.is_set()) and time.time() - started < float(time_limit) - 2
+    # what comes after the search (rooms for every block, the checks) takes a few seconds on a big timetable: the limit counts all of it
+    post = min(8.0, 2.0 + 0.04 * limit) if len(units) > 300 else 0.0
+    run_b = stA in ok and not (cancel is not None and cancel.is_set()) and time.time() - started < float(time_limit) - 2 - post
     if run_b:
         B = _build(prob, units, opts, w, True, fixed, keep, freeze)
         B.m.add(B.placed_len >= a_len)
         for key, val in (a_vals or {}).items():
             B.m.add_hint(B.x[key], val)
-        remaining = float(time_limit) - (time.time() - started)
+        remaining = float(time_limit) - post - (time.time() - started)
         if quick and a_len == A.total_len:
             # everything is placed already: polishing the soft terms gets a budget proportional to the
             # time it took to place, instead of burning the whole limit
@@ -546,6 +622,25 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     return timed, unplaced, notes, status_name, solver.objective_value if soft_ok else None
 
 
+def _uncovered(prob, units, placements) -> list:
+    """uids of the original blocks that the placements leave uncovered (a course short of k periods leaves its last blocks)."""
+    got: dict = defaultdict(int)
+    for pl in placements:
+        got[pl.course_id] += pl.length
+    by_course: dict = defaultdict(list)
+    for u in units:
+        by_course[u.course_id].append(u)
+    out = []
+    for cid, us in by_course.items():
+        short = sum(u.length for u in us) - got.get(cid, 0)
+        for u in reversed(us):
+            if short <= 0:
+                break
+            out.append(u.uid)
+            short -= u.length
+    return out
+
+
 def _greedy_subset(prob, units, opts, fixed: Fixed, seed: int):
     """First-fit for one batch while honouring teacher/room time taken by earlier batches.
     Returns ([(unit, day, start)], [unplaced uids]); concrete rooms are assigned afterwards."""
@@ -554,6 +649,8 @@ def _greedy_subset(prob, units, opts, fixed: Fixed, seed: int):
     t_busy, g_busy = set(fixed.t_busy), set()
     r_taken: set = set()  # (room, day, period) reserved within this batch
     t_day = defaultdict(int, fixed.t_day)
+    g_day = defaultdict(int)
+    g_cap = prob.config.group_max_per_day or 10 ** 6
     timed, unplaced = [], []
     for u in sorted(units, key=lambda u: (len(opts[u.uid].times), -u.length, u.uid)):
         o = opts[u.uid]
@@ -566,7 +663,7 @@ def _greedy_subset(prob, units, opts, fixed: Fixed, seed: int):
         rng.shuffle(times)
         for (d, s_) in times:
             slots = [(d, s_ + i) for i in range(u.length)]
-            if t_day[(c.teacher_id, d)] + u.length > cap:
+            if t_day[(c.teacher_id, d)] + u.length > cap or g_day[(c.group_id, d)] + u.length > g_cap:
                 continue
             if any((c.teacher_id, *x) in t_busy or (c.group_id, *x) in g_busy for x in slots):
                 continue
@@ -577,6 +674,7 @@ def _greedy_subset(prob, units, opts, fixed: Fixed, seed: int):
             for x in slots:
                 t_busy.add((c.teacher_id, *x)); g_busy.add((c.group_id, *x)); r_taken.add((room, *x))
             t_day[(c.teacher_id, d)] += u.length
+            g_day[(c.group_id, d)] += u.length
             timed.append((u, d, s_))
             break
         else:
@@ -703,6 +801,7 @@ def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights:
     for r in prob.rooms.values():  # rooms that are out of service at some times
         for (d, p) in r.unavailable:
             fixed.r_busy.add((r.id, d, p))
+    dense_info: dict = {}
     all_timed, all_unplaced, notes = [], [], [f"workers={workers} seed={seed} blocks={len(units)}"]
     statuses = []
     a_opt: list = []
@@ -736,7 +835,8 @@ def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights:
                                                        progress, fixed, quick, keep_map)
         else:
             timed, unp, nts, st, _obj = _solve_subset(prob, sub, opts, w, seed, share, workers, sub_hint, cancel, t0,
-                                                      progress, fixed, quick, keep_map)
+                                                      progress, fixed, quick, keep_map, dense=not batched and not keep_map,
+                                                      info=dense_info)
         # placement can't be improved when everything placeable is placed (or the solver proved the optimum)
         a_opt.append(any(re.match(r"^A=(\w+) (\d+)/(\d+)", n) and (re.match(r"^A=OPTIMAL", n) or
                          re.match(r"^A=\w+ (\d+)/\1\b", n)) for n in nts))
@@ -744,7 +844,7 @@ def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights:
         notes += [f"[{bi + 1}/{len(groups)}] " + n for n in nts] if batched else nts
         if timed:
             _say("rooms", n=len(timed))
-            assign, failed = assign_rooms(prob, timed, workers, seed, busy0=fixed.r_busy, prefer=prefer_room, kept_times=keep_map)
+            assign, failed = assign_rooms(prob, timed, workers, seed, busy0=fixed.r_busy, prefer=prefer_room, kept_times=keep_map, cancel=cancel)
             unp = list(unp) + failed
             if failed:
                 notes.append(f"จัดห้องไม่ได้ {len(failed)} บล็อก")
@@ -754,6 +854,9 @@ def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights:
                     placements.append(pl)
                     fixed.add(prob, pl)
         all_unplaced += unp
+
+    if dense_info.get("dense"):     # the blocks were cut anew: what is unplaced is what the placements do not cover
+        all_unplaced = _uncovered(prob, units, placements)
 
     if all(s == "UNKNOWN" for s in statuses) and not placements and hint:
         notes.append("CP-SAT ไม่พบคำตอบทันเวลา ใช้ผล greedy ที่ใช้เป็นจุดตั้งต้นแทน")

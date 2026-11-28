@@ -220,6 +220,11 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
         if kind == "phaseA":
             phase["now"] = "place"
             step("act", f"กำลังหาที่ลงให้ครบทั้ง {kw['units']} ช่วงเรียน โดยไม่ให้ใครชนกัน (เป็นขั้นที่ใช้เวลามากที่สุด)")
+        elif kind == "dense":
+            phase["now"] = "place"
+            step("act", ("ห้องถูกใช้เกือบเต็มทุกคาบ จึงใช้ตัวจัดที่ตัดสินใจเองว่าแต่ละวันเรียนกี่คาบและเลือกครูไปพร้อมกับเวลา"
+                         if kw.get("why") == "tight" else
+                         "ตัวจัดแบบแรกยังวางไม่ครบ จึงลองตัวจัดที่ตัดสินใจเองว่าแต่ละวันเรียนกี่คาบและเลือกครูไปพร้อมกับเวลา"))
         elif kind == "placed":
             phase["placed"], phase["total"] = kw["placed"], kw["total"]
             step("act", f"ตอนนี้วางได้แล้ว {kw['placed']} จาก {kw['total']} คาบ")

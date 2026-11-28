@@ -558,6 +558,7 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
         prob.courses[f"{g}|{s}"] = Course(f"{g}|{s}", name, g, "", periods, subj_rt.get(s, "ทั่วไป"), block, n, s, list(cands), False,
                                           pin=subj_pin.get(s), joint=("J:" + s) if s in subj_joint else "")
         prob.courses[f"{g}|{s}"].theory, prob.courses[f"{g}|{s}"].practice, prob.courses[f"{g}|{s}"].credit = subj_hrs.get(s, (None, None, None))
+        prob.courses[f"{g}|{s}"].block_free = s not in subj_blk
     if not subj_rt and not any(r.type != "ทั่วไป" for r in prob.rooms.values()):
         note("unspecified_room_kind", "วิชา: ไม่ได้ระบุชนิดห้องที่ต้องใช้ → ใช้ห้องไหนก็ได้ · ผลต่อตาราง: แยกห้องคอมพิวเตอร์/ทฤษฎี/สนามไม่ได้", fn)
     if not any(g.advisors for g in prob.groups.values()):

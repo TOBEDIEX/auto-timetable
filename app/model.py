@@ -144,6 +144,7 @@ class Course:
     theory: Optional[int] = None  # theory / practice hours and credit as the subject table says (for the printed form); None = not given
     practice: Optional[int] = None
     credit: Optional[int] = None
+    block_free: bool = False  # the block length is the system's policy (the file did not state one), so the dense solver may cut sessions freely
 
 
 @dataclass
@@ -249,7 +250,7 @@ class Problem:
                          "periods": c.periods, "room_type": c.room_type, "block": c.block, "code": c.code,
                          "candidates": list(c.candidates), "auto_teacher": c.auto_teacher,
                          "pin": list(c.pin) if c.pin else None, "forbid": slots(c.forbid), "advisor_only": c.advisor_only, "joint": c.joint, "same_teacher": c.same_teacher,
-                         "theory": c.theory, "practice": c.practice, "credit": c.credit} for c in self.courses.values()],
+                         "theory": c.theory, "practice": c.practice, "credit": c.credit, "block_free": c.block_free} for c in self.courses.values()],
             "students": [{"id": s.id, "name": s.name, "group_id": s.group_id} for s in self.students.values()],
             "weights_hint": self.weights_hint, "notes": self.notes, "skipped": self.skipped, "meta": self.meta,
         }
@@ -282,7 +283,7 @@ class Problem:
                                         x.get("room_type", "ทั่วไป"), x.get("block", 1), 0, x.get("code", ""),
                                         list(x.get("candidates", [])), x.get("auto_teacher", False),
                                         tuple(x["pin"]) if x.get("pin") else None, sl(x.get("forbid")), bool(x.get("advisor_only")), x.get("joint", ""), bool(x.get("same_teacher")),
-                                        x.get("theory"), x.get("practice"), x.get("credit"))
+                                        x.get("theory"), x.get("practice"), x.get("credit"), bool(x.get("block_free")))
         for s in d.get("students", []):
             p.students[s["id"]] = Student(s["id"], s["name"], s["group_id"])
         p.weights_hint = dict(d.get("weights_hint", {}))
