@@ -144,3 +144,37 @@ def test_local_repair_moves_almost_nothing():
     moved = sum(1 for p in r.placements if key(p) not in old)
     assert r.verification["conflicts"] == 0 and next(c for c in r.verification["checks"] if c["key"] == "unavailable")["ok"]
     assert moved <= 0.15 * len(r.placements), moved
+
+
+# ---- reviewed by the teacher's own run: "เวลา" (time) contains "ลา" (leave)
+def test_the_word_time_is_not_a_leave():
+    import re
+    for pat in (rules_th.KW_LEAVE, rules_th.KW_UNAVAIL):
+        assert not re.search(pat, "ครูเมธา เวลา 15:00-17:00 วันพุธ")
+        assert not re.search(pat, "ช่วงเวลาเรียนของนักเรียน")
+        assert re.search(pat, "ครูสมศรีลาป่วยวันพุธ") and re.search(pat, "ครูสมศรี ลา วันพุธ")
+
+
+def test_lock_with_the_word_time_is_understood(prob):
+    c = next(c for c in prob.courses.values() if c.subject == "การพัฒนาเว็บ")
+    g = prob.groups[c.group_id]
+    acts, need = rules_th.parse(prob, f"ล็อกวิชาการพัฒนาเว็บของ {g.name} วันอังคาร เวลา 09:00")
+    assert [a["action"] for a in acts] == ["subject_pin"] and acts[0]["day"] == "อังคาร" and need is None
+
+
+def test_a_subject_that_meets_at_a_time_needs_no_lock_word(prob):
+    c = next(c for c in prob.courses.values() if c.subject == "การพัฒนาเว็บ")
+    g = prob.groups[c.group_id]
+    acts, need = rules_th.parse(prob, f"วิชาการพัฒนาเว็บของ {g.name} เรียนวันอังคาร 09:00-11:00")
+    assert [a["action"] for a in acts] == ["subject_pin"] and acts[0]["day"] == "อังคาร"
+    # but a sentence that forbids or closes is never read as a lock
+    acts2, _ = rules_th.parse(prob, f"วิชาการพัฒนาเว็บของ {g.name} ห้ามเรียนวันอังคาร 09:00-11:00")
+    assert all(a["action"] != "subject_pin" for a in acts2)
+
+
+def test_joint_class_sentence(prob):
+    acts, need = rules_th.parse(prob, "วิชาการพัฒนาเว็บ เรียนรวมทุกกลุ่ม วันพุธ เวลา 13:00")
+    kinds = [a["action"] for a in acts]
+    assert kinds == ["subject_joint", "subject_pin"] and acts[1]["day"] == "พุธ", (acts, need)
+    only, _ = rules_th.parse(prob, "วิชาการพัฒนาเว็บ เรียนรวมทุกกลุ่ม")
+    assert [a["action"] for a in only] == ["subject_joint"]

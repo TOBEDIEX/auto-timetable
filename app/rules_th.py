@@ -16,10 +16,11 @@ from .model import DAY_NAMES, Problem
 _DAY = r"(จันทร์|อังคาร|พุธ|พฤหัสบดี|พฤหัส|ศุกร์|เสาร์|อาทิตย์)"
 _DAY_IDX = {"จันทร์": 0, "อังคาร": 1, "พุธ": 2, "พฤหัสบดี": 3, "พฤหัส": 3, "ศุกร์": 4, "เสาร์": 5, "อาทิตย์": 6}
 _ALL_DAYS = r"ทุกวัน|ทั้งสัปดาห์|ทั้งอาทิตย์|ตลอดสัปดาห์|ทุกๆวัน"
-KW_UNAVAIL = r"ไม่ว่าง|ต้องการเวลาว่าง|อยากได้เวลาว่าง|ขอเวลาว่าง|ขอว่าง|ไม่สะดวก|ติดธุระ|ไม่มา|ลา(?:ป่วย|กิจ|พักร้อน)?(?![ก-ฮ])|ไปอบรม|ไปราชการ|ไปสัมมนา|ว่างไม่ได้"
-KW_LEAVE = r"ลา(?:ป่วย|กิจ|พักร้อน)?(?![ก-ฮ])|ไปอบรม|ไปราชการ|ไปสัมมนา|ไม่มา"
+KW_UNAVAIL = r"ไม่ว่าง|ต้องการเวลาว่าง|อยากได้เวลาว่าง|ขอเวลาว่าง|ขอว่าง|ไม่สะดวก|ติดธุระ|ไม่มา|(?<!เว)(?:ลา(?:ป่วย|กิจ|พักร้อน)|ลา(?![ก-ฮ]))|ไปอบรม|ไปราชการ|ไปสัมมนา|ว่างไม่ได้"
+KW_LEAVE = r"(?<!เว)(?:ลา(?:ป่วย|กิจ|พักร้อน)|ลา(?![ก-ฮ]))|ไปอบรม|ไปราชการ|ไปสัมมนา|ไม่มา"   # "ลา" inside "เวลา" (time) is not a leave
 KW_CLOSE = r"ปิด|ใช้ไม่ได้|ซ่อม|เสีย|งดใช้|ไม่เปิด"
 KW_BLOCK = r"ปิด|ห้ามจัด|ไม่จัด|ไม่ให้จัด|งดเรียน|ไม่เรียน|หยุดเรียน|เลิกไม่เกิน|ห้ามเรียน|ห้ามมี|ไม่อยากให้มี|ไม่ต้องการให้มี|ไม่ให้มี|อย่าให้มี|ไม่ต้องมี"
+KW_JOINT = r"เรียนรวม|เรียนพร้อมกัน|รวมกลุ่มเรียน"
 KW_FORBID = r"ไม่จัด|ห้ามจัด|ไม่ให้จัด|ไม่ให้เรียน|ห้ามเรียน|ห้ามอยู่|ไม่เรียน"
 KW_PIN = r"ล็อก|ล็อค|กำหนดให้เรียน|กำหนดให้เริ่ม|ให้เริ่มเรียน|ต้องเรียน|ให้เรียน|ย้าย(?:วิชา)?.{0,40}?ไป(?:เรียน)?|เรียน.{0,15}เสมอ"
 TITLE = r"(?:ครู|อาจารย์|อ\.)"
@@ -362,7 +363,21 @@ def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str
             if re.search(r"ยกเลิก|ไม่เปิดสอน|ปิดวิชา|งดสอน", c):
                 actions.append({"action": "subject_periods", **base, "value": 0})
                 continue
-            if re.search(KW_PIN, c) and tf.get("days") and "from" in tf and tf["days"] != ["ทุกวัน"]:
+            at_time = bool(tf.get("days")) and "from" in tf and tf["days"] != ["ทุกวัน"]
+            if re.search(KW_JOINT, c):   # "<subject> เรียนรวมทุกกลุ่ม [พุธ 15:00-17:00]": one shared session, and the time too when it is given
+                joint = {"action": "subject_joint", "subject": sid}
+                if len(groups) >= 2:
+                    joint["groups"] = [g[0] for g in groups]
+                actions.append(joint)
+                if at_time:
+                    actions.append({"action": "subject_pin", "subject": sid, "day": tf["days"][0], "period": tf["from"]})
+                elif re.search(KW_PIN, c):
+                    need = need or "ให้เริ่มเรียนวันไหน คาบที่เท่าไรครับ (เช่น วันพุธ คาบ 8)"
+                continue
+            # a subject that "meets" on a day and time ("ลูกเสือ เรียนวันพุธ 15:00-17:00") is a lock too, with no "ล็อก" needed,
+            # unless the sentence forbids or closes something
+            studies = bool(re.search(r"เรียน", c)) and not re.search("|".join((KW_FORBID, KW_BLOCK, KW_CLOSE, KW_UNAVAIL)), c)
+            if (re.search(KW_PIN, c) or studies) and at_time:
                 actions.append({"action": "subject_pin", **base, "day": tf["days"][0], "period": tf["from"]})
                 continue
             if re.search(KW_PIN, c):

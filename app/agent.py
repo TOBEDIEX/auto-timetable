@@ -130,6 +130,31 @@ def _has_wishes(prob: Problem) -> bool:
             or any(c.same_teacher for c in prob.courses.values()))
 
 
+def _has_wishes(prob: Problem) -> bool:
+    """Wishes (a latest end time, teachers' free time, even hours, one teacher per subject) are not part of the plain cost, and the
+    baseline ignores them, so it cannot be compared fairly when any is set."""
+    return (prob.config.soft_end is not None or any(t.avoid or t.even for t in prob.teachers.values())
+            or any(c.same_teacher for c in prob.courses.values()))
+
+
+def _not_worse_than_baseline(prob: Problem, primary: Optional[SolveResult], base: Optional[SolveResult], weights: dict, step) -> Optional[SolveResult]:
+    """The optimiser starts from the baseline (Greedy) but, when time is short or the data is awkward, can still end with a worse
+    soft cost. The user must never get a worse timetable than the one the system already had in hand: keep whichever places more
+    periods and, at equal placement, costs less. The baseline is only used if the independent checker finds no clash in it."""
+    if primary is None or base is None or primary.method != "cpsat" or _has_wishes(prob):
+        return primary
+    placed = lambda r: sum(p.length for p in r.placements)
+    if placed(base) < placed(primary):
+        return primary
+    if verify(prob, base.placements)["conflicts"]:
+        return primary
+    cost_p, cost_b = soft_cost(prob, primary.placements, weights)["total"], soft_cost(prob, base.placements, weights)["total"]
+    if placed(base) > placed(primary) or cost_b < cost_p:
+        step("act", f"ตารางตั้งต้นให้ผลดีกว่าผลที่ปรับ (โทษ {cost_b:g} เทียบกับ {cost_p:g}) จึงใช้ตารางตั้งต้น ไม่ให้ผู้ใช้ได้ผลที่แย่กว่าเดิม")
+        return base
+    return primary
+
+
 def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: float = 30.0,
               deterministic: bool = False, weights: Optional[dict] = None, cancel=None,
               log: Optional[Callable[[str, str], None]] = None, quick: bool = False,
@@ -273,6 +298,8 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
         if keep:
             step("plan", "เปลี่ยนแค่เงื่อนไขเล็กน้อย: เริ่มจากตารางเดิม แล้วย้ายเฉพาะช่วงเรียนที่จำเป็น เพื่อให้ตารางเปลี่ยนน้อยที่สุด")
         primary = act_cpsat(keep if keep else results["greedy"].placements)
+        if not keep and not cancelled():   # a first timetable is never worse than the plain baseline it started from
+            primary = _not_worse_than_baseline(prob, primary, results.get("greedy"), weights, step)
 
     # ---- CHECK
     hb_stop.set()

@@ -434,7 +434,21 @@ def _run(M, time_s, seed, workers, cancel, t0, progress, tag):
     solver.parameters.random_seed = int(seed)
     solver.parameters.num_workers = workers
     solver.parameters.log_search_progress = False
-    status = solver.solve(M.m, _Progress(t0, cancel, progress, tag, getattr(M, "total_len", 0)))
+    done = threading.Event()
+    if cancel is not None:
+        # The progress callback only runs when the solver finds a better answer, so a cancel pressed between two answers was not seen
+        # until the time limit. This watcher stops the search within a fraction of a second whatever the solver is doing. It asks
+        # again every tick, because a request made before solve() has started would be lost.
+        def _watch():
+            while not done.is_set():
+                if cancel.is_set():
+                    solver.stop_search()
+                done.wait(0.2)
+        threading.Thread(target=_watch, daemon=True).start()
+    try:
+        status = solver.solve(M.m, _Progress(t0, cancel, progress, tag, getattr(M, "total_len", 0)))
+    finally:
+        done.set()
     return solver, status
 
 

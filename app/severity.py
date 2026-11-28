@@ -26,7 +26,7 @@ CODES: dict[str, tuple[int, int, str]] = {
     "link_unknown_ref": (15, 40, "รหัสอ้างอิงที่ไม่มีในไฟล์อื่น"),
     "subject_no_teacher": (45, 55, "วิชาที่ไม่มีครูสอนได้"),
     "group_no_registration": (20, 70, "กลุ่มที่ไม่มีวิชาลงทะเบียน"),
-    "subject_zero_hours": (25, 60, "วิชาที่จำนวนคาบเป็น 0"),
+    "subject_zero_hours": (40, 55, "วิชาที่ลงทะเบียนแต่จำนวนคาบเป็น 0 หรืออ่านไม่ได้ (ถูกข้าม ตารางจะไม่ครบ)"),   # base 40: even one subject makes the first timetable ask for a go-ahead
     "rows_skipped": (20, 70, "แถวที่ระบบข้ามเพราะอ่านไม่ได้"),
     "capacity_group": (45, 55, "กลุ่มที่คาบเรียนเกินเวลาที่เปิดให้"),
     "capacity_teacher": (45, 55, "ครูที่ถูกกำหนดสอนเกินเวลาที่สอนได้"),

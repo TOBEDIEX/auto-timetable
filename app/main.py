@@ -348,6 +348,21 @@ app.add_middleware(SessionMiddleware, secret_key=os.environ.get("TT_SECRET", "de
 
 
 # ---------------------------------------------------------------- auth
+async def _json(request: Request) -> dict:
+    """The JSON object a request carries. No body at all is an empty object (the route then uses its defaults); a body that is not a
+    JSON object is a clear 400, never an unexplained 500."""
+    raw = await request.body()
+    if not raw.strip():
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise HTTPException(400, "ข้อมูลที่ส่งมาไม่ใช่ JSON")
+    if not isinstance(data, dict):
+        raise HTTPException(400, "ข้อมูลที่ส่งมาต้องเป็น JSON แบบออบเจ็กต์")
+    return data
+
+
 def user(request: Request) -> dict:
     u = request.session.get("user")
     if not u:
@@ -363,7 +378,7 @@ def admin(u: dict = Depends(user)) -> dict:
 
 @app.post("/api/login")
 async def login(request: Request):
-    body = await request.json()
+    body = await _json(request)
     acc = USERS.get(str(body.get("username", "")).strip())
     if not acc or acc["password"] != body.get("password"):
         raise HTTPException(401, "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง")
@@ -431,7 +446,7 @@ async def load_sample(size: str, errors: bool = False, _: dict = Depends(admin))
 @app.post("/api/import/mapping")
 async def remap(request: Request, _: dict = Depends(admin)):
     """User picks which column is which; rebuild from the already-uploaded raw tables."""
-    body = await request.json()
+    body = await _json(request)
     if not S.raw:
         raise HTTPException(400, "ไม่มีไฟล์ที่อัปโหลดค้างอยู่")
     m = body.get("mapping") or {}
@@ -528,7 +543,7 @@ async def rules(_: dict = Depends(user)):
 @app.put("/api/rules")
 async def set_rules(request: Request, _: dict = Depends(admin)):
     _refuse_if_stopped("แก้น้ำหนักกติกา")
-    body = await request.json()
+    body = await _json(request)
     for k, _i, _t in SOFT_RULES:
         if k in body:
             try:
@@ -553,7 +568,7 @@ def auto_time_limit(prob: Problem, quality: str = "normal") -> float:
 
 @app.post("/api/generate")
 async def generate(request: Request, _: dict = Depends(admin)):
-    body = await request.json()
+    body = await _json(request)
     if not S.problem:
         raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
     method = body.get("method", "cpsat")
@@ -866,7 +881,7 @@ async def file_edit(idx: int, request: Request, _: dict = Depends(admin)):
     """Change cells / delete rows / add rows of one uploaded file, then read all the files again from scratch.
     Conditions and any timetable belong to the old data, so they are cleared (the page asks first). On any problem
     the old data stays exactly as it was."""
-    body = await request.json()
+    body = await _json(request)
     if _job_running():
         raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จ (หรือกดยกเลิก) ก่อนแก้ไฟล์")
     name, data = _source(idx)
@@ -902,7 +917,7 @@ async def settings_put(request: Request, _: dict = Depends(admin)):
     """Change the break periods, the per-day cap of a class or the longest block. The values are written into the data set's own settings
     table (config.csv, added when absent) and every file is read again exactly as after a file edit: conditions and any timetable are
     cleared (the page asks first). A value that is null / "default" removes the key, so the document's default applies again."""
-    body = await request.json()
+    body = await _json(request)
     if not S.problem or not S.sources:
         raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
     if S.problem.source_format != "official":
@@ -1118,7 +1133,7 @@ async def colleges_rename(cid: int, request: Request, _: dict = Depends(admin)):
     """Change a college's name (the form header follows it unless the admin typed another). A name another college has is refused."""
     if store.get(cid) is None:
         raise HTTPException(404, "ไม่พบวิทยาลัยนี้")
-    body = await request.json()
+    body = await _json(request)
     try:
         store.rename(cid, str(body.get("name", "")))
     except store.StoreError as e:
@@ -1136,7 +1151,7 @@ async def colleges_delete(cid: int, request: Request, _: dict = Depends(admin)):
     if info is None:
         raise HTTPException(404, "ไม่พบวิทยาลัยนี้")
     try:
-        body = await request.json()
+        body = await _json(request)
     except Exception:
         body = {}
     if store.norm(str(body.get("confirm_name", ""))) != store.norm(info["name"]) or not str(body.get("confirm_name", "")).strip():
@@ -1186,7 +1201,7 @@ async def edit_options(course_id: str, index: int, _: dict = Depends(admin)):
 @app.post("/api/edit/move")
 async def edit_move(request: Request, _: dict = Depends(admin)):
     _refuse_if_stopped("ย้ายคาบ")
-    body = await request.json()
+    body = await _json(request)
     with S.lock:
         r = _need_run()
         try:
@@ -1238,7 +1253,7 @@ async def assistant_status(_: dict = Depends(user)):
 async def assistant_propose(request: Request, _: dict = Depends(admin)):
     if not S.problem:
         raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
-    body = await request.json()
+    body = await _json(request)
     text = str(body.get("text", "")).strip()[:2000]
     if not text:
         raise HTTPException(400, "กรุณาพิมพ์คำสั่ง")
@@ -1249,7 +1264,7 @@ async def assistant_propose(request: Request, _: dict = Depends(admin)):
 async def assistant_chat(request: Request, _: dict = Depends(admin)):
     if not S.problem:
         raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
-    body = await request.json()
+    body = await _json(request)
     facts = None
     r = S.current_run()
     if r:
@@ -1272,7 +1287,7 @@ async def assistant_apply(request: Request, _: dict = Depends(admin)):
     if not S.problem:
         raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
     _refuse_if_stopped("เพิ่มหรือแก้เงื่อนไข")
-    body = await request.json()
+    body = await _json(request)
     if _job_running():
         raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จ (หรือกดยกเลิก) ก่อนเพิ่มเงื่อนไข")
     with S.lock:
@@ -1432,7 +1447,7 @@ async def report_meta_get(_: dict = Depends(user)):
 
 @app.put("/api/report/meta")
 async def report_meta_put(request: Request, _: dict = Depends(admin)):
-    body = await request.json()
+    body = await _json(request)
     if not isinstance(body, dict):
         raise HTTPException(400, "ข้อมูลไม่ถูกต้อง")
     with S.lock:
