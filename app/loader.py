@@ -10,6 +10,7 @@ import difflib
 import io
 import json
 import re
+from collections import defaultdict
 from dataclasses import dataclass, asdict
 from typing import Optional
 
@@ -37,6 +38,11 @@ ALIASES = {
         "name": ["name", "teacher_name", "ชื่อ", "ชื่อครู", "ชื่อผู้สอน", "ชื่อสกุล", "ครู", "อาจารย์", "ผู้สอน"],
         "max_per_day": ["max_per_day", "max_hours_per_day", "ชั่วโมงสอนสูงสุด", "คาบสูงสุดต่อวัน", "สอนสูงสุดต่อวัน"],
         "unavailable": ["unavailable", "ไม่ว่าง", "เวลาไม่สะดวก", "เวลาที่ไม่ว่าง"],
+        # optional: what the printed forms and the score sheet need (position, department, weekly hours)
+        "role": ["role", "position", "ตำแหน่ง"],
+        "dept": ["department", "dept", "แผนก"],
+        "min_per_week": ["min_per_week", "min_hours", "ชั่วโมงสอนต่ำสุด", "ชั่วโมงขั้นต่ำ"],
+        "max_per_week": ["max_per_week", "max_hours", "ชั่วโมงสอนสูงสุดต่อสัปดาห์", "ชั่วโมงสูงสุดต่อสัปดาห์"],
     },
     "rooms": {
         "id": ["id", "room_id", "รหัสห้อง", "รหัส"],
@@ -48,6 +54,7 @@ ALIASES = {
         "id": ["id", "group_id", "รหัสกลุ่ม", "รหัสกลุ่มเรียน", "รหัส"],
         "name": ["name", "group_name", "ชื่อกลุ่ม", "กลุ่มเรียน", "ชื่อ"],
         "size": ["size", "students", "จำนวนนักเรียน", "จำนวน", "จำนวนคน"],
+        "advisor": ["advisor", "advisors", "ครูที่ปรึกษา", "ที่ปรึกษา"],
     },
     "courses": {
         "id": ["id", "course_id", "รหัสรายวิชา", "รหัสวิชา", "รหัส", "code", "course_code"],
@@ -57,6 +64,9 @@ ALIASES = {
         "periods": ["periods", "hours", "จำนวนคาบ", "คาบต่อสัปดาห์", "ชั่วโมงต่อสัปดาห์", "จำนวนคาบต่อสัปดาห์", "คาบ", "ชั่วโมง", "ชม", "hrs", "จำนวนชั่วโมง"],
         "room_type": ["room_type", "type", "ประเภทห้อง", "ห้องที่ต้องใช้", "ห้อง", "roomtype", "ประเภท"],
         "block": ["block", "consecutive", "คาบต่อเนื่อง", "คาบติดกัน", "จำนวนคาบติดกัน"],
+        # optional: a locked time ("พ.8;พ.9" or "วันพุธ 15.00-17.00") and a joint class (several groups meet together)
+        "fixed_time": ["fixed_time", "เวลาเรียน", "เวลาที่กำหนด", "ล็อกเวลา", "เวลาล็อก"],
+        "joint": ["joint", "เรียนรวม", "กลุ่มเรียนรวม"],
     },
     "students": {
         "id": ["id", "student_id", "รหัสนักเรียน", "รหัสนักศึกษา", "รหัส"],
@@ -75,18 +85,19 @@ TABLES = ["teachers", "rooms", "groups", "courses", "students"]
 FILE_NAMES = {t: f"{t}.csv" for t in TABLES}
 
 TEMPLATE_HEADERS = {
-    "teachers": ["id", "name", "max_per_day", "unavailable"],
+    "teachers": ["id", "name", "max_per_day", "unavailable", "role", "department", "min_per_week", "max_per_week"],
     "rooms": ["id", "name", "capacity", "type"],
-    "groups": ["id", "name", "size"],
-    "courses": ["id", "subject", "group_id", "teacher_id", "periods", "room_type", "block"],
+    "groups": ["id", "name", "size", "advisor"],
+    "courses": ["id", "subject", "group_id", "teacher_id", "periods", "room_type", "block", "fixed_time", "joint"],
     "students": ["id", "name", "group_id"],
 }
 TEMPLATE_EXAMPLE = {
-    "teachers": [["T01", "ครูสมศรี", "6", "จ.1;จ.2;ศ"], ["T02", "ครูวิชัย", "6", ""]],
+    "teachers": [["T01", "ครูสมศรี", "6", "จ.1;จ.2;ศ", "หัวหน้าแผนก", "คอมพิวเตอร์", "18", "24"], ["T02", "ครูวิชัย", "6", "", "ครูประจำ", "สามัญ", "", ""]],
     "rooms": [["R01", "ห้อง 201", "40", "ทั่วไป"], ["L01", "LAB1", "30", "แล็บ"]],
-    "groups": [["G01", "ปวส.1/1", "28"], ["G02", "ปวส.1/2", "26"]],
-    "courses": [["C001", "การเขียนโปรแกรม", "G01", "T01", "4", "แล็บ", "2"],
-                ["C002", "คณิตศาสตร์", "G01", "T02", "3", "ทั่วไป", "1"]],
+    "groups": [["G01", "ปวส.1/1", "28", "ครูสมศรี"], ["G02", "ปวส.1/2", "26", "ครูวิชัย"]],
+    "courses": [["C001", "การเขียนโปรแกรม", "G01", "T01", "4", "แล็บ", "2", "", ""],
+                ["C002", "คณิตศาสตร์", "G01", "T02", "3", "ทั่วไป", "1", "", ""],
+                ["C003", "ลูกเสือ", "G01", "T01", "2", "สนาม", "2", "พ.8;พ.9", ""]],
     "students": [["S0001", "นักเรียนตัวอย่าง", "G01"]],
 }
 
@@ -278,6 +289,63 @@ def _infer_columns(table: str, headers: list[str], rows: list, cmap: dict) -> li
     return guessed
 
 
+def _fixed_start(text: str, cfg: Config):
+    """A locked time as written in the file -> ((day, first period 0-based), None), or (None, why not).
+    Accepts the slot notation of the unavailable column ("พ.8;พ.9") and plain words ("วันพุธ 15.00-17.00")."""
+    from . import rules_th
+    from .conditions import day_index
+    slots, bad = parse_slots(text, cfg)
+    if slots and not bad:
+        days = {d for d, _ in slots}
+        ps = sorted(p for _, p in slots)
+        if len(days) != 1:
+            return None, "ต้องอยู่ในวันเดียวกัน"
+        if any(b - a != 1 and not any(cfg.is_break(x) for x in range(a + 1, b)) for a, b in zip(ps, ps[1:])):
+            return None, "ต้องเป็นคาบที่ติดกัน"
+        return (next(iter(days)), ps[0]), None
+    dd, pp = rules_th.parse_days(text), rules_th.parse_periods(text, cfg)
+    di = day_index(dd[0]) if dd and dd[0] != "ทุกวัน" else None
+    if di is not None and pp:
+        return (di, pp["from"] - 1), None
+    return None, "ไม่พบวันและเวลาที่ชัดเจน"
+
+
+def _read_extras(prob: Problem, issues: list, fname_of, teacher_extra: list, pins: list, advisor_text: dict) -> None:
+    """What the sheets said beyond the plain columns: say it, and turn identical locked times into joint classes."""
+    def info(kind, msg, file=""):
+        issues.append(Issue("info", file, 0, msg, "", kind))
+
+    if teacher_extra:
+        info("teacher_columns", f"อ่านข้อมูลเพิ่มของครู (ตำแหน่ง/แผนก/ชั่วโมงสอนต่อสัปดาห์) {len(teacher_extra)} คน", fname_of("teachers"))
+    for gid, text in advisor_text.items():     # the class advisor, by teacher id or by name
+        ids = []
+        for part in re.split(r"[;,/|]+", text):
+            part = part.strip()
+            t = prob.teachers.get(part) or next((x for x in prob.teachers.values() if x.name.strip() == part), None)
+            if t is not None and t.id not in ids:
+                ids.append(t.id)
+        g = prob.groups.get(gid)
+        if g is not None:
+            g.advisors, g.advisor_text = ids, text
+    if advisor_text:
+        info("advisors_read", f"อ่านครูที่ปรึกษาของกลุ่ม {len(advisor_text)} กลุ่ม", fname_of("groups"))
+    if pins:
+        info("fixed_time_read", f"อ่านเวลาที่ล็อกไว้ของ {len(pins)} รายวิชา ({', '.join(sorted(set(pins))[:4])})", fname_of("courses"))
+    # several groups that must meet at the same locked time with the same length are ONE joint class (one shared room, teachers differ)
+    by = defaultdict(list)
+    for c in prob.courses.values():
+        if c.pin is not None and not c.joint:
+            by[(c.subject, c.pin, c.periods, c.block, c.room_type)].append(c)
+    made = []
+    for (subject, *_), cs in by.items():
+        if len({c.group_id for c in cs}) >= 2 and len({c.teacher_id for c in cs}) == len(cs):
+            for c in cs:
+                c.joint = "J:" + subject
+            made.append(f"{subject} ({len(cs)} กลุ่ม)")
+    if made:
+        info("joint_inferred", "ล็อกเวลาเดียวกันและคาบเท่ากัน ระบบจัดเป็นวิชาเรียนรวม (เวลาเดียวกัน ห้องเดียวกัน ครูต่างคนกัน): " + ", ".join(made), fname_of("courses"))
+
+
 def build_problem(tables: dict, cfg: Optional[Config] = None, mapping: Optional[dict] = None, lenient: bool = False):
     """tables: {table: (filename, headers, rows, first_row)}.
     mapping: optional {table: {canonical_field: header_text}} chosen by the user.
@@ -287,6 +355,9 @@ def build_problem(tables: dict, cfg: Optional[Config] = None, mapping: Optional[
     unmapped: list[dict] = []
     mapping = mapping or {}
     prob = Problem(config=cfg or Config())
+    teacher_extra: list[str] = []      # teachers whose position / department / weekly hours were read
+    pins: list[str] = []               # courses given a locked time
+    advisor_text: dict = {}            # group id -> the advisor as written
 
     def bad(kind, fname, n, msg, hint=""):
         issues.append(Issue("fix" if lenient else "error", fname, n, msg, hint, kind))
@@ -361,7 +432,12 @@ def build_problem(tables: dict, cfg: Optional[Config] = None, mapping: Optional[
                 for b_ in bad_tokens:
                     bad("bad_slot", fname, n, f"อ่านเวลาไม่ว่าง '{b_}' ของ {rid} ไม่ได้" + (" ข้ามไป" if lenient else ""),
                         "ใช้รูปแบบ จ.1;อ.2;พ.1-3 หรือ ศ (ทั้งวัน)")
-                prob.teachers[rid] = Teacher(rid, cell(row, "name") or rid, mpd, un, n)
+                prob.teachers[rid] = t_ = Teacher(rid, cell(row, "name") or rid, mpd, un, n)
+                t_.role, t_.dept = cell(row, "role"), cell(row, "dept")
+                lo_, hi_ = _to_int(cell(row, "min_per_week")), _to_int(cell(row, "max_per_week"))
+                t_.min_per_week, t_.max_per_week = (lo_ if lo_ and lo_ > 0 else None), (hi_ if hi_ and hi_ > 0 else None)
+                if t_.role or t_.dept or t_.min_per_week or t_.max_per_week:
+                    teacher_extra.append(t_.name)
             elif table == "rooms":
                 cap = _to_int(cell(row, "capacity"))
                 if cap is None or cap <= 0:
@@ -378,6 +454,8 @@ def build_problem(tables: dict, cfg: Optional[Config] = None, mapping: Optional[
                         continue
                     size = 30
                 prob.groups[rid] = Group(rid, cell(row, "name") or rid, size, n)
+                if cell(row, "advisor"):
+                    advisor_text[rid] = cell(row, "advisor")
             elif table == "courses":
                 per = _to_int(cell(row, "periods"))
                 blk = _to_int(cell(row, "block"), 1)
@@ -391,12 +469,23 @@ def build_problem(tables: dict, cfg: Optional[Config] = None, mapping: Optional[
                     if not lenient:
                         continue
                     blk = 1
-                prob.courses[rid] = Course(rid, cell(row, "subject") or rid, cell(row, "group_id"),
-                                           cell(row, "teacher_id"), per, cell(row, "room_type") or "ทั่วไป", blk, n)
+                prob.courses[rid] = c_ = Course(rid, cell(row, "subject") or rid, cell(row, "group_id"),
+                                                cell(row, "teacher_id"), per, cell(row, "room_type") or "ทั่วไป", blk, n)
+                if cell(row, "fixed_time") and cell(row, "fixed_time") not in ("-", "–"):
+                    start, err = _fixed_start(cell(row, "fixed_time"), prob.config)
+                    if start is None:
+                        bad("bad_slot", fname, n, f"อ่านเวลาล็อกของวิชา {c_.subject} ({rid}) '{cell(row, 'fixed_time')}' ไม่ได้ ({err}) ข้ามการล็อก",
+                            "ใช้รูปแบบ พ.8;พ.9 หรือ วันพุธ 15.00-17.00")
+                    else:
+                        c_.pin = start
+                        pins.append(c_.subject)
+                if cell(row, "joint").strip().lower() in ("1", "y", "yes", "true", "t", "ใช่", "รวม", "เรียนรวม", "x", "✓"):
+                    c_.joint = "J:" + c_.subject
             elif table == "students":
                 prob.students[rid] = Student(rid, cell(row, "name") or rid, cell(row, "group_id"), n)
 
     _resolve_references(prob, tables, issues)
+    _read_extras(prob, issues, fname_of=lambda t: tables[t][0] if t in tables else "", teacher_extra=teacher_extra, pins=pins, advisor_text=advisor_text)
     return prob, issues, unmapped
 
 

@@ -107,3 +107,60 @@ def test_a_dropped_registered_subject_needs_a_confirmation():
     h = {"X-College": r.headers["x-college"]}
     g = c.post("/api/generate", headers=h, json={})
     assert g.status_code == 409 or g.json().get("needs_ack"), g.text    # asks first
+
+
+# ---- the teacher's own file (problem 68, flat Excel): locked time, joint class and teacher columns must be read
+P68 = os.path.join(os.path.dirname(__file__), "fixtures", "problem68.xlsx")
+
+
+def _p68():
+    with open(P68, "rb") as f:
+        return f.read()
+
+
+def test_problem68_columns_are_read():
+    prob, issues = auto_load([("problem68.xlsx", _p68())])
+    scouts = [c for c in prob.courses.values() if c.subject == "ลูกเสือ"]
+    assert len(scouts) == 3
+    assert all(c.pin == (2, 7) for c in scouts)                       # พ.8;พ.9 = Wednesday, first period 8 (index 7)
+    assert {c.joint for c in scouts} == {"J:ลูกเสือ"}                    # three groups, one locked time: one joint class
+    assert len({c.teacher_id for c in scouts}) == 3
+    assert prob.teachers["T1"].role == "หัวหน้าแผนก" and prob.teachers["T1"].dept == "คอมพิวเตอร์"
+    assert (prob.teachers["T1"].min_per_week, prob.teachers["T1"].max_per_week) == (18, 24)
+    kinds = {i.kind for i in issues if i.level == "info"}
+    assert {"fixed_time_read", "joint_inferred", "teacher_columns"} <= kinds
+    assert not [i for i in issues if i.level in ("fix", "error")]
+
+
+def test_problem68_scouts_meet_together_on_wednesday_afternoon():
+    c = _client()
+    r = _upload(c, [("problem68.xlsx", _p68())])
+    assert r.status_code == 200, r.text
+    h = {"X-College": r.headers["x-college"]}
+    g = c.post("/api/generate", headers=h, json={"method": "cpsat", "seed": 1, "time_limit": 25, "quality": "fast", "ack": True})
+    assert g.status_code == 200, g.text
+    for _ in range(150):
+        s = c.get(f"/api/jobs/{g.json()['job_id']}", headers=h).json()
+        if s["status"] != "running":
+            break
+        time.sleep(1)
+    assert s["status"] == "done", s
+    rep = c.get("/api/report", headers=h).json()
+    assert rep["verification"]["ok"] and rep["verification"]["conflicts"] == 0 and rep["verification"]["unplaced_courses"] == 0
+    items = {i["n"]: i for i in rep["rubric"]["items"]}
+    assert items[7]["status"] == "ok", items[7]                        # was violated: the locked time was ignored
+    assert items[1]["status"] != "na" and items[13]["status"] != "na"   # position and department are known now
+    mins = next(x for x in rep["verification"]["checks"] if x["key"] == "min_hours")
+    assert mins["ok"] and len(mins["unavoidable"]) == 3                 # the data makes 18 hours impossible for three teachers: said, not counted
+
+
+def test_a_locked_time_that_cannot_be_read_is_said_not_ignored():
+    import io
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(_p68()))
+    ws = wb["courses"]
+    ws["H12"] = "วันไหนสักวัน"                                          # the first scout row
+    buf = io.BytesIO()
+    wb.save(buf)
+    prob, issues = auto_load([("p.xlsx", buf.getvalue())])
+    assert any(i.kind == "bad_slot" and "ลูกเสือ" in i.message for i in issues)

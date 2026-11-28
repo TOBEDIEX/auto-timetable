@@ -132,9 +132,17 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
                 g = prob.groups.get(c.group_id)
                 if g is not None and c.teacher_id not in g.advisors:
                     bad_adv.append(f"วิชา {c.subject} ({g.name}) สอนโดย {prob.teachers[c.teacher_id].name} ซึ่งไม่ใช่ครูที่ปรึกษา")
+    unavoidable_min = []
     for t in prob.teachers.values():
         if t.min_per_week and t_week.get(t.id, 0) < t.min_per_week:
-            bad_min.append(f"ครู {t.name} สอน {t_week.get(t.id, 0)} คาบ/สัปดาห์ น้อยกว่าขั้นต่ำ {t.min_per_week}")
+            # even if this teacher taught EVERY period of every subject they may teach, the minimum would not be reached: the data makes it
+            # impossible for any timetable, so it is told but not counted as a violation the timetable could have avoided
+            reachable = sum(c.periods for c in prob.courses.values() if c.teacher_id == t.id or t.id in (c.candidates or ()))
+            line = f"ครู {t.name} สอน {t_week.get(t.id, 0)} คาบ/สัปดาห์ น้อยกว่าขั้นต่ำ {t.min_per_week}"
+            if reachable < t.min_per_week:
+                unavoidable_min.append(f"{line} (เลี่ยงไม่ได้: วิชาที่ครูสอนได้รวมกันมีแค่ {reachable} คาบ)")
+            else:
+                bad_min.append(line)
         if t.every_day and len(days_of.get(t.id, ())) < cfg.days:
             bad_every.append(f"ครู {t.name} สอน {len(days_of.get(t.id, ()))}/{cfg.days} วัน ต้องสอนทุกวัน")
     checks = [
@@ -146,7 +154,8 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         chk("max_day", "ครูสอนไม่เกินเพดานต่อวัน/สัปดาห์", over_day),
         chk("group_day", f"กลุ่มเรียนไม่เกิน {cfg.group_max_per_day} คาบต่อวัน", over_group) if cfg.group_max_per_day else None,
         chk("eligible", "ครูสอนเฉพาะวิชาที่มีสิทธิ์สอน", bad_teach) if any(c.candidates for c in prob.courses.values()) else None,
-        chk("min_hours", "ครูสอนไม่น้อยกว่าขั้นต่ำชั่วโมงที่กำหนด", bad_min) if any(t.min_per_week for t in prob.teachers.values()) else None,
+        {**chk("min_hours", "ครูสอนไม่น้อยกว่าขั้นต่ำชั่วโมงที่กำหนด" + (f" (ยกเว้น {len(unavoidable_min)} คนที่ข้อมูลทำให้เป็นไปไม่ได้)" if unavoidable_min else ""),
+               bad_min), "unavoidable": unavoidable_min[:50]} if any(t.min_per_week for t in prob.teachers.values()) else None,
         chk("every_day", "ครูที่ต้องสอนทุกวันมีคาบสอนครบทุกวัน", bad_every) if any(t.every_day for t in prob.teachers.values()) else None,
         chk("advisor", "วิชาที่ต้องสอนโดยครูที่ปรึกษาเป็นไปตามนั้น", bad_adv) if any(c.advisor_only for c in prob.courses.values()) else None,
         chk("joint", "วิชาเรียนรวมเรียนพร้อมกันทุกกลุ่ม", bad_joint) if any(c.joint for c in prob.courses.values()) else None,
