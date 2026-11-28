@@ -174,6 +174,14 @@ async function loadColleges() {
   const box = $("#cname"); if (cur && !box.value && !box.dataset.typed && !/^ไม่ระบุชื่อ/.test(cur.name)) box.value = cur.name;
   renderColleges(bound);
 }
+const AV = ["blue", "green", "cyan", "orange", "violet", "pink"];   // the circle colour of a college (kept for its name)
+function collegeAvatar(name) {
+  const core = String(name || "").replace(/^(?:วิทยาลัย|โรงเรียน|สถาบัน|QA-F?\s*\d*)\s*/i, "").replace(/^[^A-Za-zก-๙0-9]+/, "") || String(name || "ว");
+  const ch = (core.match(/[A-Za-z0-9ก-ฮ]/) || ["ว"])[0].toUpperCase();
+  let h = 0; for (const c of String(name || "")) h = (h * 31 + c.codePointAt(0)) % 997;
+  const k = AV[h % AV.length];
+  return `<span class="cav" aria-hidden="true" style="--c:var(--a-${k});--cb:var(--a-${k}-soft)">${esc(ch)}</span>`;
+}
 function renderColleges(bound) {
   $("#colcount").textContent = COLL.length ? `${COLL.length} แห่ง` : ""; $("#colempty").hidden = COLL.length > 0;
   $("#colleges").hidden = !COLL.length;
@@ -186,7 +194,7 @@ function renderColleges(bound) {
         <button type="button" data-add="${c.id}">เพิ่มข้อมูล</button><button type="button" data-rn="${c.id}">เปลี่ยนชื่อ</button>
         <a href="/api/colleges/${c.id}/files" download>ดาวน์โหลดไฟล์ต้นฉบับ</a><button type="button" class="dng" data-del="${c.id}">ลบ</button></div></details>` : "";
     return `<article class="ccard${on ? " active" : ""}" data-cid="${c.id}">
-      <div class="chead"><h3>${esc(c.name)}</h3>${menu}</div>
+      <div class="chead">${collegeAvatar(c.name)}<h3>${esc(c.name)}</h3>${menu}</div>
       <div class="cmeta">${status}${on ? '<span class="pill">เปิดอยู่</span>' : ""}</div>
       <p class="cstat">${s.groups ?? 0} กลุ่ม · ${s.courses ?? 0} วิชา · ${s.teachers ?? 0} ครู · ${s.rooms ?? 0} ห้อง</p>
       <div class="cact">${on ? `<a class="btn sm" href="#schedule">${s.has_schedule ? "เปิดตาราง" : "จัดตาราง"}</a>` : `<button class="btn primary sm" type="button" data-open="${c.id}">เปิด</button>`}<small>${esc(thDate(c.updated))}</small></div></article>`;

@@ -718,3 +718,54 @@ body[data-page=overview] #collegebar{display:none}
 #loadmodal .rungrid{margin:14px 0 10px;max-width:420px;margin-left:auto;margin-right:auto}
 @media (max-width:640px){.rungrid .hc{height:14px}}
 .chatlog:empty ~ #ai_reset{display:none}
+
+/* ---- สีสันเพิ่ม (ยังอยู่ในธีมฟ้า): ชุดสีเสริมที่ใช้กับไอคอน ตัวเลข และแถบหัวข้อ ไม่ใช้เป็นพื้นกว้าง ---- */
+:root{
+  --a-blue:#0877d4;--a-blue-soft:#ddeefd;--a-green:#14804a;--a-green-soft:#dcf5e7;--a-cyan:#0e7c9b;--a-cyan-soft:#d9f1f7;
+  --a-orange:#c2570c;--a-orange-soft:#ffe9d6;--a-violet:#6d3fd9;--a-violet-soft:#ebe4ff;--a-pink:#c0307a;--a-pink-soft:#fde0ee;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --a-blue:#3aa0f5;--a-blue-soft:#12304d;--a-green:#5fd08f;--a-green-soft:#14392a;--a-cyan:#4dd0e8;--a-cyan-soft:#0f3540;
+  --a-orange:#ffa552;--a-orange-soft:#42280f;--a-violet:#a58bff;--a-violet-soft:#2b2252;--a-pink:#ff7ab8;--a-pink-soft:#44182f}}
+:root[data-theme="dark"]{
+  --a-blue:#3aa0f5;--a-blue-soft:#12304d;--a-green:#5fd08f;--a-green-soft:#14392a;--a-cyan:#4dd0e8;--a-cyan-soft:#0f3540;
+  --a-orange:#ffa552;--a-orange-soft:#42280f;--a-violet:#a58bff;--a-violet-soft:#2b2252;--a-pink:#ff7ab8;--a-pink-soft:#44182f}
+
+/* พื้นหลังหน้า: ฟ้าอ่อนจางๆ ด้านบน แล้วกลืนเป็นสีพื้น */
+body{background:linear-gradient(180deg,#e6f1fd 0,var(--mist) 340px) no-repeat,var(--mist)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) body{background:var(--mist)}}
+:root[data-theme="dark"] body{background:var(--mist)}
+
+/* แถบสีบางๆ ใต้แถบเมนู (ฟ้า เขียว ส้ม เหมือนวงกลมไอคอนของแอปทะเบียน) */
+.bar{position:sticky}
+.bar::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;background:linear-gradient(90deg,var(--a-blue) 0 38%,var(--a-green) 38% 70%,var(--a-orange) 70%);opacity:.85}
+
+/* ขั้นตอน 6 ขั้น: แต่ละขั้นมีสีของตัวเอง */
+.stepper li[data-n="1"]{--sc:var(--a-blue);--scb:var(--a-blue-soft)}
+.stepper li[data-n="2"]{--sc:var(--a-green);--scb:var(--a-green-soft)}
+.stepper li[data-n="3"]{--sc:var(--a-cyan);--scb:var(--a-cyan-soft)}
+.stepper li[data-n="4"]{--sc:var(--a-orange);--scb:var(--a-orange-soft)}
+.stepper li[data-n="5"]{--sc:var(--a-violet);--scb:var(--a-violet-soft)}
+.stepper li[data-n="6"]{--sc:var(--a-pink);--scb:var(--a-pink-soft)}
+.stepper li i{background:var(--scb,var(--mist));color:var(--sc,var(--ink2))}
+.stepper li:not(.locked):not(.on):hover{border-color:var(--sc,var(--brand));background:var(--scb,var(--brand-soft))}
+.stepper li.on{border-color:var(--sc,var(--brand));background:var(--scb,var(--brand-soft));color:var(--ink)}
+.stepper li.on i{background:var(--sc,var(--brand));color:#fff}
+.stepper li.done i{background:var(--ok);color:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .stepper li.on i{color:#04203a}}
+:root[data-theme="dark"] .stepper li.on i{color:#04203a}
+
+/* หน้าตรวจ/รวมไฟล์/เงื่อนไข: แถบสีบนหัวการ์ดตามขั้น */
+.panel.step{border-top:4px solid var(--stepc,var(--brand))}
+#sec-prep-check{--stepc:var(--a-green)}#sec-prep-merge{--stepc:var(--a-cyan)}#sec-settings{--stepc:var(--a-orange)}
+
+/* หน้าแรก: ตัวเลขสรุปมีสี การ์ดวิทยาลัยมีวงกลมตัวอักษร ปุ่มตัวอย่างคนละสี */
+.cur-nums div:nth-child(1) dd{color:var(--a-blue)}.cur-nums div:nth-child(2) dd{color:var(--a-green)}
+.cur-nums div:nth-child(3) dd{color:var(--a-orange)}.cur-nums div:nth-child(4) dd{color:var(--a-violet)}
+.cav{flex:none;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font:700 20px/1 var(--display);background:var(--cb);color:var(--c)}
+.chead{align-items:center}.chead h3{flex:1;min-width:0}
+.import .chip[data-sample="small"]{background:var(--a-green-soft);color:var(--a-green);border-color:var(--a-green)}
+.import .chip[data-sample="medium"]{background:var(--a-orange-soft);color:var(--a-orange);border-color:var(--a-orange)}
+.import .chip[data-sample="large"]{background:var(--a-violet-soft);color:var(--a-violet);border-color:var(--a-violet)}
+.import .chip{font-weight:600}
+.drop svg{color:var(--a-blue)}
