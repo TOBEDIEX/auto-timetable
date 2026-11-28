@@ -184,7 +184,8 @@ def assign_teachers(prob: Problem, seed: int = 0, time_limit: float = 20.0, dete
     m.minimize(100000 * sum(over_terms) + 20000 * sum(under_terms) + 400 * sum(change_terms) + peak_w * peak + sum(util_vars) + sum(wish_terms))
 
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = max(3.0, float(time_limit))
+    # the time follows the size: a balanced load is wanted, not a proof, and the user waits for this while the files load
+    solver.parameters.max_time_in_seconds = max(2.0, min(float(time_limit), 1.5 + 0.02 * len(free)))
     solver.parameters.relative_gap_limit = 0.05  # an even-enough load is good enough; do not burn the whole budget
     solver.parameters.random_seed = int(seed)
     solver.parameters.num_workers = 1 if deterministic else 4

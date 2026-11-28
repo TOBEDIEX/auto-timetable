@@ -212,6 +212,9 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
         "compare": "วิธีทำ: ลองจัดทั้ง 3 วิธี แล้วเทียบผลให้ดู ใช้ผลของวิธีที่แม่นที่สุดเป็นตารางหลัก",
     }.get(method, ""))
 
+    # the limit the user set is for the whole run: what choosing teachers and reading the data took is taken from it
+    time_limit = max(3.0, float(time_limit) - (time.time() - t0))
+
     # ---- live narration: the solver reports what it is doing, a heartbeat keeps the page talking while nothing new happens
     phase = {"now": "place", "last": time.time()}
 

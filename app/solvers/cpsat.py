@@ -101,11 +101,11 @@ class _Progress(cp_model.CpSolverSolutionCallback):
 
 
 def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int = 0, busy0: Optional[set] = None,
-                 prefer: Optional[dict] = None, kept_times: Optional[dict] = None, cancel=None):
+                 prefer: Optional[dict] = None, kept_times: Optional[dict] = None, cancel=None, budget: float = 10.0):
     """Rooms for every timed block. A joint class (one session for several groups) gets ONE room big enough for all of
     its groups together, shared by every group of the session."""
     if not any(prob.courses[u.course_id].joint for u, _d, _s in timed):
-        return _assign_rooms(prob, timed, workers, seed, busy0, prefer, kept_times, cancel)
+        return _assign_rooms(prob, timed, workers, seed, busy0, prefer, kept_times, cancel, budget)
     first: dict = {}
     follower: dict = {}
     keep = []
@@ -119,7 +119,7 @@ def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int 
                 continue
             first[key] = u.uid
         keep.append(t)
-    assign, failed = _assign_rooms(prob, keep, workers, seed, busy0, prefer, kept_times, cancel)
+    assign, failed = _assign_rooms(prob, keep, workers, seed, busy0, prefer, kept_times, cancel, budget)
     for uid, ref in follower.items():
         if ref in assign:
             assign[uid] = assign[ref]
@@ -129,7 +129,7 @@ def assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int 
 
 
 def _assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int = 0, busy0: Optional[set] = None,
-                  prefer: Optional[dict] = None, kept_times: Optional[dict] = None, cancel=None):
+                  prefer: Optional[dict] = None, kept_times: Optional[dict] = None, cancel=None, budget: float = 10.0):
     """timed: [(unit, day, start)] -> ({uid: room_id}, [uids that got no room]).
     prefer: {(course_id, index): room_id} tried first, so a re-run keeps rooms where it can.
     kept_times: {(course_id, index): (day, start)} earlier times; blocks still at their old time are served first, so
@@ -145,27 +145,39 @@ def _assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int
         want = (prefer or {}).get((u.course_id, u.index))
         if want and any(r.id == want for r in rooms_of[u.uid]):
             rooms_of[u.uid] = sorted(rooms_of[u.uid], key=lambda r: r.id != want)  # stable: preferred room first
-    busy: set = set(busy0 or ())
-    assign: dict[int, str] = {}
-    failed = []
     anchored = lambda t: bool(kept_times) and kept_times.get((t[0].course_id, t[0].index)) == (t[1], t[2])
+
+    def best_fit(order):
+        busy: set = set(busy0 or ())
+        assign: dict[int, str] = {}
+        failed = []
+        day_rooms: dict = defaultdict(set)  # (group, day) -> rooms already used: a group prefers to stay in one room
+        for u, d, s in order:
+            slots = [(d, s + i) for i in range(u.length)]
+            gid = prob.courses[u.course_id].group_id
+            mine = day_rooms[(gid, d)]
+            want = (prefer or {}).get((u.course_id, u.index))
+            cands = sorted(rooms_of[u.uid], key=lambda r: (r.id != want, r.id not in mine))  # stable sort
+            for r in cands:
+                if all((r.id, *x) not in busy for x in slots):
+                    for x in slots:
+                        busy.add((r.id, *x))
+                    assign[u.uid] = r.id
+                    mine.add(r.id)
+                    break
+            else:
+                failed.append(u.uid)
+        return assign, failed
+
     order = sorted(timed, key=lambda t: (not anchored(t), -prob.joint_size(prob.courses[t[0].course_id]), -t[0].length, t[0].uid))
-    day_rooms: dict = defaultdict(set)  # (group, day) -> rooms already used: a group prefers to stay in one room
-    for u, d, s in order:
-        slots = [(d, s + i) for i in range(u.length)]
-        gid = prob.courses[u.course_id].group_id
-        mine = day_rooms[(gid, d)]
-        want = (prefer or {}).get((u.course_id, u.index))
-        cands = sorted(rooms_of[u.uid], key=lambda r: (r.id != want, r.id not in mine))  # stable sort
-        for r in cands:
-            if all((r.id, *x) not in busy for x in slots):
-                for x in slots:
-                    busy.add((r.id, *x))
-                assign[u.uid] = r.id
-                mine.add(r.id)
-                break
-        else:
-            failed.append(u.uid)
+    assign, failed = best_fit(order)
+    if failed:
+        # the same rooms in the order of the clock: with rooms that fit everybody this never needs more rooms than the busiest moment
+        # has blocks, so it places what the other order could not (rooms are tried for the biggest groups first within a moment)
+        sweep = sorted(timed, key=lambda t: (not anchored(t), t[1], t[2], -prob.joint_size(prob.courses[t[0].course_id]), -t[0].length, t[0].uid))
+        a2, f2 = best_fit(sweep)
+        if len(f2) < len(failed):
+            assign, failed = a2, f2
     if not failed or (cancel is not None and cancel.is_set()):
         return assign, failed       # (cancelled: the exact search is skipped, the best-fit answer is kept)
 
@@ -193,10 +205,10 @@ def _assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int
     wants = {(uid, (prefer or {}).get((by_uid[uid][0].course_id, by_uid[uid][0].index))) for uid in by_uid}
     m.maximize(1000 * sum(y.values()) + sum(y[(uid, rid)] for uid, rid in wants if rid and (uid, rid) in y))
     sv = cp_model.CpSolver()
-    sv.parameters.max_time_in_seconds = 10
+    sv.parameters.max_time_in_seconds = max(1.0, min(10.0, float(budget)))   # inside what is left of the user's time limit
     sv.parameters.num_workers = workers
     sv.parameters.random_seed = seed
-    best_fit = (assign, failed)
+    fallback = (assign, failed)
     stop = threading.Event()
     if cancel is not None:
         def _watch():
@@ -209,8 +221,8 @@ def _assign_rooms(prob: Problem, timed: list[tuple], workers: int = 4, seed: int
         st = sv.solve(m)
     finally:
         stop.set()
-    if cancel is not None and cancel.is_set() and st not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        return best_fit
+    if st not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return fallback             # no exact answer in time (or cancelled): the best-fit rooms stay, they are valid
     assign, failed = {}, []
     if st in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         for uid in by_uid:
@@ -512,9 +524,12 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     # Phase A: place everything (no soft terms, small model)
     from . import dense as _dn
     use_dense = bool(dense) and not keep and not freeze and bool(_dn.free_courses(prob))
-    limit = float(time_limit)
+    # what comes after the search (rooms for every block, the checks) takes a few seconds on a big timetable: the limit counts all of it
+    post = min(8.0, 2.0 + 0.04 * float(time_limit)) if len(units) > 300 else 0.0
+    limit = float(time_limit) - post
     cancelled = lambda: cancel is not None and cancel.is_set()
     dres = None
+    dense_final = None
     proved = {"no": False}
 
     def dense_try(budget: float, why: str):
@@ -529,7 +544,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
         return None
 
     if use_dense and _dn.room_pressure(prob) >= DENSE_FIRST_AT:   # nearly every room-period is needed: the fixed blocks cannot fit
-        dres = dense_try(0.5 * limit, "tight")
+        dres = dense_try((0.7 if _dn.room_pressure(prob) >= 0.95 else 0.5) * limit, "tight")   # the tighter, the longer it needs
 
     def classic_a(budget, hint_vals=None):
         A = _build(prob, units, opts, w, False, fixed, keep, freeze)
@@ -569,29 +584,26 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
         units = dres.units
         opts = build_options(prob, units)
         hint2 = [Placement(u.course_id, u.index, d, s_, u.length, "") for u, d, s_ in dres.timed]
-        A = _build(prob, units, opts, w, False, fixed, keep, freeze)
-        for key, val in _hint_from_placements(units, opts, hint2).items():
-            if key in A.x:
-                A.m.add_hint(A.x[key], val)
-        solverA, stA = _run(A, max(3.0, min(20.0, limit - (time.time() - started))), seed, workers, cancel, t0, progress, "A")
-        a_vals, a_len = None, 0
-        if stA in ok:
-            a_vals = {k: solverA.value(v) for k, v in A.x.items()}
-            a_len = int(round(solverA.value(A.placed_len))) if A.total_len else 0
-    notes.append(f"A={solverA.status_name(stA)} {a_len}/{A.total_len} ({time.time() - started:.1f}s)")
-    _say("phaseA_done", placed=a_len, total=A.total_len, seconds=round(time.time() - started, 1))
+        # the complete answer of the dense model IS phase A: it is not solved again with the ordinary model (that could only lose
+        # periods); the soft polish below starts from it and the dense answer stays when the polish finds nothing better
+        dense_final = list(dres.timed)
+        a_total = a_len = sum(u.length for u in units)
+        a_vals = dict(_hint_from_placements(units, opts, hint2))
+        A, solverA, stA = None, None, cp_model.FEASIBLE
+    else:
+        a_total = A.total_len
+    notes.append(f"A={'DENSE' if dense_final is not None else solverA.status_name(stA)} {a_len}/{a_total} ({time.time() - started:.1f}s)")
+    _say("phaseA_done", placed=a_len, total=a_total, seconds=round(time.time() - started, 1))
 
-    chosen, status_name, soft_ok = None, solverA.status_name(stA), False
-    # what comes after the search (rooms for every block, the checks) takes a few seconds on a big timetable: the limit counts all of it
-    post = min(8.0, 2.0 + 0.04 * limit) if len(units) > 300 else 0.0
-    run_b = stA in ok and not (cancel is not None and cancel.is_set()) and time.time() - started < float(time_limit) - 2 - post
+    chosen, status_name, soft_ok = None, ("PLACED_NO_SOFT_OPT" if dense_final is not None else solverA.status_name(stA)), False
+    run_b = stA in ok and not (cancel is not None and cancel.is_set()) and time.time() - started < limit - 2
     if run_b:
         B = _build(prob, units, opts, w, True, fixed, keep, freeze)
         B.m.add(B.placed_len >= a_len)
         for key, val in (a_vals or {}).items():
             B.m.add_hint(B.x[key], val)
-        remaining = float(time_limit) - post - (time.time() - started)
-        if quick and a_len == A.total_len:
+        remaining = limit - (time.time() - started)
+        if quick and a_len == a_total:
             # everything is placed already: polishing the soft terms gets a budget proportional to the
             # time it took to place, instead of burning the whole limit
             remaining = min(remaining, max(B_MIN_SECONDS, B_FACTOR * (time.time() - started)))
@@ -600,6 +612,8 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
         notes.append(f"B={solverB.status_name(stB)} ({time.time() - started:.1f}s)")
         if stB in ok:
             chosen, status_name, soft_ok = (solverB, B), solverB.status_name(stB), True
+    if chosen is None and dense_final is not None:
+        return dense_final, unplaced, notes, status_name, None
     if chosen is None and stA in ok:
         chosen = (solverA, A)
         if stA == cp_model.OPTIMAL and run_b:
@@ -844,7 +858,8 @@ def solve_cpsat(prob: Problem, seed: int = 0, time_limit: float = 30.0, weights:
         notes += [f"[{bi + 1}/{len(groups)}] " + n for n in nts] if batched else nts
         if timed:
             _say("rooms", n=len(timed))
-            assign, failed = assign_rooms(prob, timed, workers, seed, busy0=fixed.r_busy, prefer=prefer_room, kept_times=keep_map, cancel=cancel)
+            assign, failed = assign_rooms(prob, timed, workers, seed, busy0=fixed.r_busy, prefer=prefer_room, kept_times=keep_map, cancel=cancel,
+                                        budget=float(time_limit) - (time.time() - t0))
             unp = list(unp) + failed
             if failed:
                 notes.append(f"จัดห้องไม่ได้ {len(failed)} บล็อก")
