@@ -16,7 +16,7 @@ function fixExportLinks() {   // a link is not an api() call, so it carries the 
   const id = collegeId();
   $$('#exportmenu a[href^="/api/export"]').forEach((a) => { const u = new URL(a.getAttribute("href"), location.origin); u.searchParams.delete("college"); if (id) u.searchParams.set("college", id); a.setAttribute("href", u.pathname + u.search); });
 }
-const UNBOUND_OK = /^\/api\/(login|logout|loginhint|me|colleges|rules|template)/;   // calls that are not about one college's data
+const UNBOUND_OK = /^\/api\/(login|logout|loginhint|me|colleges|rules|template|guide)/;   // calls that are not about one college's data
 function forgetCollege() { setCollege(""); try { document.cookie = "tt_college=; Path=/; Max-Age=0"; } catch { /* ignore */ } }
 async function api(path, opts = {}) {
   const o = { credentials: "same-origin", ...opts };
