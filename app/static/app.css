@@ -769,3 +769,34 @@ body{background:linear-gradient(180deg,#e6f1fd 0,var(--mist) 340px) no-repeat,va
 .import .chip[data-sample="large"]{background:var(--a-violet-soft);color:var(--a-violet);border-color:var(--a-violet)}
 .import .chip{font-weight:600}
 .drop svg{color:var(--a-blue)}
+
+
+/* ---------- redesign pass: the timetable is the hero (less chrome above it), calm warnings, a useful empty home ---------- */
+.warnbar{background:var(--gold-soft);color:var(--gold-ink);border-bottom:1px solid var(--gold);padding:6px 16px;font:500 14.5px var(--body);display:flex;gap:12px;justify-content:center;align-items:center;flex-wrap:wrap}
+.warnbar .warnx{all:unset;cursor:pointer;font:600 14px var(--body);padding:6px 12px;min-height:32px;border-radius:999px;border:1px solid currentColor;box-sizing:border-box}
+.warnbar .warnx:hover{background:var(--gold);color:#fff}.warnbar .warnx:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .warnbar{color:var(--gold-ink)}}
+:root[data-theme="dark"] .warnbar{color:var(--gold-ink)}
+.collegebar{padding-top:4px;padding-bottom:4px;font-size:14.5px}
+body:not([data-page=overview]) .stepper{margin-bottom:12px}
+body:not([data-page=overview]) .stepper li{font-size:15px}
+body:not([data-page=overview]) .stepper li button{padding:5px 10px}
+body:not([data-page=overview]) .stepper li i{width:26px;height:26px;font-size:14px}
+.sum{gap:10px;margin-bottom:12px}
+.sumi{padding:8px 18px 8px 10px;gap:10px;border-radius:var(--r-md)}
+.sumi i{width:30px;height:30px;font-size:16px}
+.sumi b{font-size:16.5px}.sumi span{font-size:13.5px}
+.subnav{margin-bottom:12px}.subnav button{padding:9px 18px;font-size:17px}
+.starthow{display:none}
+.homegrid.solo{grid-template-columns:minmax(300px,5fr) minmax(0,6fr);gap:28px}
+.homegrid.solo .colleges{display:none}
+.homegrid.solo .starthow{display:block;border:1px solid var(--line);border-radius:var(--r-md);padding:22px 26px;background:var(--paper)}
+.starthow h2{margin:0 0 14px}
+.starthow ol{list-style:none;margin:0 0 14px;padding:0;counter-reset:how;display:grid;grid-template-columns:minmax(0,1fr);grid-auto-flow:row;gap:16px;max-width:none}
+.starthow li{counter-increment:how;display:grid;grid-template-columns:36px 1fr;column-gap:14px;align-items:start}
+.starthow li::before{content:counter(how);grid-row:1 / span 2;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font:700 17px var(--display);background:var(--brand-soft);color:var(--brand-ink)}
+.starthow li:nth-child(2)::before{background:var(--a-green-soft);color:var(--a-green)}.starthow li:nth-child(3)::before{background:var(--a-orange-soft);color:var(--a-orange)}.starthow li:nth-child(4)::before{background:var(--a-violet-soft);color:var(--a-violet)}
+.starthow li b{font:600 18px/1.35 var(--display)}.starthow li span{color:var(--ink2);font-size:15.5px;line-height:1.45}
+@media (max-width:900px){.homegrid.solo{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:640px){.stepper li button{min-height:44px}.stepper li{flex-basis:44px}}
+@media (max-width:640px){.sum{flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:4px}.sumi{flex:0 0 auto;scroll-snap-align:start;max-width:84vw}}

@@ -129,7 +129,13 @@ async function boot() {
   $("#whorole").textContent = { admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" }[me.role] || me.role;
   $$(".admin-only").forEach((e) => { e.hidden = me.role !== "admin"; });
   $("#gatebar").hidden = !(me.role === "admin" && window._gate && window._gate.stop);   // the red bar only exists while the data is stopped
-  if (me.insecure && me.insecure.length) { const w = $("#warnbar"); w.textContent = "ยังใช้รหัสผ่านเริ่มต้น ตั้งค่าใหม่ก่อนเปิดให้คนอื่นใช้ (ดู DEPLOY.md)"; w.title = "ยังเป็นค่าเริ่มต้น: " + me.insecure.join(", "); w.hidden = false; }
+  if (me.insecure && me.insecure.length && !sessionStorage.getItem("tt_warn_off")) {
+    const w = $("#warnbar"); w.textContent = "";
+    const msg = document.createElement("span"); msg.textContent = "ยังใช้รหัสผ่านเริ่มต้น ตั้งค่าใหม่ก่อนเปิดให้คนอื่นใช้ (ดู DEPLOY.md)";
+    const x = document.createElement("button"); x.type = "button"; x.className = "warnx"; x.textContent = "ปิด"; x.setAttribute("aria-label", "ปิดข้อความเตือนนี้ในแท็บนี้");
+    x.onclick = () => { w.hidden = true; try { sessionStorage.setItem("tt_warn_off", "1"); } catch (e) {} };
+    w.append(msg, x); w.title = "ยังเป็นค่าเริ่มต้น: " + me.insecure.join(", "); w.hidden = false;
+  }
   adoptCookie();
   loadRules(); if (collegeId()) { loadLlm(); loadConditions(); }
   route();
