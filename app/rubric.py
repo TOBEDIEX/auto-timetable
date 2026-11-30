@@ -14,6 +14,7 @@ import statistics
 from collections import defaultdict
 
 from .model import DAY_NAMES, Placement, Problem
+from .solvers.common import is_lunch_straddle
 
 SHEET = {
     1: "ครูตำแหน่งหัวหน้า ต้องมีชั่วโมงสอน 18 – 24 ชั่วโมงต่อสัปดาห์",
@@ -160,9 +161,12 @@ def evaluate(prob: Problem, placements: list[Placement], verification: dict, met
         return best
     maxrun = longest_run(set(range(cfg.periods)))
     maxrun_early = longest_run(set(before)) or maxrun
-    split_bad, split_nec, split_for_late = [], 0, 0
+    split_bad, split_nec, split_for_late, n_join = [], 0, 0, 0
     for c in prob.courses.values():
         ps = by_course.get(c.id, [])
+        if cfg.lunch_join and len(ps) == 2 and is_lunch_straddle(cfg, [(p.day, p.start, p.length) for p in ps]):
+            n_join += 1   # the end of the morning + the start of the afternoon of ONE day: the lesson is whole, only lunch is between
+            continue
         need = math.ceil(c.periods / maxrun) if maxrun else 1
         need_early = math.ceil(c.periods / maxrun_early) if maxrun_early else 1
         same_day = len({p.day for p in ps}) < len(ps)
@@ -184,6 +188,8 @@ def evaluate(prob: Problem, placements: list[Placement], verification: dict, met
                        f"ไม่มีวิชาไหนฉีกคาบโดยไม่จำเป็น (วิชาที่แบ่งหลายวัน {split_nec} วิชา เพราะยาวเกินช่วงต่อเนื่องสูงสุด {maxrun} คาบ หรือถูกจัดไว้คนละวัน)"
                        + (f" · {split_for_late} วิชาแบ่งเพราะช่วงต่อเนื่องที่เลิกก่อน 17:00 ยาวสุด {maxrun_early} คาบ (ถ้าไม่แบ่งจะเรียนเลย 17:00 ซึ่งขัดข้อ 9)" if split_for_late else ""),
                        "อ่านว่า คาบของวิชาเดียวกันในวันเดียวกันต้องติดกัน และไม่แบ่งเกินความจำเป็น"))
+    if n_join:
+        items[-1]["detail"] += f" · {n_join} วิชาเรียนวันเดียวกันต่อกันคร่อมพักเที่ยง (ท้ายเช้า + ต้นบ่าย) นับเป็นช่วงเดียวที่มีพักเที่ยงคั่น ไม่นับเป็นฉีกคาบ"
     if same_note:
         items[-1]["detail"] += same_note
 

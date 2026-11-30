@@ -116,6 +116,7 @@
         <input id="sd_cap" type="number" min="1" placeholder="เช่น 8" aria-label="จำนวนคาบสูงสุดต่อวัน"></div>
       <div class="sdrow"><label for="sd_block_mode"><b>จำนวนคาบติดกันสูงสุดของหนึ่งช่วงเรียน</b></label><select id="sd_block_mode"><option value="default">ใช้ค่ามาตรฐาน</option><option value="custom">กำหนดเอง</option></select>
         <input id="sd_block" type="number" min="1" placeholder="เช่น 3" aria-label="จำนวนคาบติดกันสูงสุด"></div>
+      <div class="sdrow"><label for="sd_lunch"><b>วิชาที่ยาวกว่าช่วงเช้า ให้เรียนวันเดียวกันคร่อมพักเที่ยง</b><br><small>เช่น 5 คาบ = คาบ 1–4 ช่วงเช้า + คาบแรกหลังพักเที่ยง ไม่แยกไปคนละวัน</small></label><select id="sd_lunch"><option value="default">เปิด (ระบบเลือกให้)</option><option value="off">ปิด (แยกเป็นคนละวันได้)</option></select></div>
       <div class="sdrow"><label for="sd_split"><b>แบ่งวิชาเป็นช่วงเช้า/บ่ายในวันเดียวกัน</b></label><select id="sd_split"><option value="default">ปิด (ตามใบคะแนนข้อ 11)</option><option value="on">เปิด (แบ่งเช้า/บ่ายได้)</option></select></div>
       <p class="muted" id="sd_note" style="margin:8px 0 0"></p>
       <div class="row" style="margin-top:14px"><button class="btn primary" type="button" id="sd_save">บันทึกและอ่านไฟล์ใหม่</button><button class="btn" type="button" id="sd_close">ยกเลิก</button></div>
@@ -509,7 +510,7 @@
         <p>ลากไฟล์ทั้ง 7 มาพร้อมกัน: <span class="mono">teacher.csv, room.csv, student_group.csv, subject.csv, teach.csv, timeslot.csv, register.csv</span> ระบบรู้จากหัวคอลัมน์ ไม่ขึ้นกับชื่อไฟล์ ถ้าอ่านได้จะมีปุ่ม <b>output.csv (รูปแบบกรรมการ)</b> ที่หน้าจัดตารางเรียน</p>
         <ul>
           <li>จำนวนคาบของวิชา = theory + practice · ครูถูกเลือกจาก teach.csv เท่านั้น · คาบ 5 ของทุกวันเป็นคาบพัก · กลุ่มเรียนไม่เกิน 10 คาบ/วัน · ห้อง/ครูไม่ซ้อนกัน</li>
-          <li>ไฟล์ห้องไม่มีความจุและประเภท จึงใช้ได้ทุกห้องกับทุกวิชา · ข้อมูลไม่บอกว่าต้องเรียนติดกันกี่คาบ ระบบแบ่งวิชาเป็นบล็อกไม่เกิน 4 คาบ (5 คาบ = 4+1)</li>
+          <li>ไฟล์ห้องไม่มีความจุและประเภท จึงใช้ได้ทุกห้องกับทุกวิชา · ข้อมูลไม่บอกว่าต้องเรียนติดกันกี่คาบ ระบบแบ่งวิชาเป็นบล็อกไม่เกิน 4 คาบ (5 คาบ = 4+1 วันเดียวกัน ท้ายเช้า + คาบแรกหลังพักเที่ยง)</li>
           <li>วิชาที่ไม่มีครูใน teach.csv จะจัดไม่ได้ ระบบรายงานให้ ไม่ยกให้ครูที่ไม่มีสิทธิ์สอน</li>
         </ul>
         <h3 class="sub" style="margin-top:14px">แบบที่ 1: Excel หลายชีตเชื่อมกันด้วยรหัส (แบบฐานข้อมูลวิทยาลัย)</h3>

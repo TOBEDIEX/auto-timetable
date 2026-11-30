@@ -37,6 +37,7 @@ SETTINGS_NAME = re.compile(r"^(?:config|configs|setting|settings|ตั้งค
 _K_BREAK = ("break_after", "break_periods", "break", "lunch", "พัก", "คาบพัก", "พักเที่ยง")
 _K_GROUP_MAX = ("group_max_per_day", "max_periods_per_day", "เพดานคาบต่อวัน", "คาบสูงสุดต่อวัน", "กลุ่มเรียนสูงสุดต่อวัน", "คาบต่อวันสูงสุด")
 _K_SPLIT = ("allow_split_same_day", "split_same_day", "แบ่งวิชาในวันเดียวกัน", "แบ่งวิชาเช้าบ่ายวันเดียวกัน")
+_K_LUNCH = ("lunch_join", "join_lunch", "ต่อวิชาข้ามพักเที่ยง", "แบ่งคาบคร่อมพักเที่ยง", "คร่อมพักเที่ยง")
 _K_BLOCK = ("max_block", "block", "คาบติดกันสูงสุด", "เรียนติดกันสูงสุด", "คาบติดกัน")
 _K_TEACHER_DAY = ("teacher_max_per_day", "ครูสอนสูงสุดต่อวัน", "ชั่วโมงครูสูงสุดต่อวัน")
 _NONE = ("none", "no", "ไม่จำกัด", "ไม่มี", "-", "unlimited")
@@ -309,9 +310,12 @@ def _resolve_settings(files, cfg, rows, h, slots, fn, note) -> None:
     raw_split = _pick(kv, _K_SPLIT)
     cfg.split_same_day = raw_split is not None and raw_split.strip().lower() in ("1", "true", "yes", "y", "ใช่", "เปิด", "อนุญาต")
     split_where = f"ไฟล์ตั้งค่า {kv_name}" if raw_split is not None else "นโยบายของระบบ"
+    raw_join = _pick(kv, _K_LUNCH)   # default ON: a subject too long for the morning meets on ONE day, around lunch, not on two days
+    cfg.lunch_join = raw_join is None or raw_join.strip().lower() not in ("0", "false", "no", "n", "ไม่", "ปิด", "ไม่ใช่", "off")
+    join_where = f"ไฟล์ตั้งค่า {kv_name}" if raw_join is not None else "นโยบายของระบบ"
     if cfg.split_same_day:
         note("split_same_day", "เปิดให้แบ่งวิชาเป็นช่วงเช้า/บ่ายในวันเดียวกันได้ (ตามไฟล์ตั้งค่า) ใบคะแนนข้อ 11 จะไม่นับเป็นฉีกคาบ", kv_name)
-    cfg.sources = {"break": where, "cap": cap_where, "block": blk_where, "split": split_where}
+    cfg.sources = {"break": where, "cap": cap_where, "block": blk_where, "split": split_where, "lunch": join_where}
     return blk_where
 
 
@@ -592,7 +596,8 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
         note("block_invalid", (f"คาบติดกันที่ไม่ใช่จำนวนเต็มบวก {len(bad_blk)} วิชา ({'; '.join(bad_blk[:3])}) ใช้นโยบายของระบบแทน " if bad_blk else "")
              + (f"วิชา {', '.join(too_long[:3])} ขอติดกันยาวกว่าช่วงต่อเนื่องที่ยาวที่สุด ({longest} คาบ) จึงแบ่งเป็นช่วงสั้นลง" if too_long else ""), fn, "fix")
     note("block", f"ความยาวช่วงเรียน: " + (f"อ่านจากคอลัมน์ในไฟล์ {len(subj_blk)} วิชา · ที่เหลือ " if subj_blk else "") +
-         f"ติดกันครั้งละไม่เกิน {cfg.max_block} คาบ (เช่น {cfg.max_block + 1} คาบ เป็น {cfg.max_block} + 1) · ที่มา: {blk_where}"
+         f"ติดกันครั้งละไม่เกิน {cfg.max_block} คาบ (เช่น {cfg.max_block + 1} คาบ เป็น {cfg.max_block} + 1"
+         + (" ในวันเดียวกัน ท้ายเช้า + ต้นบ่าย คร่อมพักเที่ยง" if cfg.lunch_join else "") + f") · ที่มา: {blk_where}"
          + (" (ใส่ไฟล์ตั้งค่า หรือคอลัมน์ “คาบติดกัน” ใน subject.csv เพื่อกำหนดเอง)" if blk_where == "นโยบายของระบบ" and not subj_blk else ""), fn)
     if no_teacher:
         note("subject_no_teacher", f"{len(no_teacher)} วิชาไม่มีครูใน teach.csv: จัดไม่ได้ (ห้ามให้ครูนอกรายการสอน) "

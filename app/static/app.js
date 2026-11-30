@@ -326,7 +326,7 @@ const FIX_PLAIN = {
   joint_inferred: ["read", "วิชาที่ล็อกเวลาเดียวกันหลายกลุ่ม ระบบจัดเป็นวิชาเรียนรวม (เวลาเดียวกัน ห้องเดียวกัน ครูต่างคนกัน)"],
   advisors_read: ["read", "อ่านครูที่ปรึกษาของกลุ่มเรียนแล้ว"],
   teacher_assigned: ["read", "เลือกครูให้แต่ละวิชาจากรายชื่อครูที่สอนวิชานั้นได้แล้ว"],
-  block_assumed: ["guess", "ไฟล์ไม่ได้บอกว่าวิชาไหนต้องเรียนติดกันกี่คาบ ระบบจึงให้เรียนติดกันครั้งละไม่เกิน 4 คาบ (เช่น 5 คาบ จะเป็น 4 + 1)"],
+  block_assumed: ["guess", "ไฟล์ไม่ได้บอกว่าวิชาไหนต้องเรียนติดกันกี่คาบ ระบบจึงให้เรียนติดกันครั้งละไม่เกิน 4 คาบ (เช่น 5 คาบ จะเป็น 4 + 1 และระบบพยายามให้ทั้งสองส่วนอยู่วันเดียวกัน ท้ายเช้า + คาบแรกหลังพักเที่ยง)"],
   rooms_no_capacity: ["guess", "ไฟล์ห้องไม่ระบุความจุและชนิดห้อง ระบบจึงถือว่าทุกห้องใช้ได้กับทุกวิชา (ตรวจสอบความจุของห้องไม่ได้)"],
   teacher_choice: ["guess", "บางวิชามีครูสอนได้หลายคน ระบบเลือกให้แล้ว"], rooms_generated: ["guess", "ไม่มีข้อมูลห้อง ระบบสร้างห้องสมมติให้พอกับจำนวนคาบ"],
   room_type_remap: ["guess", "วิชาที่ต้องการห้องชนิดที่ไม่มี ระบบให้ไปใช้ห้องชนิดที่มีอยู่แทน"], derived_table: ["guess", "ไฟล์ไม่มีรายชื่อครู/กลุ่ม ระบบสร้างรายชื่อจากรายวิชาให้"],
@@ -780,7 +780,7 @@ async function renderOptCard(d) {
   const unspec = ((d.fixes && d.fixes.info) || []).filter((x) => String(x.kind).startsWith("unspecified"));
   const row = (title, sub, status, btn) => `<div class="optrow"><div><b>${title} <span class="opt">ไม่บังคับ</span></b>${sub ? `<small>${sub}</small>` : ""}${status}</div>${btn}</div>`;
   const brk = (st.break || []).length ? st.break.map((b) => "คาบ " + b).join(", ") : "ไม่มีคาบพัก";
-  const gridLines = `<ul><li>คาบพัก: <b>${esc(brk)}</b> <em>(${esc(src.break || "")})</em></li><li>จำนวนคาบสูงสุดต่อวันของกลุ่มเรียน: <b>${st.cap ? st.cap + " คาบ" : "ไม่จำกัด"}</b> <em>(${esc(src.cap || "")})</em></li><li>จำนวนคาบติดกันสูงสุดของหนึ่งช่วงเรียน: <b>${st.block ?? "-"} คาบ</b> <em>(${esc(src.block || "")})</em></li><li>แบ่งวิชาเช้า/บ่ายในวันเดียวกัน: <b>${st.split ? "เปิด" : "ปิด"}</b> <em>(${esc(src.split || "นโยบายของระบบ")})</em></li></ul>`;
+  const gridLines = `<ul><li>คาบพัก: <b>${esc(brk)}</b> <em>(${esc(src.break || "")})</em></li><li>จำนวนคาบสูงสุดต่อวันของกลุ่มเรียน: <b>${st.cap ? st.cap + " คาบ" : "ไม่จำกัด"}</b> <em>(${esc(src.cap || "")})</em></li><li>จำนวนคาบติดกันสูงสุดของหนึ่งช่วงเรียน: <b>${st.block ?? "-"} คาบ</b> <em>(${esc(src.block || "")})</em></li><li>แบ่งวิชาเช้า/บ่ายในวันเดียวกัน: <b>${st.split ? "เปิด" : "ปิด"}</b> <em>(${esc(src.split || "นโยบายของระบบ")})</em></li><li>วิชายาวกว่าช่วงเช้า เรียนวันเดียวกันคร่อมพักเที่ยง: <b>${st.lunch ? "เปิด" : "ปิด"}</b> <em>(${esc(src.lunch || "นโยบายของระบบ")})</em></li></ul>`;
   box.innerHTML = `<h4 id="opt_title">ตั้งค่าเพิ่มเติม <span class="opt">ไม่บังคับ</span></h4>
     <p>ระบบใช้ค่ามาตรฐานอยู่แล้ว สามารถข้ามส่วนนี้และคลิกถัดไปได้ ตั้งค่าเฉพาะเมื่อต้องการ</p>`
     + row("หัวกระดาษของตารางพิมพ์ (PDF / Excel)", "ชื่อสถานศึกษา ภาคเรียน ปีการศึกษา วันที่ ผู้ลงนาม และตรา (ตราเริ่มต้นคือของสำนักงานคณะกรรมการการอาชีวศึกษา เปลี่ยนได้) ใช้กับตารางสอนที่ส่งออก",
@@ -804,6 +804,7 @@ function openGridSettings(st) {
   set("#sd_cap_mode", "#sd_cap", bySrc("cap") ? (st.cap ? "custom" : "none") : "default", st.cap || "");
   set("#sd_block_mode", "#sd_block", bySrc("block") ? "custom" : "default", st.block || "");
   $("#sd_split").value = st.split ? "on" : "default";
+  $("#sd_lunch").value = st.lunch ? "default" : "off";
   const lock = st.break_from_column;
   $("#sd_break_mode").disabled = $("#sd_break").disabled = !!lock;
   $("#sd_note").textContent = (lock ? "คาบพักถูกกำหนดจากคอลัมน์ในไฟล์ timeslot.csv จึงเปลี่ยนที่นี่ไม่ได้ " : "") + `ตารางนี้มี ${st.periods} คาบต่อวัน ช่วงต่อเนื่องที่ยาวที่สุดคือ ${st.longest_run} คาบ`;
@@ -817,6 +818,7 @@ $("#sd_save").addEventListener("click", async () => {
   pick("#sd_cap_mode", "#sd_cap", "cap", (v) => v.trim());
   pick("#sd_block_mode", "#sd_block", "block", (v) => v.trim());
   body.split = $("#sd_split").value === "on" ? "on" : "default";
+  body.lunch = $("#sd_lunch").value === "off" ? "off" : "default";
   const hasWork = window.hasSchedule === true || condCount() > 0;
   if (!confirm("ต้องการบันทึกค่านี้และอ่านไฟล์ทั้งหมดใหม่ใช่หรือไม่?" + (hasWork ? "\n\nเงื่อนไขที่ตั้งไว้และตารางสอนเดิมจะถูกล้าง เนื่องจากเป็นของข้อมูลชุดเก่า" : ""))) return;
   $("#sd_save").disabled = true;

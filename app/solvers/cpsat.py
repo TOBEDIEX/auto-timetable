@@ -26,7 +26,7 @@ from typing import Optional
 from ortools.sat.python import cp_model
 
 from ..model import Placement, Problem
-from .common import BIG, DEFAULT_WEIGHTS, RUN_LIMIT, SolveResult, build_options, late_from
+from .common import BIG, DEFAULT_WEIGHTS, RUN_LIMIT, SolveResult, build_options, late_from, lunch_bounds, lunch_pairs
 
 
 class Fixed:
@@ -249,8 +249,30 @@ def wish_cost(prob: Problem, c, d: int, s: int, length: int) -> int:
     return sum(AVOID_W * ((d, p) in avoid) + (SOFT_END_W if end is not None and p >= end else 0) for p in range(s, s + length))
 
 
+def join_options(prob: Problem, units, opts, pairs: set):
+    """The options of the two pieces of every pair, cut down to the lunch-straddling places: one piece ends at the last period before the
+    break, the other starts at the first period after it (either way round), on any day. Other units are left as they are."""
+    cfg = prob.config
+    out = dict(opts)
+    by_c = defaultdict(list)
+    for u in units:
+        if u.course_id in pairs:
+            by_c[u.course_id].append(u)
+    for cid, us in by_c.items():
+        if len(us) != 2:
+            continue
+        for u in us:
+            allowed = set()
+            for pb, pa in lunch_bounds(cfg):
+                allowed.add(pb + 1 - u.length)   # ends at pb
+                allowed.add(pa)                  # starts at pa
+            o = opts[u.uid]
+            out[u.uid] = type(o)([(d, s) for (d, s) in o.times if s in allowed], o.rooms) if o.times else o
+    return out
+
+
 def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixed] = None, keep: Optional[dict] = None,
-           freeze: Optional[set] = None):
+           freeze: Optional[set] = None, join_hard: Optional[set] = None):
     cfg = prob.config
     fixed = fixed or Fixed()
     rooms_by_type = defaultdict(list)
@@ -332,6 +354,28 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
                 m.add(mine[t] == theirs[t])
             else:
                 m.add((mine.get(t) or theirs[t]) == 0)
+
+    if join_hard:   # the two pieces of a pair share a day and sit on the two sides of the break (the options are already cut to those places)
+        by_c = defaultdict(list)
+        for u in units:
+            if u.course_id in join_hard:
+                by_c[u.course_id].append(u)
+        for cid, us in by_c.items():
+            if len(us) != 2:
+                continue
+            u0, u1 = us
+            at = lambda u: {(d, s_): x[(u.uid, k)] for k, (d, s_) in enumerate(opts[u.uid].times) if (u.uid, k) in x}
+            p0, p1 = at(u0), at(u1)
+            for d in range(cfg.days):
+                for pb, pa in lunch_bounds(cfg):
+                    for k0, k1 in (((d, pb + 1 - u0.length), (d, pa)), ((d, pa), (d, pb + 1 - u1.length))):
+                        a, b = p0.get(k0), p1.get(k1)
+                        if a is not None and b is not None:
+                            m.add(a == b)
+                        elif a is not None:
+                            m.add(a == 0)
+                        elif b is not None:
+                            m.add(b == 0)
 
     per_slot = defaultdict(dict)
     for (rt, need, d, p), lits in hall.items():
@@ -546,9 +590,10 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     if use_dense and _dn.room_pressure(prob) >= DENSE_FIRST_AT:   # nearly every room-period is needed: the fixed blocks cannot fit
         dres = dense_try((0.7 if _dn.room_pressure(prob) >= 0.95 else 0.5) * limit, "tight")   # the tighter, the longer it needs
 
-    def classic_a(budget, hint_vals=None):
-        A = _build(prob, units, opts, w, False, fixed, keep, freeze)
-        starting = dict(_hint_from_placements(units, opts, hint)) if hint else {}
+    def classic_a(budget, hint_vals=None, use_opts=None, join=None):
+        use_opts = use_opts or opts
+        A = _build(prob, units, use_opts, w, False, fixed, keep, freeze, join)
+        starting = dict(_hint_from_placements(units, use_opts, hint)) if hint else {}
         starting.update(hint_vals or {})         # one hint per variable: a repeated hint makes the model invalid
         for key, val in starting.items():
             if key in A.x:
@@ -561,9 +606,41 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
             ln = int(round(solverA.value(A.placed_len))) if A.total_len else 0
         return A, solverA, stA, vals, ln
 
+    joined = set()
     if dres is None:
         full = max(3.0, (0.7 if len(units) > 500 else 0.4) * limit - (time.time() - started))
-        A, solverA, stA, a_vals, a_len = classic_a(max(3.0, 0.3 * limit) if use_dense else full)
+        jp = lunch_pairs(prob, units) if not keep and not freeze else set()
+        if jp and (limit - (time.time() - started) < max(3.5, 0.5 * limit) or _dn.room_pressure(prob) >= DENSE_FIRST_AT - 0.05):
+            jp = set()   # too little time, or rooms so full that the pieces cannot be held to two places: not worth the seconds
+        A = None
+        if jp and not cancelled():
+            # First try with every subject that is too long for the morning held to ONE day around lunch (the end of the morning + the
+            # first period after it). Adopted only when it still places EVERY period. When the classes are too full for that, the same is
+            # tried for the half of those subjects whose classes have the lightest week; otherwise the ordinary model below runs as before.
+            load: dict = defaultdict(int)
+            for c in prob.courses.values():
+                load[c.group_id] += c.periods
+            tries = [jp]
+            if len(jp) >= 6:
+                tries.append(set(sorted(jp, key=lambda cid: (load[prob.courses[cid].group_id], cid))[: len(jp) // 2]))
+            required = sum(u.length for u in units if opts[u.uid].times)
+            for ti, pset in enumerate(tries):
+                if cancelled() or (ti and limit - (time.time() - started) < 10):
+                    break
+                _say("join", n=len(pset))
+                jopts = join_options(prob, units, opts, pset)
+                t_j0 = time.time()
+                Aj, solverJ, stJ, vJ, lJ = classic_a(max(3.0, (0.2 if ti else 0.3) * full), None, jopts, pset)
+                notes.append(f"J{ti + 1}={solverJ.status_name(stJ)} {lJ}/{Aj.total_len} ({time.time() - started:.1f}s)")
+                good = stJ in ok and lJ >= required and lJ >= Aj.total_len
+                _say("join_done", ok=bool(good), n=len(pset), seconds=round(time.time() - t_j0, 1))
+                full = max(3.0, full - (time.time() - t_j0))
+                if good:
+                    A, solverA, stA, a_vals, a_len = Aj, solverJ, stJ, vJ, lJ
+                    opts, joined = jopts, set(pset)
+                    break
+        if A is None:
+            A, solverA, stA, a_vals, a_len = classic_a(max(3.0, 0.3 * limit) if use_dense else full)
         if use_dense and a_len < sum(u.length for u in units) and not cancelled() and limit - (time.time() - started) > 6:   # (blocks with no possible start are not in A.total_len)
             notes.append(f"A={solverA.status_name(stA)} {a_len}/{A.total_len} ({time.time() - started:.1f}s) → ลองตัวจัดแบบตัดคาบเองและเลือกครูไปพร้อมกัน")
             dres = dense_try(min(0.55 * limit, limit - (time.time() - started) - 3), "incomplete")
@@ -598,7 +675,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     chosen, status_name, soft_ok = None, ("PLACED_NO_SOFT_OPT" if dense_final is not None else solverA.status_name(stA)), False
     run_b = stA in ok and not (cancel is not None and cancel.is_set()) and time.time() - started < limit - 2
     if run_b:
-        B = _build(prob, units, opts, w, True, fixed, keep, freeze)
+        B = _build(prob, units, opts, w, True, fixed, keep, freeze, joined or None)
         B.m.add(B.placed_len >= a_len)
         for key, val in (a_vals or {}).items():
             B.m.add_hint(B.x[key], val)

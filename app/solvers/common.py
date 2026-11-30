@@ -24,6 +24,7 @@ def late_from(cfg) -> int:
         if h * 60 + m >= LATE_MINUTES:
             return p
     return cfg.periods
+TOGETHER_W = 3  # a two-piece subject on two days costs this much more than the same two pieces around lunch of ONE day (below spread 5)
 BIG = 10_000  # reward per placed period; far above any soft cost
 
 
@@ -79,6 +80,40 @@ def build_options(prob: Problem, units: list[Unit]) -> dict[int, Opt]:
     return out
 
 
+def lunch_bounds(cfg) -> list:
+    """(last period before a break, first period after it): the two periods that touch each side of the lunch break."""
+    out = []
+    for b in sorted(cfg.break_set()):
+        if b - 1 >= 0 and b + 1 < cfg.periods and not cfg.is_break(b - 1) and not cfg.is_break(b + 1):
+            out.append((b - 1, b + 1))
+    return out
+
+
+def lunch_pairs(prob: Problem, units=None) -> set:
+    """Courses whose two pieces should sit on one day around lunch: the block length is the system's own policy (block_free), the subject
+    is cut into exactly two pieces and is at most 2 periods longer than a block (5 or 6 with the default 4). Empty when the setting is off."""
+    cfg = prob.config
+    if not getattr(cfg, "lunch_join", False) or not lunch_bounds(cfg):
+        return set()
+    n_units: dict = defaultdict(int)
+    for u in (units if units is not None else prob.units()):
+        n_units[u.course_id] += 1
+    def every_day(c) -> bool:   # a teacher who must teach every day needs a subject's two pieces on two days, not one
+        ids = [c.teacher_id] + list(c.candidates or [])
+        return any(prob.teachers[t].every_day for t in ids if t in prob.teachers)
+
+    return {cid for cid, n in n_units.items() if n == 2 and prob.courses[cid].block_free and not prob.courses[cid].pin
+            and prob.courses[cid].periods <= max(1, prob.courses[cid].block) + 2 and not every_day(prob.courses[cid])}
+
+
+def is_lunch_straddle(cfg, pieces) -> bool:
+    """pieces: [(day, start, length)] of one subject. True when exactly two pieces share a day and one touches each side of a break."""
+    if len(pieces) != 2 or pieces[0][0] != pieces[1][0]:
+        return False
+    cover = [set(range(st, st + ln)) for _d, st, ln in pieces]
+    return any((pb in cover[0] and pa in cover[1]) or (pb in cover[1] and pa in cover[0]) for pb, pa in lunch_bounds(cfg))
+
+
 def soft_cost(prob: Problem, placements: list[Placement], weights: Optional[dict] = None) -> dict:
     w = {**DEFAULT_WEIGHTS, **(weights or {})}
     cfg = prob.config
@@ -107,6 +142,19 @@ def soft_cost(prob: Problem, placements: list[Placement], weights: Optional[dict
     gg = runs_extra(g_occ)
     tg = runs_extra(t_occ)
     sp = sum(n - 1 for n in course_day.values() if n > 1)
+    together = 0
+    pairs = lunch_pairs(prob)
+    if pairs:   # a pair around lunch on one day is not "spread"; a pair on two days costs TOGETHER_W
+        by_c = defaultdict(list)
+        for pl in placements:
+            if pl.course_id in pairs:
+                by_c[pl.course_id].append((pl.day, pl.start, pl.length))
+        for cid, pcs in by_c.items():
+            if len(pcs) == 2:
+                if pcs[0][0] != pcs[1][0]:
+                    together += 1
+                elif is_lunch_straddle(cfg, pcs):
+                    sp -= 1
 
     # balance: the busiest day of each group / teacher (the weekly total is fixed, so a lower peak = more even days)
     g_load, t_load = defaultdict(int), defaultdict(int)
@@ -133,9 +181,9 @@ def soft_cost(prob: Problem, placements: list[Placement], weights: Optional[dict
     room_changes = sum(len(rs) - 1 for rs in rooms_used.values())  # shown, not optimised in the time stage
     return {
         "group_gaps": gg, "teacher_gaps": tg, "spread": sp, "late": late,
-        "group_balance": gb, "teacher_balance": tb, "long_run": long_run, "room_changes": room_changes,
+        "group_balance": gb, "teacher_balance": tb, "long_run": long_run, "room_changes": room_changes, "apart": together,
         "total": (w["group_gaps"] * gg + w["teacher_gaps"] * tg + w["spread"] * sp + w["late"] * late
-                  + w["group_balance"] * gb + w["teacher_balance"] * tb + w["long_run"] * long_run),
+                  + w["group_balance"] * gb + w["teacher_balance"] * tb + w["long_run"] * long_run + TOGETHER_W * together),
     }
 
 
