@@ -365,9 +365,39 @@ function restoreChoice() {
 function syncAdvanced() { const c = chosen(); $("#alg").value = c.method; }  // "จัดตารางใหม่" starts from the same choice
 $$("#setup input").forEach((i) => i.addEventListener("change", () => { syncAdvanced(); try { localStorage.setItem("tt_choice", JSON.stringify(chosen())); } catch { /* ignore */ } }));
 restoreChoice(); syncAdvanced();
+/* Files that are picked but not sent yet wait here (in this page), so a forgotten name or a half-finished set never means picking the files again. */
+let staged = [];
+const OFFICIAL7 = ["subject", "teacher", "room", "student_group", "teach", "register", "timeslot"];
+function stageAdd(list) {
+  for (const f of list) if (!staged.some((x) => x.name === f.name && x.size === f.size)) staged.push(f);
+  renderStaged();
+}
+function renderStaged() {
+  const box = $("#staged"); box.hidden = !staged.length; if (!staged.length) return;
+  $("#staged_list").innerHTML = staged.map((f, i) => `<li><span>${esc(f.name)} <small class="muted">${f.size >= 1024 ? Math.round(f.size / 1024) + " KB" : f.size + " B"}</small></span><button type="button" class="btn sm out" data-rm="${i}" aria-label="เอาไฟล์ ${esc(f.name)} ออก">เอาออก</button></li>`).join("");
+  $$("#staged_list [data-rm]").forEach((b) => b.addEventListener("click", () => { staged.splice(+b.dataset.rm, 1); renderStaged(); }));
+  const hasName = !!$("#cname").value.trim();
+  $("#staged_hint").textContent = hasName ? "พร้อมแล้ว กด “เริ่มอ่านไฟล์”" : "ตั้งชื่อวิทยาลัยด้านบนก่อน แล้วกด “เริ่มอ่านไฟล์” ไม่ต้องเลือกไฟล์ใหม่";
+  const stems = staged.map((f) => f.name.toLowerCase().replace(/\.[^.]+$/, ""));
+  const seen = OFFICIAL7.filter((n) => stems.some((s) => s === n || s.endsWith("_" + n) || s.startsWith(n + "_") || s.includes(n)));
+  const miss = $("#staged_miss");
+  if (seen.length >= 2 && seen.length < OFFICIAL7.length) { miss.hidden = false; miss.textContent = `ชุดข้อมูลมาตรฐานมี 7 ไฟล์ ตอนนี้เห็น ${seen.length} ไฟล์ ยังไม่เห็น: ${OFFICIAL7.filter((n) => !seen.includes(n)).map((n) => n + ".csv").join(", ")} · เพิ่มได้เลย หรือส่งไปก่อน ระบบจะรอไฟล์ที่เหลือโดยไม่ต้องเริ่มใหม่`; }
+  else miss.hidden = true;
+}
+$("#cname").addEventListener("input", () => { if (staged.length) renderStaged(); });
+$("#cname").addEventListener("keydown", (e) => { if (e.key === "Enter" && staged.length) { e.preventDefault(); $("#stage_go").click(); } });
+$("#stage_go").addEventListener("click", () => sendFiles([]));
+$("#stage_more").addEventListener("click", () => $("#files").click());
+$("#stage_clear").addEventListener("click", () => { staged = []; renderStaged(); });
 async function sendFiles(picked) {
-  const files = [...picked];   // a copy: the input's own list is emptied as soon as the event handler returns, before the questions below are answered
-  const target = await resolveCollege(); if (!target) return;
+  const files = [...staged, ...picked];   // a copy: the input's own list is emptied as soon as the event handler returns, before the questions below are answered
+  if (!files.length) return;
+  if (!$("#cname").value.replace(/\s+/g, " ").trim()) {   // no name yet: keep the files and let the name be typed
+    stageAdd(picked); const box = $("#cname"); box.focus(); box.scrollIntoView({ block: "center", behavior: "smooth" });
+    toast("เลือกไฟล์แล้ว ตั้งชื่อวิทยาลัยก่อน แล้วกด “เริ่มอ่านไฟล์” (ไม่ต้องเลือกไฟล์ใหม่)", 7000); return;
+  }
+  const target = await resolveCollege(); if (!target) { stageAdd(picked); return; }   // a cancelled question keeps the files too
+  staged = []; renderStaged();
   const names = files.map((f) => f.name), c = chosen();
   const send = (conflict) => {
     const fd = new FormData(); files.forEach((f) => fd.append("files", f));
@@ -973,11 +1003,20 @@ async function loadPrep() {
   const LV = { error: ["error", "✕", "จัดไม่ได้"], warn: ["warn", "!", "ระบบจัดการให้"], info: ["ok", "i", "ข้อมูล"], ok: ["ok", "✓", ""] };
   applyGate(d.gate);
   $("#chk_gate").innerHTML = gateSummary(d.gate);
-  const fnd = (stage) => (d.findings || []).filter((x) => x.stage === stage).map((x) => { const [c, ic] = LV[x.level] || LV.info; return `<div class="finding ${c}"><span class="st ${c}">${ic}</span><div><b>${esc(x.file)}</b>${wtChip(x)} ${esc(x.message)}${x.fix ? `<small>${esc(x.fix)}</small>` : ""}</div></div>`; }).join("");
+  const fnd = (stage) => (d.findings || []).filter((x) => x.stage === stage).map((x) => { const [c, ic] = LV[x.level] || LV.info; return `<div class="finding ${c}"><span class="st ${c}">${ic}</span><div><b>${esc(x.file)}</b>${wtChip(x)} ${esc(x.message)}${x.fix ? `<small>${esc(x.fix)}</small>` : ""}${x.code === "condition_infeasible" && me.role === "admin" ? `<div class="fixchoice"><button class="btn sm primary" type="button" data-relax>ให้ระบบปรับให้ทั้งหมด</button><button class="btn sm out" type="button" data-manual>ไปแก้เองที่แท็บ “แก้เงื่อนไข”</button><small class="muted">ระบบจะลดขั้นต่ำของครูลงเท่าที่ทำได้จริง เป็นเงื่อนไขที่ยกเลิกคืนได้</small></div>` : ""}</div></div>`; }).join("");
   const n2 = (d.findings || []).filter((x) => x.stage === 2).length;
   $("#chk_findings").innerHTML = n2 ? `<h4 style="margin:18px 0 6px">ความสัมพันธ์ระหว่างไฟล์ (${n2} ข้อสังเกต)</h4>${fnd(2)}`
     : d.clean ? "" : '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ความสัมพันธ์ระหว่างไฟล์ถูกต้อง</b></div><small>ทุกรหัสที่ไฟล์หนึ่งอ้างถึงในอีกไฟล์ มีอยู่จริง และไม่มีแถวซ้ำ</small></div>';
   $("#merge_findings").innerHTML = fnd(3);
+  $$("#merge_findings [data-relax]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true;
+    try {
+      const r = await api("/api/conditions/relax", { method: "POST" });
+      toast(r.changed.length ? `ปรับให้แล้ว ${r.changed.length} ราย: ` + r.changed.slice(0, 3).map((x) => `${x.teacher} ${x.from}→${x.to} คาบ`).join(", ") + (r.changed.length > 3 ? " …" : "") : "ไม่มีอะไรต้องปรับ", 9000);
+      await loadPrep(); if (typeof loadConditions === "function") loadConditions();
+    } catch (e) { toast(e.message, 8000); b.disabled = false; }
+  }));
+  $$("#merge_findings [data-manual]").forEach((b) => b.addEventListener("click", () => goTab("settings")));
   const errs = ((d.gate && d.gate.items) || []).filter((x) => x.tier === "serious" || x.tier === "fatal");
   const bw = $("#blockwarn");
   bw.hidden = !errs.length || !!(d.gate && d.gate.stop);   // a stop has its own red bar at the top

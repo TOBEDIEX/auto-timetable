@@ -496,3 +496,30 @@ def feasibility(prob) -> list[dict]:
     if not out:
         out.append(_finding("ok", 3, "รวมไฟล์", "ตรวจเบื้องต้นแล้ว ไม่พบกลุ่มหรือครูที่คาบเกินเวลาที่สอนได้ (ผ่านเงื่อนไขขั้นต่ำ ตัวจัดตารางจะตัดสินว่าลงครบหรือไม่)"))
     return out
+
+
+def relax_minimums(prob, seed: int = 0) -> list[tuple]:
+    """What the teachers' minimum weekly hours can honestly be lowered to, so that every one of them can be met together.
+    Returns [(teacher, old_min, new_min)] for the teachers whose minimum has to come down (the problem itself is not changed).
+    Step 1: nobody's minimum is above what their own time and the subjects they may teach allow. Step 2: the teachers are assigned
+    on a copy with those minimums; a minimum is then lowered to the hours its teacher really got, so a timetable that meets all of
+    them exists as far as the teachers' hours go."""
+    import copy
+    from .assign import assign_teachers
+    cfg = prob.config
+    new = {}
+    for t in prob.teachers.values():
+        if not t.min_per_week:
+            continue
+        cap = _capacity(cfg, min(t.max_per_day, cfg.usable_periods), t.unavailable, t.max_per_week)
+        new[t.id] = min(t.min_per_week, cap, _max_possible_load(prob, t))
+    work = copy.deepcopy(prob)
+    for tid, v in new.items():
+        work.teachers[tid].min_per_week = v or None
+    assign_teachers(work, seed=seed, time_limit=8.0)
+    load: dict = defaultdict(int)
+    for c in work.courses.values():
+        load[c.teacher_id] += c.periods
+    for tid in list(new):
+        new[tid] = min(new[tid], load.get(tid, 0))
+    return [(prob.teachers[tid], prob.teachers[tid].min_per_week, v) for tid, v in new.items() if v != prob.teachers[tid].min_per_week]

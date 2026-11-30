@@ -800,3 +800,10 @@ body:not([data-page=overview]) .stepper li i{width:26px;height:26px;font-size:14
 @media (max-width:900px){.homegrid.solo{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:640px){.stepper li button{min-height:44px}.stepper li{flex-basis:44px}}
 @media (max-width:640px){.sum{flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:4px}.sumi{flex:0 0 auto;scroll-snap-align:start;max-width:84vw}}
+
+.fixchoice{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.fixchoice small{flex:1 1 100%}
+
+.staged{margin:12px 0 0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--brand-soft)}
+.staged-h{margin:0 0 6px}.staged ul{list-style:none;margin:0 0 10px;padding:0;display:grid;gap:6px}
+.staged li{display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--paper);border:1px solid var(--line);border-radius:var(--r-sm,8px);padding:6px 10px;overflow-wrap:anywhere}
+.staged .row{display:flex;flex-wrap:wrap;gap:8px}

@@ -223,6 +223,12 @@
               <span>CSV · Excel · ZIP เลือกได้หลายไฟล์</span>
             </label>
             <input id="files" type="file" multiple accept=".csv,.xlsx,.xlsm,.json,.tsv,.txt,.zip,.rar,.7z,.tar,.gz,.tgz" hidden>
+            <div class="staged" id="staged" hidden aria-live="polite">
+              <p class="staged-h"><b>ไฟล์ที่เลือกไว้ (ยังไม่ได้ส่ง)</b> <span id="staged_hint" class="muted"></span></p>
+              <ul id="staged_list"></ul>
+              <p class="muted" id="staged_miss" hidden></p>
+              <div class="row"><button class="btn primary" type="button" id="stage_go">เริ่มอ่านไฟล์</button><button class="btn out" type="button" id="stage_more">เพิ่มไฟล์</button><button class="btn out" type="button" id="stage_clear">ล้างรายการ</button></div>
+            </div>
             <p class="hero-sample"><span>ไม่มีไฟล์ ลองข้อมูลตัวอย่าง</span><button class="chip" data-sample="small" type="button">เล็ก</button><button class="chip" data-sample="medium" type="button">กลาง</button><button class="chip" data-sample="large" type="button">ใหญ่</button></p>
             <details class="more" id="moreopt">
               <summary>ตัวเลือกเพิ่มเติม</summary>

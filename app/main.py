@@ -1305,6 +1305,33 @@ async def assistant_apply(request: Request, _: dict = Depends(admin)):
             "note": "ระบบจะจัดตารางใหม่ให้ตามเงื่อนไขนี้" if recs else "ไม่มีรายการที่ใช้ได้"}
 
 
+@app.post("/api/conditions/relax")
+async def conditions_relax(_: dict = Depends(admin)):
+    """The "let the system fix it" choice for conditions that can never be met (minimum hours above what exists): each such
+    minimum is lowered to what its teacher can really reach, as ordinary (removable) conditions. Nothing else is touched."""
+    if not S.problem:
+        raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    _refuse_if_stopped("ปรับเงื่อนไข")
+    if _job_running():
+        raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จ (หรือกดยกเลิก) ก่อนปรับเงื่อนไข")
+    changes = filecheck.relax_minimums(S.problem)
+    by_value: dict = {}
+    for t, _old, new in changes:
+        by_value.setdefault(new, []).append(t.id)
+    actions = [{"action": "teacher_hours", "who": {"teachers": ids}, "min": v} for v, ids in by_value.items()]
+    with S.lock:
+        recs, skipped = assistant.apply_conditions(S.problem, actions, S.conditions) if actions else ([], [])
+        r = S.current_run()
+        if r and recs:
+            _refresh_run(r)
+    if recs:
+        _refresh_findings()
+    save_state()
+    left = [f for f in (S.findings or []) if f.get("code") == "condition_infeasible"]
+    return {"changed": [{"teacher": t.name, "from": old, "to": new} for t, old, new in changes], "applied": [c["text"] for c in recs],
+            "left": [f["message"] for f in left], "conditions": S.conditions}
+
+
 @app.get("/api/conditions")
 async def conditions_list(_: dict = Depends(user)):
     return S.conditions
