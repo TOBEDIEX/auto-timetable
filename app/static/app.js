@@ -378,8 +378,8 @@ function renderStaged() {
   $$("#staged_list [data-rm]").forEach((b) => b.addEventListener("click", () => { staged.splice(+b.dataset.rm, 1); renderStaged(); }));
   const hasName = !!$("#cname").value.trim();
   $("#staged_hint").textContent = hasName ? "พร้อมแล้ว กด “เริ่มอ่านไฟล์”" : "ตั้งชื่อวิทยาลัยด้านบนก่อน แล้วกด “เริ่มอ่านไฟล์” ไม่ต้องเลือกไฟล์ใหม่";
-  const stems = staged.map((f) => f.name.toLowerCase().replace(/\.[^.]+$/, ""));
-  const seen = OFFICIAL7.filter((n) => stems.some((s) => s === n || s.endsWith("_" + n) || s.startsWith(n + "_") || s.includes(n)));
+  const stems = staged.map((f) => f.name.toLowerCase().replace(/\.[^.]+$/, "").replace(/[\s_\-]*\(?\d+\)?$/, ""));   // "teacher (2).csv" is teacher; "teacher" is not "teach"
+  const seen = OFFICIAL7.filter((n) => stems.includes(n));
   const miss = $("#staged_miss");
   if (seen.length >= 2 && seen.length < OFFICIAL7.length) { miss.hidden = false; miss.textContent = `ชุดข้อมูลมาตรฐานมี 7 ไฟล์ ตอนนี้เห็น ${seen.length} ไฟล์ ยังไม่เห็น: ${OFFICIAL7.filter((n) => !seen.includes(n)).map((n) => n + ".csv").join(", ")} · เพิ่มได้เลย หรือส่งไปก่อน ระบบจะรอไฟล์ที่เหลือโดยไม่ต้องเริ่มใหม่`; }
   else miss.hidden = true;

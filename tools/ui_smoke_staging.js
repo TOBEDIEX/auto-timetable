@@ -17,6 +17,7 @@ const { chromium } = require('playwright'); const cp = require('child_process');
   ok('3 files wait on the page', (await p.$$('#staged_list li')).length === 3);
   const miss = await p.textContent('#staged_miss');
   ok('missing files are named', /ยังไม่เห็น/.test(miss) && /timeslot/.test(miss));
+  ok('teacher.csv is not mistaken for teach.csv', /teach\.csv/.test(miss) && /เห็น 3 ไฟล์/.test(miss));
   ok('nothing was sent yet', !(await p.isVisible('#sec-prep-check')));
   // 2. add the rest while still unnamed
   await p.setInputFiles('#files', all);
