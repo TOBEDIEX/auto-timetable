@@ -1040,7 +1040,7 @@ function currentView() {
   const vis = (id) => { const e = $(id); return e && !e.hidden; };
   if (vis("#sec-prep-check")) return "check";
   if (vis("#sec-prep-merge")) return "merge";
-  if (vis("#sec-settings")) return $("#sec-settings").dataset.sview === "cond" ? "conditions" : "generate";
+  if (vis("#sec-settings")) { const sv = $("#sec-settings").dataset.sview; return (sv === "all" ? wantSview : sv) === "gen" ? "generate" : "conditions"; }
   if (vis("#sec-report")) return "report";
   if (vis("#sec-find")) return "find";
   return $("#exportmenu") && $("#exportmenu").open ? "export" : "timetable";
