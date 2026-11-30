@@ -14,7 +14,7 @@ const { chromium } = require('playwright'); const fs = require('fs'); const cp =
   await p.waitForSelector('#sec-prep-check:not([hidden])', { timeout: 30000 });
   await p.click('#sec-prep-check [data-next]'); await p.click('#sec-prep-merge [data-next]'); await p.click('#go');
   await p.waitForSelector('#grid td.cls', { timeout: 90000 });
-  await p.click('#subnav button[data-s="report"]'); await p.waitForTimeout(300);
+  await p.click('#menu a[data-v="report"]', { force: true }); await p.waitForTimeout(300);
   const row = (await p.$$eval('#checks .check', e => e.map(x => x.textContent.replace(/\s+/g, ' ').trim()))).find(t => t.includes('ห้องจุพอ'));
   console.log('room check row :', row);
   console.log('plain "ผ่าน" (should be false):', /^ผ่าน/.test(row || ''));

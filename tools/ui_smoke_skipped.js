@@ -19,7 +19,7 @@ const { chromium } = require('playwright'); const fs = require('fs'); const cp =
   const chips = (await p.textContent('#sum')).replace(/\s+/g, ' ');
   console.log('summary chips:', chips.slice(0, 160));
   console.log('says complete (should be false):', /วางครบ/.test(chips));
-  await p.click('#subnav button[data-s="report"]'); await p.waitForTimeout(300);
+  await p.click('#menu a[data-v="report"]', { force: true }); await p.waitForTimeout(300);
   const card = (await p.textContent('#tests4')).replace(/\s+/g, ' ');
   console.log('test card:', card.slice(card.indexOf('ชั่วโมง'), card.indexOf('ชั่วโมง') + 130));
   await p.evaluate(() => { location.hash = '#overview'; }); await p.waitForTimeout(700);

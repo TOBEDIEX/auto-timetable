@@ -24,7 +24,7 @@ files['register.csv'] = ('\\n'.join([rows[0]] + [r if i < 2 else r.split(',')[0]
   await p.click('#sec-prep-check [data-next]');   // to step 3 is fine
   await p.click('#sec-prep-merge [data-next]');   // to step 4 must be refused
   console.log('still on merge page (want true):', await p.$eval('#sec-prep-merge', e => !e.hidden));
-  await p.click('#stepper li[data-n="4"] button', { force: true });
+  await p.click('#menu a[data-v="conditions"]', { force: true });
   console.log('step 4 refused, merge still shown (want true):', await p.$eval('#sec-prep-merge', e => !e.hidden));
   // the way out: edit the file (delete the wrong rows) from the dialog's own API call, then the page unlocks
   const st = await p.evaluate(async () => {

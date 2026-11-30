@@ -21,8 +21,8 @@ const { chromium } = require('playwright'); const fs = require('fs'); const cp =
   await p.click('#sec-prep-check [data-next]'); await p.click('#sec-prep-merge [data-next]'); await p.click('#go'); await p.waitForSelector('#grid td.cls', { timeout: 90000 });
   await p.waitForTimeout(1500);
   // status
-  ok('admin sees the menu item', await p.isVisible('#nav a[data-t="admin"]'));
-  await p.click('#nav a[data-t="admin"]'); await p.waitForSelector('#adm_cards .admcard');
+  ok('admin sees the menu item', await p.isVisible('#menu a[data-v="admin"]'));
+  await p.click('#menu a[data-v="admin"]', { force: true }); await p.waitForSelector('#adm_cards .admcard');
   ok('8 status cards', (await p.$$('#adm_cards .admcard')).length === 8);
   ok('health list has the disk and password checks', /พื้นที่ว่าง/.test(await p.textContent('#adm_checks')) && /รหัสผ่าน/.test(await p.textContent('#adm_checks')));
   ok('no running job is said plainly', /ไม่มีงาน/.test(await p.textContent('#adm_running')));
@@ -44,12 +44,12 @@ const { chromium } = require('playwright'); const fs = require('fs'); const cp =
   await p.uncheck('#as_maintenance'); await p.click('#adm_save'); await p.waitForTimeout(900);
   const t2 = await open('teacher', 'teacher1234'); await t2.waitForSelector('#app:not([hidden])', { timeout: 10000 });
   ok('closed mode off: the teacher gets in', true);
-  ok('the teacher has no admin menu', !(await t2.isVisible('#nav a[data-t="admin"]')));
+  ok('the teacher has no admin menu', !(await t2.isVisible('#menu a[data-v="admin"]')));
   await t2.goto(base + '/#admin'); await t2.waitForTimeout(800); ok('#admin sends the teacher home', (await t2.evaluate(() => location.hash)) === '#overview');
   // the administrator who has opened no college yet (a fresh browser) still gets the pages
   const fresh = await open('admin', pass); await fresh.waitForSelector('#app:not([hidden])'); await fresh.evaluate(() => { localStorage.setItem('tt_guide_off', '1'); sessionStorage.setItem('tt_warn_off', '1'); });
   await fresh.reload(); await fresh.waitForSelector('#app:not([hidden])');
   await fresh.evaluate(() => { sessionStorage.removeItem('tt_college'); document.cookie = 'tt_college=; Path=/; Max-Age=0'; }); await fresh.reload(); await fresh.waitForSelector('#app:not([hidden])');
-  await fresh.click('#nav a[data-t="admin"]'); await fresh.waitForSelector('#adm_cards .admcard', { timeout: 10000 }); ok('works with no college open', true);
+  await fresh.click('#menu a[data-v="admin"]', { force: true }); await fresh.waitForSelector('#adm_cards .admcard', { timeout: 10000 }); ok('works with no college open', true);
   console.log('errors:', errs); await b.close();
 })();

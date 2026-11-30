@@ -8,7 +8,7 @@ const { chromium, devices } = require('playwright');
   const p = await ctx.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('dialog', d => d.accept());
   const on = () => p.$$eval('#stepper li.on', e => e.map(x => x.dataset.n).join(','));
   const locked = () => p.$$eval('#stepper li.locked', e => e.map(x => x.dataset.n).join(','));
-  const click = async n => { await p.click(`#stepper li[data-n="${n}"] button`, { force: true }); await p.waitForTimeout(700); };
+  const click = async n => { await p.click(`#menu a[data-v="${({1:'upload',2:'check',3:'merge',4:'conditions',5:'timetable',6:'export'})[n]}"]`, { force: true }); await p.waitForTimeout(700); };
   await p.goto(base + '/'); await p.fill('#lu', 'admin'); await p.fill('#lp', 'admin1234'); await p.click('#loginform button');
   await p.waitForSelector('#app:not([hidden])'); await p.evaluate(() => { localStorage.setItem('tt_guide_off', '1'); return fetch('/api/import/commit', { method: 'POST' }).catch(() => 0); });
   await p.reload(); await p.waitForSelector('#app:not([hidden])'); await p.waitForTimeout(800);

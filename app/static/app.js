@@ -24,7 +24,7 @@ async function api(path, opts = {}) {
   // `college` = work on this existing college (replace its data); `newName` = a new college with this name. Neither: the college this tab has open.
   const cid = o.college !== undefined ? String(o.college) : collegeId(), nn = o.newName;
   delete o.college; delete o.newName;
-  if (!cid && !nn && !UNBOUND_OK.test(path)) throw new Error("ยังไม่ได้เลือกวิทยาลัย โปรดเลือกวิทยาลัยที่หน้าแรกก่อน");
+  if (!cid && !nn && !UNBOUND_OK.test(path)) throw new Error("ยังไม่ได้เลือกวิทยาลัย โปรดเลือกวิทยาลัยที่เมนู นำเข้าข้อมูล ก่อน");
   if (nn) o.headers = { ...(o.headers || {}), "X-College-New": encodeURIComponent(nn) };
   else if (cid) o.headers = { ...(o.headers || {}), "X-College": cid };
   const r = await fetch(path, o);
@@ -98,10 +98,13 @@ $("#loginform").addEventListener("submit", async (e) => {
   catch (ex) { err.textContent = ex.message; err.hidden = false; }
 });
 $("#logout").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); forgetCollege(); location.reload(); });
-$("#burger").addEventListener("click", () => { const o = $("#nav").classList.toggle("open"); $("#burger").setAttribute("aria-expanded", o); });
+const closeSide = () => { document.body.classList.remove("sideopen"); $("#burger").setAttribute("aria-expanded", "false"); };
+$("#burger").addEventListener("click", () => { const o = document.body.classList.toggle("sideopen"); $("#burger").setAttribute("aria-expanded", String(o)); });
+$("#sidebackdrop").addEventListener("click", closeSide);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSide(); });
 
 /* ---------- routing ---------- */
-const PAGES = { overview: "หน้าแรก", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน", admin: "ผู้ดูแลระบบ" };
+const PAGES = { overview: "นำเข้าข้อมูล", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน", admin: "ผู้ดูแลระบบ" };
 function route() {
   const h = location.hash.slice(1);
   const id = h.startsWith("manual") ? "manual" : (PAGES[h] ? h : "overview");   // "#manual-3" = a section of the manual
@@ -112,8 +115,10 @@ function route() {
   document.body.dataset.page = id; $("#pagetitle").textContent = PAGES[id]; $("#nav").classList.remove("open"); $("#burger").setAttribute("aria-expanded", "false");
   document.title = PAGES[id] + " · ตารางสอนอัตโนมัติ";
   $("#stepper").style.display = (id === "manual" || id === "admin") ? "none" : "";
-  admStop(); if (id === "admin") admOpen();
+  closeSide(); admStop(); if (id === "admin") admOpen();
   if (me && me.role === "admin") syncStepLocks();   // the six steps belong to the working pages, not the manual
+  paintMenu();
+  if (id !== "overview" && id !== "schedule" && collegeId()) loadOverview();   // the college card in the menu is filled on every page (the schedule page refreshes it itself)
   if (id === "overview") loadOverview(); else if (id === "schedule") loadSchedule();
   else if (h.startsWith("manual-")) { const el = document.getElementById(h); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }
   else window.scrollTo(0, 0);
@@ -145,6 +150,7 @@ async function boot() {
   adoptCookie();
   loadRules(); if (collegeId()) { loadLlm(); loadConditions(); }
   route();
+  await landing();
   loadGuide();
 }
 
@@ -226,7 +232,7 @@ function renderColleges(bound) {
 }
 async function openCollege(id) {
   try { await api(`/api/colleges/${id}/open`, { method: "POST" }); } catch (e) { toast(e.message, 6000); return; }
-  setCollege(id); location.hash = "#overview"; location.reload();   // every panel starts clean for the college that was opened
+  setCollege(id); history.replaceState(null, "", location.pathname + location.search); location.reload();   // every panel starts clean for the college that was opened
 }
 $("#rn_cancel").addEventListener("click", () => $("#rndlg").close());
 $("#rn_go").addEventListener("click", async () => {
@@ -340,7 +346,7 @@ const FIX_PLAIN = {
 };
 const FIX_TONE = {
   read: { icon: "✓", title: "ระบบอ่านข้อมูลได้ดังนี้", sub: "ไม่ต้องดำเนินการ" },
-  guess: { icon: "i", title: "ไฟล์ไม่ได้ระบุ ระบบจึงใช้ค่ามาตรฐาน", sub: "หากไม่ตรงกับที่ต้องการ ให้ระบุผ่านแชทในขั้นใส่เงื่อนไข หรือแก้ไขไฟล์" },
+  guess: { icon: "i", title: "ไฟล์ไม่ได้ระบุ ระบบจึงใช้ค่ามาตรฐาน", sub: "หากไม่ตรงกับที่ต้องการ ให้ระบุผ่านแชทที่เมนู เงื่อนไข หรือแก้ไขไฟล์" },
   fixed: { icon: "!", title: "ระบบปรับหรือข้ามข้อมูลบางรายการ", sub: "ควรตรวจสอบว่าถูกต้องหรือไม่" },
 };
 function fixesHtml(f) {
@@ -486,7 +492,7 @@ function startLoad(promise, note) {
     $("#job").hidden = true;
     await loadOverview(); await loadConditions(); loadLlm();   // the example sentences are built from this file's names
     setupStep = 2; applyGate(r.gate);
-    toast(r.stopped ? "อ่านไฟล์แล้ว แต่พบปัญหาร้ายแรง ระบบหยุดไว้ก่อน ดูที่ขั้นที่ 2 แล้วแก้ไฟล์" : r.appended ? appendNote(r.appended) : "อ่านไฟล์แล้ว โปรดตรวจสอบผลที่หน้านี้ แล้วคลิกถัดไป", r.appended ? 9000 : 6000);
+    toast(r.stopped ? "อ่านไฟล์แล้ว แต่พบปัญหาร้ายแรง ระบบหยุดไว้ก่อน ดูที่เมนู ตรวจสอบ แล้วแก้ไฟล์" : r.appended ? appendNote(r.appended) : "อ่านไฟล์แล้ว โปรดตรวจสอบผลที่หน้านี้ แล้วคลิกถัดไป", r.appended ? 9000 : 6000);
     location.hash = "#schedule"; route();
   }).catch((e) => { hideLoading(); $("#job").hidden = true; toast(e.message, 8000); });
 }
@@ -638,6 +644,7 @@ $$("#subnav button").forEach((b) => b.addEventListener("click", () => {
   $$("#subnav button").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
   ["grid", "report", "find", "settings"].forEach((s) => { const el = $("#sec-" + s); if (el) el.hidden = s !== b.dataset.s; });
   if (window.hasSchedule === true) setStepper(b.dataset.s === "settings" ? 4 : 5);   // the conditions tab is step 4, the others are viewing
+  paintMenu();
 }));
 
 async function loadEntities() {
@@ -664,7 +671,8 @@ function completeness(rep) {
 async function loadSchedule() {
   await loadScheduleInner();
   await syncStepLocks();
-  if (pendingStep) { const n = pendingStep; pendingStep = 0; applyStep(n); }
+  if (collegeId()) loadOverview();   // the college card in the menu follows the timetable that was just made or changed
+  if (pendingStep) { const n = pendingStep; pendingStep = 0; applyStep(n); if (pendingTab) { const t = pendingTab; pendingTab = ""; goTab(t); } }
 }
 async function loadScheduleInner() {
   document.body.classList.remove("reviewing");
@@ -675,6 +683,7 @@ async function loadScheduleInner() {
     $("#noschedule").hidden = false; $("#schedbody").hidden = true; return;
   }
   const wasSetup = document.body.classList.contains("presched"); if (wasSetup) setSetupMode(false);
+  window.hasSchedule = true;   // a timetable exists (a fresh page load used to leave this unset, so the step functions did nothing)
   hidePrep();
   try { $("#xofficial").hidden = !(await api("/api/status")).official; } catch { /* ignore */ }
   $("#noschedule").hidden = true; $("#schedbody").hidden = false;
@@ -682,8 +691,8 @@ async function loadScheduleInner() {
   const { full, skipped } = completeness(rep);
   const hardChecks = v.checks.filter((c) => c.key !== "coverage" && !c.na && !c.partial), hardOk = hardChecks.filter((c) => c.ok).length, hardAll = hardChecks.length;
   $("#sum").innerHTML = [
-    v.conflicts ? ["bad", "!", `ไม่ผ่านเงื่อนไขบังคับ ${v.conflicts} จุด`, "ดูรายละเอียดที่แท็บ สรุปผล"] : ["", "✓", "ไม่มีคาบชนกัน", `ผ่านเงื่อนไขบังคับ ${hardOk}/${hardAll} ข้อ` + (v.checks.some((c) => c.na || c.partial) ? " (บางข้อตรวจไม่ครบ)" : "") + (hardOk === hardAll && v.ok ? "" : " · ยังมีข้อที่ไม่ผ่าน ดูแท็บ สรุปผล")],
-    full ? ["", "✓", `วางครบ ${m.demand_periods.toLocaleString()} คาบ`, "ทุกวิชามีคาบครบตามหลักสูตร"] : skipped ? ["warn", "!", `ยังไม่ครบ: ข้ามตอนอ่านไฟล์ ${skipped} รายการ`, "รายการที่ข้ามไม่อยู่ในตาราง ดูที่แท็บ สรุปผล"] : ["warn", "!", `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ`, "ที่เหลือมีสาเหตุบอกไว้ในหมวดรายงาน"],
+    v.conflicts ? ["bad", "!", `ไม่ผ่านเงื่อนไขบังคับ ${v.conflicts} จุด`, "ดูรายละเอียดที่เมนู สรุปผล"] : ["", "✓", "ไม่มีคาบชนกัน", `ผ่านเงื่อนไขบังคับ ${hardOk}/${hardAll} ข้อ` + (v.checks.some((c) => c.na || c.partial) ? " (บางข้อตรวจไม่ครบ)" : "") + (hardOk === hardAll && v.ok ? "" : " · ยังมีข้อที่ไม่ผ่าน ดูเมนู สรุปผล")],
+    full ? ["", "✓", `วางครบ ${m.demand_periods.toLocaleString()} คาบ`, "ทุกวิชามีคาบครบตามหลักสูตร"] : skipped ? ["warn", "!", `ยังไม่ครบ: ข้ามตอนอ่านไฟล์ ${skipped} รายการ`, "รายการที่ข้ามไม่อยู่ในตาราง ดูที่เมนู สรุปผล"] : ["warn", "!", `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ`, "ที่เหลือมีสาเหตุบอกไว้ในหมวดรายงาน"],
     ["", "⏱", m.latest_end ? `เลิกช้าสุด ${m.latest_end} น.` : "เลิกช้าสุด –", m.late_group_days ? `${m.late_group_days} วันเรียนของกลุ่มเลิกหลัง 16:00${m.late_forced_min ? " (เลี่ยงไม่ได้อย่างน้อย " + m.late_forced_min + ")" : ""}` : "ไม่มีวันเรียนที่เลิกหลัง 16:00"],
   ].map(([c, ic, t, s]) => `<div class="sumi ${c}"><i>${ic}</i><div><b>${esc(t)}</b><span>${esc(s)}</span></div></div>`).join("");
   $("#vstats").innerHTML = [
@@ -763,7 +772,7 @@ $("#md_logo_del").addEventListener("click", async () => { try { await api("/api/
 
 /* ---------- the optional settings card (step 3): what can be set, its current state, one button each ---------- */
 const UNSPEC_HINT = {
-  unspecified_times: "เพิ่มคอลัมน์ เวลาไม่ว่าง หรือ เวลาไม่สะดวก ใน teacher.csv หรือพิมพ์ในขั้นใส่เงื่อนไข เช่น “ครูสมศรี ไม่ว่างบ่ายวันศุกร์”",
+  unspecified_times: "เพิ่มคอลัมน์ เวลาไม่ว่าง หรือ เวลาไม่สะดวก ใน teacher.csv หรือพิมพ์ที่เมนู เงื่อนไข เช่น “ครูสมศรี ไม่ว่างบ่ายวันศุกร์”",
   unspecified_hours: "เพิ่มคอลัมน์ ชั่วโมงสอน (เช่น 18-24) ใน teacher.csv หรือพิมพ์ เช่น “ครูทุกคนต้องสอนอย่างน้อย 18 ชั่วโมง”",
   unspecified_teacher_day: "เพิ่มคอลัมน์ ชั่วโมงสูงสุดต่อวัน ใน teacher.csv หรือพิมพ์ เช่น “ครูวิชัย สอนไม่เกิน 4 คาบต่อวัน”",
   unspecified_role: "เพิ่มคอลัมน์ ตำแหน่ง และ แผนก ใน teacher.csv หรือพิมพ์ เช่น “ครูสมศรีเป็นหัวหน้าแผนก”",
@@ -792,7 +801,7 @@ async function renderOptCard(d) {
         `<ul>${unspec.map((x) => `<li>${esc(x.message.split(" → ")[0])} <em>${esc(UNSPEC_HINT[x.kind] || "")}</em></li>`).join("")}</ul>`, "") : "")
     + row("เงื่อนไขเพิ่มเติมและความต้องการ", "เช่น ครูไม่ว่างบางช่วง ห้องปิดใช้ ล็อกเวลาเรียนของวิชา หรือความต้องการที่ไม่บังคับ (ไม่ให้เรียนเกิน 17:00)",
         window._conds ? `<span class="st2 done">ตั้งแล้ว ${window._conds} รายการ</span>` : '<span class="st2 todo">ยังไม่ได้ตั้ง</span>',
-        `<button class="btn sm out" type="button" data-opt="cond">ไปขั้นที่ 4</button>`);
+        `<button class="btn sm out" type="button" data-opt="cond">ไปที่เมนู เงื่อนไข</button>`);
   box.querySelector('[data-opt="meta"]').addEventListener("click", openMeta);
   const g = box.querySelector('[data-opt="grid"]'); if (g) g.addEventListener("click", () => openGridSettings(st));
   box.querySelector('[data-opt="cond"]').addEventListener("click", () => { if (stepInfo.stop) { toast("ระบบหยุดการทำงานเนื่องจากข้อมูลมีปัญหาร้ายแรง ให้แก้ไขไฟล์ก่อน", 6000); return; } showPrep(4); });
@@ -946,10 +955,13 @@ $("#guide").addEventListener("keydown", (e) => { if (e.key === "ArrowRight") sho
 let setupStep = 2;
 function setStepper(n) {
   $$("#stepper li").forEach((li) => { const k = +li.dataset.n; li.classList.toggle("done", k < n); li.classList.toggle("on", k === n); li.setAttribute("aria-current", k === n ? "step" : "false"); });
+  paintMenu();
 }
 function hidePrep() { $("#sec-prep-check").hidden = true; $("#sec-prep-merge").hidden = true; document.body.classList.remove("reviewing"); }
+let wantSview = "cond";   // which half of the settings section the menu asked for: "cond" (conditions) or "gen" (start the timetable)
+function applySview() { const e = $("#sec-settings"); if (e) e.dataset.sview = window.hasSchedule === false ? "all" : wantSview; }   // before the first timetable both halves are one short page
 function showPrep(step) {
-  setupStep = step;
+  setupStep = step; if (step === 4) applySview();
   const hasS = window.hasSchedule === true;   // a timetable exists: steps 2-3 are a read-back, step 4 is the conditions tab
   if (hasS && step >= 4) { applyStep(step); return; }
   document.body.classList.toggle("reviewing", hasS);
@@ -967,7 +979,7 @@ function applyGate(g) {
   g = g || {}; stepInfo.stop = !!g.stop; window._gate = g;
   const bar = $("#gatebar");
   bar.hidden = !g.stop;
-  bar.innerHTML = g.stop ? `<b>⛔ หยุดการทำงาน: ${esc(g.why || "ข้อมูลมีปัญหาร้ายแรง")}</b><small>ขณะนี้ไม่สามารถจัดตาราง เพิ่ม หรือแก้ไขเงื่อนไขได้ ไปที่ขั้นที่ 2 แล้วคลิก “แก้ไข” ที่ไฟล์ หรืออัปโหลดไฟล์ใหม่ ระบบจะปลดล็อกโดยอัตโนมัติเมื่อแก้ไขแล้ว</small>` : "";
+  bar.innerHTML = g.stop ? `<b>⛔ หยุดการทำงาน: ${esc(g.why || "ข้อมูลมีปัญหาร้ายแรง")}</b><small>ขณะนี้ไม่สามารถจัดตาราง เพิ่ม หรือแก้ไขเงื่อนไขได้ ไปที่เมนู ตรวจสอบ แล้วคลิก “แก้ไข” ที่ไฟล์ หรืออัปโหลดไฟล์ใหม่ ระบบจะปลดล็อกโดยอัตโนมัติเมื่อแก้ไขแล้ว</small>` : "";
   const lockGo = !!g.stop;
   const go = $("#go"); if (go) go.disabled = lockGo || !$("#cancel").disabled;   // a running job (cancel is enabled) keeps it off too
   $$("[data-apply]").forEach((b) => { b.disabled = lockGo; b.title = lockGo ? "ยังเพิ่มเงื่อนไขไม่ได้ ข้อมูลมีปัญหาร้ายแรง" : ""; });
@@ -979,15 +991,16 @@ function gateSummary(g) {
   const chip = (k, n) => (n ? `<span class="wt ${TIER[k][0]}">${TIER[k][1]} ${n}</span>` : "");
   return `<div class="gatesum"><b>ความรุนแรงที่พบ:</b> ${chip("fatal", g.fatal)}${chip("serious", g.serious)}${chip("minor", g.minor)}<small class="muted">ปล่อยผ่าน = ไม่ต้องดำเนินการ · ต้องยืนยัน = ผลอาจไม่ครบ ระบบจะขอการยืนยันก่อนจัดตาราง · ร้ายแรง = ระบบหยุดจนกว่าจะแก้ไขไฟล์</small></div>`;
 }
-let pendingStep = 0;
+let pendingStep = 0, pendingTab = "";
 function stepLocked(n) { return (n >= 2 && n <= 4 && !stepInfo.loaded) || (n >= 5 && !stepInfo.hasSchedule) || (n >= 4 && stepInfo.stop); }
 function paintStepLocks() {
   $$("#stepper li").forEach((li) => {
     const n = +li.dataset.n, lock = stepLocked(n), b = li.querySelector("button");
     li.classList.toggle("locked", lock); b.setAttribute("aria-disabled", String(lock));
     li.classList.toggle("stopped", lock && stepInfo.stop && n >= 4);
-    b.title = lock ? (stepInfo.stop && n >= 4 ? "หยุดอยู่: ข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ในขั้นที่ 2 ก่อน" : n >= 5 ? "ยังไม่มีตาราง ต้องคลิก เริ่มจัดตาราง ก่อน" : "ยังไม่มีข้อมูล ต้องอัปโหลดไฟล์ก่อน") : "คลิกเพื่อไปขั้นนี้";
+    b.title = lock ? (stepInfo.stop && n >= 4 ? "หยุดอยู่: ข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ที่เมนู ตรวจสอบ ก่อน" : n >= 5 ? "ยังไม่มีตาราง ต้องคลิก เริ่มจัดตาราง ก่อน" : "ยังไม่มีข้อมูล ต้องอัปโหลดไฟล์ก่อน") : "คลิกเพื่อไปขั้นนี้";
   });
+  paintMenu();
 }
 async function syncStepLocks() {
   if (!collegeId()) { stepInfo.loaded = false; stepInfo.hasSchedule = false; stepInfo.stop = false; paintStepLocks(); return; }
@@ -997,7 +1010,7 @@ async function syncStepLocks() {
 function applyStep(n) {   // on the schedule page
   const hasS = window.hasSchedule === true;
   if (n === 2 || n === 3) { showPrep(n); loadPrep(); return; }
-  if (n === 4) { if (hasS) { hidePrep(); goTab("settings"); setStepper(4); } else showPrep(4); return; }
+  if (n === 4) { applySview(); if (hasS) { hidePrep(); goTab("settings"); setStepper(4); } else showPrep(4); return; }
   if (!hasS) return;
   hidePrep(); $("#exportmenu").open = false; goTab("grid"); setStepper(5);
   if (n === 6) { $("#exportmenu").open = true; $("#exportmenu").scrollIntoView({ behavior: "smooth", block: "center" }); }
@@ -1010,9 +1023,62 @@ function goStep(n) {
 $$("#stepper li button").forEach((b) => b.addEventListener("click", async () => {
   const n = +b.closest("li").dataset.n;
   await syncStepLocks();
-  if (stepLocked(n)) { toast(stepInfo.stop && n >= 4 ? "ระบบหยุดการทำงานเนื่องจากข้อมูลมีปัญหาร้ายแรง ให้แก้ไขไฟล์ในขั้นที่ 2 ก่อน (คลิก “แก้ไข” ที่ไฟล์ หรืออัปโหลดใหม่)" : n >= 5 ? "ยังไปขั้นนี้ไม่ได้ เนื่องจากยังไม่มีตาราง ให้คลิก เริ่มจัดตาราง ในขั้นที่ 4 ก่อน" : "ยังไปขั้นนี้ไม่ได้ เพราะยังไม่มีข้อมูล อัปโหลดไฟล์ในขั้นที่ 1 ก่อน", 5000); return; }
+  if (stepLocked(n)) { toast(stepInfo.stop && n >= 4 ? "ระบบหยุดการทำงานเนื่องจากข้อมูลมีปัญหาร้ายแรง ให้แก้ไขไฟล์ที่เมนู ตรวจสอบ ก่อน (คลิก “แก้ไข” ที่ไฟล์ หรืออัปโหลดใหม่)" : n >= 5 ? "ยังไปขั้นนี้ไม่ได้ เนื่องจากยังไม่มีตาราง ให้คลิก เริ่มจัดตาราง ที่เมนู จัดตาราง ก่อน" : "ยังไปขั้นนี้ไม่ได้ เพราะยังไม่มีข้อมูล อัปโหลดไฟล์ที่เมนู นำเข้าข้อมูล › อัปโหลด ก่อน", 5000); return; }
   goStep(n);
 }));
+/* ---------- the left menu: it only asks the old step functions to move; where it is comes from what is on screen ---------- */
+const VIEW_STEP = { upload: 1, check: 2, merge: 3, conditions: 4, generate: 4, timetable: 5, find: 5, report: 5, export: 6 };
+function lockWhy(n) {
+  if (stepInfo.stop && n >= 4) return "ระบบหยุดการทำงานเนื่องจากข้อมูลมีปัญหาร้ายแรง ให้แก้ไขไฟล์ที่เมนู ตรวจสอบ ก่อน (คลิก “แก้ไข” ที่ไฟล์ หรืออัปโหลดใหม่)";
+  if (n >= 5) return "ยังเปิดไม่ได้ เพราะยังไม่มีตาราง ไปที่เมนู จัดตาราง แล้วกด เริ่มจัดตาราง ก่อน";
+  return "ยังเปิดไม่ได้ เพราะยังไม่มีข้อมูล เริ่มที่ นำเข้าข้อมูล › อัปโหลด";
+}
+function currentView() {
+  const pg = document.body.dataset.page;
+  if (pg === "manual" || pg === "admin") return pg;
+  if (pg === "overview") return "upload";
+  const vis = (id) => { const e = $(id); return e && !e.hidden; };
+  if (vis("#sec-prep-check")) return "check";
+  if (vis("#sec-prep-merge")) return "merge";
+  if (vis("#sec-settings")) return $("#sec-settings").dataset.sview === "cond" ? "conditions" : "generate";
+  if (vis("#sec-report")) return "report";
+  if (vis("#sec-find")) return "find";
+  return $("#exportmenu") && $("#exportmenu").open ? "export" : "timetable";
+}
+function paintMenu() {
+  const menu = $("#menu"); if (!menu) return;
+  const cur = currentView();
+  $$("#menu a[data-v]").forEach((a) => {
+    const v = a.dataset.v, n = VIEW_STEP[v];
+    if (v === cur) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    const lock = n !== undefined && stepLocked(n);
+    a.classList.toggle("locked", lock); a.classList.toggle("stopped", lock && stepInfo.stop && n >= 4);
+    a.setAttribute("aria-disabled", String(lock));
+  });
+}
+async function openView(v) {
+  closeSide();
+  if (v === "manual" || v === "admin") { const same = location.hash.slice(1) === v; location.hash = "#" + v; if (same) route(); return; }
+  const n = VIEW_STEP[v]; if (n === undefined) return;
+  await syncStepLocks();
+  if (stepLocked(n)) { toast(lockWhy(n), 6500); return; }
+  if (v === "conditions" || v === "generate") wantSview = v === "generate" ? "gen" : "cond";
+  if (v === "upload") { const same = location.hash.slice(1) === "overview"; location.hash = "#overview"; if (same) route(); else if (document.body.dataset.page === "overview") paintMenu(); return; }
+  if (v === "find" || v === "report") {
+    if (location.hash.slice(1) !== "schedule") { pendingStep = 5; pendingTab = v; location.hash = "#schedule"; return; }
+    applyStep(5); goTab(v); return;
+  }
+  goStep(n);
+  paintMenu();
+}
+$("#menu").addEventListener("click", (e) => { const a = e.target.closest("a[data-v]"); if (!a) return; e.preventDefault(); openView(a.dataset.v); });
+$$(".sidelink[data-v]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openView(a.dataset.v); }));
+async function landing() {   // the page to open when the address names none: where the work is
+  if (location.hash.slice(1) || !collegeId()) return;
+  let o; try { o = await api("/api/overview"); } catch { return; }
+  if (!o.loaded) return;
+  if (o.has_schedule) await openView("timetable"); else if (me && me.role === "admin") await openView("generate");
+}
 async function afterFileEdit() {   // the files were read again: old conditions and timetable are gone
   setupStep = 2; await loadConditions(); await loadSchedule(); await syncStepLocks();
 }
@@ -1041,7 +1107,7 @@ async function loadPrep() {
   const LV = { error: ["error", "✕", "จัดไม่ได้"], warn: ["warn", "!", "ระบบจัดการให้"], info: ["ok", "i", "ข้อมูล"], ok: ["ok", "✓", ""] };
   applyGate(d.gate);
   $("#chk_gate").innerHTML = gateSummary(d.gate);
-  const fnd = (stage) => (d.findings || []).filter((x) => x.stage === stage).map((x) => { const [c, ic] = LV[x.level] || LV.info; return `<div class="finding ${c}"><span class="st ${c}">${ic}</span><div><b>${esc(x.file)}</b>${wtChip(x)} ${esc(x.message)}${x.fix ? `<small>${esc(x.fix)}</small>` : ""}${x.code === "condition_infeasible" && me.role === "admin" ? `<div class="fixchoice"><button class="btn sm primary" type="button" data-relax>ให้ระบบปรับให้ทั้งหมด</button><button class="btn sm out" type="button" data-manual>ไปแก้เองที่แท็บ “แก้เงื่อนไข”</button><small class="muted">ระบบจะลดขั้นต่ำของครูลงเท่าที่ทำได้จริง เป็นเงื่อนไขที่ยกเลิกคืนได้</small></div>` : ""}</div></div>`; }).join("");
+  const fnd = (stage) => (d.findings || []).filter((x) => x.stage === stage).map((x) => { const [c, ic] = LV[x.level] || LV.info; return `<div class="finding ${c}"><span class="st ${c}">${ic}</span><div><b>${esc(x.file)}</b>${wtChip(x)} ${esc(x.message)}${x.fix ? `<small>${esc(x.fix)}</small>` : ""}${x.code === "condition_infeasible" && me.role === "admin" ? `<div class="fixchoice"><button class="btn sm primary" type="button" data-relax>ให้ระบบปรับให้ทั้งหมด</button><button class="btn sm out" type="button" data-manual>ไปแก้เองที่เมนู “เงื่อนไข”</button><small class="muted">ระบบจะลดขั้นต่ำของครูลงเท่าที่ทำได้จริง เป็นเงื่อนไขที่ยกเลิกคืนได้</small></div>` : ""}</div></div>`; }).join("");
   const n2 = (d.findings || []).filter((x) => x.stage === 2).length;
   $("#chk_findings").innerHTML = n2 ? `<h4 style="margin:18px 0 6px">ความสัมพันธ์ระหว่างไฟล์ (${n2} ข้อสังเกต)</h4>${fnd(2)}`
     : d.clean ? "" : '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ความสัมพันธ์ระหว่างไฟล์ถูกต้อง</b></div><small>ทุกรหัสที่ไฟล์หนึ่งอ้างถึงในอีกไฟล์ มีอยู่จริง และไม่มีแถวซ้ำ</small></div>';
@@ -1058,7 +1124,7 @@ async function loadPrep() {
   const errs = ((d.gate && d.gate.items) || []).filter((x) => x.tier === "serious" || x.tier === "fatal");
   const bw = $("#blockwarn");
   bw.hidden = !errs.length || !!(d.gate && d.gate.stop);   // a stop has its own red bar at the top
-  bw.innerHTML = errs.length ? `<b>พบ ${errs.length} ปัญหาที่ทำให้จัดตารางไม่ครบ</b><small>${esc(errs[0].file)} ${esc(errs[0].message)} · ดูรายละเอียดที่ขั้นที่ 2 เมื่อคลิก เริ่มจัดตาราง ระบบจะขอการยืนยันอีกครั้ง</small>` : "";
+  bw.innerHTML = errs.length ? `<b>พบ ${errs.length} ปัญหาที่ทำให้จัดตารางไม่ครบ</b><small>${esc(errs[0].file)} ${esc(errs[0].message)} · ดูรายละเอียดที่เมนู ตรวจสอบ เมื่อคลิก เริ่มจัดตาราง ระบบจะขอการยืนยันอีกครั้ง</small>` : "";
   $("#chk_clean").innerHTML = d.clean ? '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ไฟล์ครบและถูกต้อง ผ่านอัตโนมัติ</b></div><small>ไม่ต้องแก้ไขอะไร กดถัดไปได้เลย</small></div>' : "";
   const info = (d.fixes && d.fixes.info) || [];
   const used = info.filter((x) => !String(x.kind).startsWith("unspecified")), unspec = info.filter((x) => String(x.kind).startsWith("unspecified"));
@@ -1103,6 +1169,7 @@ function condCount() { return window._conds || 0; }
 function renderConditions(list) {
   const n = list.length; window._conds = n;
   const cc = $("#condcount"); cc.hidden = !n; cc.textContent = n; $("#condpanel").hidden = !n;
+  const mc = $("#menucond"); if (mc) { mc.hidden = !n; mc.textContent = n; }
   $("#condlist").innerHTML = n ? list.map((c) => `<div class="condrow"><span>${esc(c.text)}</span><button class="btn sm" type="button" data-cid="${esc(c.id)}">ยกเลิกเงื่อนไขนี้</button></div>`).join("")
     : '<p class="muted" style="margin:0">ยังไม่มีเงื่อนไขที่ตั้งเพิ่ม ถ้าตั้งแล้วจะขึ้นที่นี่ และยกเลิกได้</p>';
   if (window._gate && window._gate.stop) $$("#condlist [data-cid]").forEach((b) => { const off = !window._gate.can_remove_conditions; b.disabled = off; b.title = off ? "ลบเงื่อนไขไม่ได้ ข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ก่อน" : ""; });
@@ -1134,15 +1201,15 @@ async function regenerate(reasons) {
   const finish = async (j) => {
     busyRegen = false; $("#go").disabled = false;
     if (j.status === "error") { showNotice("bad", `<b>จัดตารางใหม่ไม่สำเร็จ</b><p>${esc(j.error)}</p>`); return; }
-    if (j.status === "cancelled" && !j.run_id) { showNotice("warn", "<b>ยกเลิกการจัดตารางแล้ว</b><p>เงื่อนไขที่ตั้งไว้ยังอยู่ สามารถคลิกจัดตารางใหม่ได้ที่แท็บ แก้เงื่อนไข</p>"); return; }
+    if (j.status === "cancelled" && !j.run_id) { showNotice("warn", "<b>ยกเลิกการจัดตารางแล้ว</b><p>เงื่อนไขที่ตั้งไว้ยังอยู่ สามารถคลิกจัดตารางใหม่ได้ที่เมนู เงื่อนไข</p>"); return; }
     await loadSchedule(); loadOverview();
     let rep = null; try { rep = await api("/api/report"); } catch { /* ignore */ }
     const m = rep && rep.metrics, v = rep && rep.verification;
     const full = rep && completeness(rep).full, clean = v && !v.conflicts;
     const una = v && v.checks.find((c) => c.key === "unavailable");
     const lines = [];
-    if (m) lines.push(full ? `วางครบ ${m.demand_periods.toLocaleString()} คาบ` : `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ (ที่เหลือดูสาเหตุในแท็บ สรุปผล)`);
-    if (v) lines.push(clean ? "ไม่มีคาบชนกัน" : `พบคาบชนกัน ${v.conflicts} จุด ดูที่แท็บ สรุปผล`);
+    if (m) lines.push(full ? `วางครบ ${m.demand_periods.toLocaleString()} คาบ` : `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ (ที่เหลือดูสาเหตุที่เมนู สรุปผล)`);
+    if (v) lines.push(clean ? "ไม่มีคาบชนกัน" : `พบคาบชนกัน ${v.conflicts} จุด ดูที่เมนู สรุปผล`);
     if (una && una.ok) lines.push("ตรวจแล้ว ไม่มีคาบสอนในเวลาที่ครูไม่ว่าง");
     if (j.changes) {
       const mv = j.changes.moved, tot = j.changes.total;

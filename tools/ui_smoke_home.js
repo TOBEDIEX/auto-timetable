@@ -10,7 +10,7 @@ const { chromium, devices } = require('playwright');
   const ok = (label, v) => console.log(label.padEnd(46), v === true ? 'ok' : v === false ? 'FAIL' : v);
   await p.goto(base + '/'); await p.fill('#lu', 'admin'); await p.fill('#lp', process.env.TT_PASS || 'admin1234'); await p.click('#loginform button');
   await p.waitForSelector('#app:not([hidden])'); await p.evaluate(() => localStorage.setItem('tt_guide_off', '1')); await p.reload(); await p.waitForSelector('#app:not([hidden])');
-  ok('nav says หน้าแรก, not ภาพรวม', (await p.textContent('#nav')).includes('หน้าแรก') && !(await p.textContent('#nav')).includes('ภาพรวม'));
+  ok('menu says นำเข้าข้อมูล, never ภาพรวม/หน้าแรก', (await p.textContent('#menu')).includes('นำเข้าข้อมูล') && !/ภาพรวม|หน้าแรก/.test(await p.textContent('#menu')));
   ok('empty state shown', await p.$eval('#colempty', e => !e.hidden));
   await p.click('[data-sample="small"]'); await p.waitForTimeout(600);
   ok('no name: refused, nothing created', (await list()).length === 0 && await p.evaluate(() => document.activeElement.id === 'cname'));
@@ -28,6 +28,8 @@ const { chromium, devices } = require('playwright');
   const act = await p.$eval('#collist .ccard.active h3', e => e.textContent); ok('open the other one', act === A);
   ok('name box follows the open college', await p.$eval('#cname', e => e.value) === A);
   ok('summary tiles belong to A', await p.$eval('#s_groups', e => e.textContent) === '6');
+  ok('opening a college lands where its work is, not on the upload page', await p.evaluate(() => document.body.dataset.page) !== 'overview');
+  await p.click('#menu a[data-v="upload"]', { force: true }); await p.waitForTimeout(500);
   // same name -> asks; cancel changes nothing
   await p.click('[data-sample="medium"]'); await p.waitForSelector('#dupdlg[open]');
   ok('duplicate name warns about losing data', (await p.textContent('#dup_warn')).includes('หายไป'));
