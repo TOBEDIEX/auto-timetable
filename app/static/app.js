@@ -315,6 +315,8 @@ const FIX_PLAIN = {
   rooms_capacity: ["read", "อ่านความจุห้องแล้ว จึงจัดกลุ่มลงเฉพาะห้องที่จุพอ"], advisors_read: ["read", "อ่านครูที่ปรึกษาของแต่ละกลุ่มแล้ว"],
   teacher_columns: ["read", "อ่านข้อมูลเพิ่มของครูแล้ว (ตำแหน่ง แผนก ชั่วโมงสอน เวลาที่ไม่สะดวก)"], subject_columns: ["read", "อ่านข้อมูลเพิ่มของวิชาแล้ว (ชนิดห้อง เรียนรวม เวลาที่ล็อก)"],
   fixed_time_read: ["read", "อ่านเวลาที่ล็อกไว้ของรายวิชาแล้ว (เช่น ลูกเสือ พุธ 15:00-17:00)"],
+  joint_read: ["read", "อ่านวิชาเรียนรวมจากไฟล์แล้ว หลายกลุ่มเรียนพร้อมกัน เวลาเดียวกัน ห้องเดียวกัน (ครูแต่ละกลุ่มต่างคนกัน)"],
+  every_day_read: ["read", "อ่านครูที่ต้องสอนทุกวันจากไฟล์แล้ว ระบบจัดให้ทุกคนมีคาบสอนครบทุกวัน"],
   joint_inferred: ["read", "วิชาที่ล็อกเวลาเดียวกันหลายกลุ่ม ระบบจัดเป็นวิชาเรียนรวม (เวลาเดียวกัน ห้องเดียวกัน ครูต่างคนกัน)"],
   advisors_read: ["read", "อ่านครูที่ปรึกษาของกลุ่มเรียนแล้ว"],
   teacher_assigned: ["read", "เลือกครูให้แต่ละวิชาจากรายชื่อครูที่สอนวิชานั้นได้แล้ว"],
@@ -1194,7 +1196,9 @@ async function aiSend() {
     const im = r.impact ? `<div class="impact"><b>ผลกระทบต่อตารางตอนนี้</b><span>${r.impact.blocks ? `ต้องย้ายหรือปรับ ${r.impact.blocks} บล็อก (${r.impact.periods} คาบ)` + (r.impact.groups.length ? ` ของกลุ่ม ${r.impact.groups.map(esc).join(", ")}${r.impact.groups_total > r.impact.groups.length ? ` และอีก ${r.impact.groups_total - r.impact.groups.length} กลุ่ม` : ""}` : "") : "ไม่กระทบตารางที่จัดไว้ตอนนี้"}</span></div>` : "";
     const acts = r.actions.length
       ? `<div class="acts"><b>ระบบจะตั้งเงื่อนไขต่อไปนี้:</b>${r.actions.map((a, i) => `<label class="${a.warn ? "flagged" : ""}"><input type="checkbox" data-i="${i}" ${a.warn ? "" : "checked"}> ${esc(a.text)}${a.warn ? `<small class="warnline">⚠ ${esc(a.warn)} เลือกเครื่องหมายเองหากถูกต้อง</small>` : ""}</label>`).join("")}${im}<button class="btn primary lg" type="button" data-apply>${window.hasSchedule === false ? "ยืนยันเงื่อนไขนี้" : "ยืนยัน แล้วจัดตารางใหม่"}</button><small>หากไม่ถูกต้อง สามารถพิมพ์ข้อความใหม่ได้ ระบบจะไม่เปลี่ยนแปลงข้อมูลจนกว่าจะคลิกยืนยัน</small></div>` : "";
-    const b = aiBubble("bot" + (r.type === "ask" ? " ask" : ""), esc(r.text) + acts + rej + renderWhy(r.explain) + (r.mode !== "llm" ? `<div class="muted" style="font-size:13px;margin-top:4px">${esc(r.mode)}</div>` : ""));
+    const choices = (r.choices || []).length ? `<div class="chips askchips" role="group" aria-label="เลือกคำตอบ">${r.choices.map((x) => `<button class="chip" type="button" data-choice="${esc(x)}">${esc(x)}</button>`).join("")}</div>` : "";
+    const b = aiBubble("bot" + (r.type === "ask" ? " ask" : ""), esc(r.text) + choices + acts + rej + renderWhy(r.explain) + (r.mode !== "llm" ? `<div class="muted" style="font-size:13px;margin-top:4px">${esc(r.mode)}</div>` : ""));
+    b.querySelectorAll("[data-choice]").forEach((x) => x.addEventListener("click", () => { $("#ai_text").value = x.dataset.choice; aiSend(); }));
     const ap = b.querySelector("[data-apply]");
     if (ap && window._gate && window._gate.stop) { ap.disabled = true; ap.title = "ยังเพิ่มเงื่อนไขไม่ได้ ข้อมูลมีปัญหาร้ายแรง"; }
     if (ap) ap.addEventListener("click", async () => {

@@ -59,8 +59,42 @@ def find_teachers(prob, text):
     return _best([(t.id, t.name) for t in prob.teachers.values()], text, TITLE)
 
 
+def group_short(prob, g) -> str:
+    """'ปวช.1/1 คอมพิวเตอร์ธุรกิจ' -> 'ปวช.1/1' when that first word names the group on its own (it is how people say it)."""
+    parts = str(g.name).split()
+    if len(parts) > 1 and len(parts[0]) >= 4 and sum(1 for x in prob.groups.values() if str(x.name).split()[:1] == [parts[0]]) == 1:
+        return parts[0]
+    return g.name
+
+
 def find_groups(prob, text):
-    return _best([(g.id, g.name) for g in prob.groups.values()], text, r"กลุ่ม(?:เรียน)?", bare=True)
+    items = [(g.id, g.name) for g in prob.groups.values()]
+    items += [(g.id, group_short(prob, g)) for g in prob.groups.values() if group_short(prob, g) != g.name]   # "ปวช.1/1" for "ปวช.1/1 คอมพิวเตอร์ธุรกิจ"
+    seen, out = set(), []
+    for iid, pos in _best(items, text, r"กลุ่ม(?:เรียน)?", bare=True):
+        if iid not in seen:
+            seen.add(iid)
+            out.append((iid, pos))
+    return out
+
+
+class Ask(str):
+    """A follow-up question; `choices` are the answers the page may offer as buttons."""
+    choices: list = []
+
+
+def _need_group(prob, sid, groups):
+    """A subject taught to several groups that meet separately: which group is meant? (None when it is clear)"""
+    if groups:
+        return None
+    from .conditions import find_courses
+    cs = find_courses(prob, sid)
+    gids = sorted({c.group_id for c in cs})
+    if len(gids) < 2 or (cs[0].joint and len({c.joint for c in cs}) == 1):
+        return None
+    q = Ask(f"วิชา {cs[0].subject} มี {len(gids)} กลุ่มที่เรียนแยกกัน หมายถึงกลุ่มไหนครับ (กดเลือก หรือพิมพ์ชื่อกลุ่ม)")
+    q.choices = [group_short(prob, prob.groups[g]) for g in gids if g in prob.groups]
+    return q
 
 
 def find_rooms(prob, text):
@@ -126,10 +160,12 @@ def _clock(text):
 
 def parse_periods(text: str, cfg):
     """-> {"from": a, "to": b} (1-based periods), or None when the whole day is meant / nothing was said."""
-    m = re.search(r"คาบ(?:ที่)?\s*(\d{1,2})(?:\s*(?:-|–|ถึง)\s*(\d{1,2}))?", text)
+    m = re.search(r"คาบ(?:ที่)?\s*(\d{1,2})(?:\s*(-|–|—|ถึง|และ|กับ|,)\s*(?:คาบ(?:ที่)?\s*)?(\d{1,2}))?", text)
     if m:
         a = int(m.group(1))
-        b = int(m.group(2)) if m.group(2) else a
+        b = int(m.group(3)) if m.group(3) else a
+        if m.group(2) in ("และ", "กับ", ",") and abs(b - a) != 1:   # "คาบ 3 และ 4" is the run 3-4; "คาบ 1 และ 3" is not a run
+            b = a
         return {"from": min(a, b), "to": max(a, b)}
     per = _period_starts(cfg)
     clocks = _clock(text)
@@ -378,7 +414,10 @@ def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str
             # unless the sentence forbids or closes something
             studies = bool(re.search(r"เรียน", c)) and not re.search("|".join((KW_FORBID, KW_BLOCK, KW_CLOSE, KW_UNAVAIL)), c)
             if (re.search(KW_PIN, c) or studies) and at_time:
-                actions.append({"action": "subject_pin", **base, "day": tf["days"][0], "period": tf["from"]})
+                q = _need_group(prob, sid, groups)   # several separate groups and none named: the action is still read, the question is asked
+                if q:
+                    need = need or q
+                actions.append({"action": "subject_pin", **base, "day": tf["days"][0], "period": tf["from"], "period_to": tf.get("to")})
                 continue
             if re.search(KW_PIN, c):
                 need = need or "ให้เริ่มเรียนวันไหน คาบที่เท่าไรครับ (เช่น วันอังคาร คาบ 3)"

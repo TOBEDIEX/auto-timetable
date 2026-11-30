@@ -639,8 +639,11 @@ def _rule_chat(prob: Problem, hist: list[dict], facts: Optional[list[str]] = Non
             if actions:
                 return {"mode": mode, "type": "propose", "text": pre + "แปลงเป็นเงื่อนไขได้ดังนี้ ตรวจรายการก่อนกดยืนยัน" + _skipped_note(skipped), "actions": actions, "rejected": rej}
             rejected += rej
-    if need and not rejected:
-        return {"mode": mode, "type": "ask", "text": pre + need, "actions": [], "rejected": []}
+    if need and (not rejected or getattr(need, "choices", None)):   # a group question beats the plain "name the group" refusal
+        out = {"mode": mode, "type": "ask", "text": pre + need, "actions": [], "rejected": []}
+        if getattr(need, "choices", None):
+            out["choices"] = list(need.choices)     # the answers the page can offer as buttons (which group is meant)
+        return out
     return {"mode": mode, "type": "answer", "rejected": rejected, "actions": [],
             "text": pre + "ไม่แน่ใจว่าหมายถึงอะไร ลองพิมพ์ให้ชัดขึ้น เช่น ครูสมศรี ไม่ว่างวันศุกร์ช่วงบ่าย / ปิดวันศุกร์ทุกกลุ่ม / ห้อง LAB1 ปิดวันพุธ / วิชาการพัฒนาเว็บ เหลือ 2 คาบ"}
 

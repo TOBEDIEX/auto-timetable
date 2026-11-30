@@ -730,8 +730,16 @@ def validate(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
             for who, bad in (("ครู", t.unavailable if t else set()), ("กลุ่มเรียน", g.unavailable if g else set()), ("ระบบ", cfg.blocked)):
                 if slots & bad:
                     return None, f"ล็อกที่นี่ไม่ได้: {who}ไม่ว่างในช่วงเวลานั้น" + (f" ({g.name})" if who == "กลุ่มเรียน" and g else "")
-        return {"action": kind, "course_ids": ids, "day": DAY_NAMES[d], "period": p, "key": f"{kind}:{','.join(ids)}",
-                "text": f"ล็อกวิชา {label} ให้เริ่ม{DAY_NAMES[d]} คาบ {p} ({cfg.time_of(p - 1)})"}, ""
+        rng = f"คาบ {p}" if first == 1 else f"คาบ {p}–{p + first - 1}"
+        times = f"{cfg.time_of(p - 1)}–{cfg.time_of(p - 1 + first)}"
+        who = f"{cs[0].subject}ทั้ง {len({x.group_id for x in cs})} กลุ่ม" if len({x.group_id for x in cs}) > 1 else label + " "
+        out = {"action": kind, "course_ids": ids, "day": DAY_NAMES[d], "period": p, "key": f"{kind}:{','.join(ids)}",
+               "text": f"ย้าย{who}ไปวัน{DAY_NAMES[d]} {rng} ({times})"}
+        end = a.get("period_to")
+        if isinstance(end, int) and end - p + 1 != first:   # said "คาบ 3-5" for a 2-period block: say what will really happen
+            out["period_to"] = end
+            out["warn"] = f"ช่วงที่ระบุคือคาบ {p}–{end} ({end - p + 1} คาบ) แต่วิชานี้เรียนต่อเนื่อง {first} คาบ ระบบจะจัดให้เรียน {rng} ({times})"
+        return out, ""
     slots, s, err = resolve_slots(a, cfg)  # subject_forbid
     if err:
         return None, err

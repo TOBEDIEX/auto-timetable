@@ -41,6 +41,7 @@ ALIASES = {
         # optional: what the printed forms and the score sheet need (position, department, weekly hours)
         "role": ["role", "position", "ตำแหน่ง"],
         "dept": ["department", "dept", "แผนก"],
+        "every_day": ["every_day", "teach_every_day", "สอนทุกวัน", "ต้องสอนทุกวัน", "ทุกวัน"],
         "min_per_week": ["min_per_week", "min_hours", "ชั่วโมงสอนต่ำสุด", "ชั่วโมงขั้นต่ำ"],
         "max_per_week": ["max_per_week", "max_hours", "ชั่วโมงสอนสูงสุดต่อสัปดาห์", "ชั่วโมงสูงสุดต่อสัปดาห์"],
     },
@@ -85,14 +86,14 @@ TABLES = ["teachers", "rooms", "groups", "courses", "students"]
 FILE_NAMES = {t: f"{t}.csv" for t in TABLES}
 
 TEMPLATE_HEADERS = {
-    "teachers": ["id", "name", "max_per_day", "unavailable", "role", "department", "min_per_week", "max_per_week"],
+    "teachers": ["id", "name", "max_per_day", "unavailable", "role", "department", "min_per_week", "max_per_week", "every_day"],
     "rooms": ["id", "name", "capacity", "type"],
     "groups": ["id", "name", "size", "advisor"],
     "courses": ["id", "subject", "group_id", "teacher_id", "periods", "room_type", "block", "fixed_time", "joint"],
     "students": ["id", "name", "group_id"],
 }
 TEMPLATE_EXAMPLE = {
-    "teachers": [["T01", "ครูสมศรี", "6", "จ.1;จ.2;ศ", "หัวหน้าแผนก", "คอมพิวเตอร์", "18", "24"], ["T02", "ครูวิชัย", "6", "", "ครูประจำ", "สามัญ", "", ""]],
+    "teachers": [["T01", "ครูสมศรี", "6", "จ.1;จ.2;ศ", "หัวหน้าแผนก", "คอมพิวเตอร์", "18", "24", "1"], ["T02", "ครูวิชัย", "6", "", "ครูประจำ", "สามัญ", "", "", ""]],
     "rooms": [["R01", "ห้อง 201", "40", "ทั่วไป"], ["L01", "LAB1", "30", "แล็บ"]],
     "groups": [["G01", "ปวส.1/1", "28", "ครูสมศรี"], ["G02", "ปวส.1/2", "26", "ครูวิชัย"]],
     "courses": [["C001", "การเขียนโปรแกรม", "G01", "T01", "4", "แล็บ", "2", "", ""],
@@ -315,6 +316,9 @@ def _read_extras(prob: Problem, issues: list, fname_of, teacher_extra: list, pin
     def info(kind, msg, file=""):
         issues.append(Issue("info", file, 0, msg, "", kind))
 
+    daily = [t.name for t in prob.teachers.values() if t.every_day]
+    if daily:
+        info("every_day_read", f"อ่านครูที่ต้องสอนทุกวัน {len(daily)} คน ({', '.join(daily[:4])}{' …' if len(daily) > 4 else ''}) ตามที่ไฟล์ระบุ", fname_of("teachers"))
     if teacher_extra:
         info("teacher_columns", f"อ่านข้อมูลเพิ่มของครู (ตำแหน่ง/แผนก/ชั่วโมงสอนต่อสัปดาห์) {len(teacher_extra)} คน", fname_of("teachers"))
     for gid, text in advisor_text.items():     # the class advisor, by teacher id or by name
@@ -342,6 +346,13 @@ def _read_extras(prob: Problem, issues: list, fname_of, teacher_extra: list, pin
             for c in cs:
                 c.joint = "J:" + subject
             made.append(f"{subject} ({len(cs)} กลุ่ม)")
+    explicit = defaultdict(set)
+    for c in prob.courses.values():
+        if c.joint and not any(c.subject == m.split(" (")[0] for m in made):
+            explicit[c.joint].add(c.group_id)
+    if explicit:
+        info("joint_read", "อ่านวิชาเรียนรวมจากไฟล์ (หลายกลุ่มเรียนพร้อมกัน เวลาเดียวกัน ห้องเดียวกัน ครูต่างคนกัน): "
+             + ", ".join(f"{tag.split(':', 1)[-1]} {len(gs)} กลุ่ม" for tag, gs in explicit.items()), fname_of("courses"))
     if made:
         info("joint_inferred", "ล็อกเวลาเดียวกันและคาบเท่ากัน ระบบจัดเป็นวิชาเรียนรวม (เวลาเดียวกัน ห้องเดียวกัน ครูต่างคนกัน): " + ", ".join(made), fname_of("courses"))
 
@@ -436,6 +447,7 @@ def build_problem(tables: dict, cfg: Optional[Config] = None, mapping: Optional[
                 t_.role, t_.dept = cell(row, "role"), cell(row, "dept")
                 lo_, hi_ = _to_int(cell(row, "min_per_week")), _to_int(cell(row, "max_per_week"))
                 t_.min_per_week, t_.max_per_week = (lo_ if lo_ and lo_ > 0 else None), (hi_ if hi_ and hi_ > 0 else None)
+                t_.every_day = str(cell(row, "every_day") or "").strip().lower() in ("1", "true", "yes", "y", "t", "ใช่", "ทุกวัน", "x", "✓")
                 if t_.role or t_.dept or t_.min_per_week or t_.max_per_week:
                     teacher_extra.append(t_.name)
             elif table == "rooms":
