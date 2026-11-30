@@ -48,6 +48,7 @@
       <a href="#overview" data-t="overview">หน้าแรก</a>
       <a href="#schedule" data-t="schedule">จัดตารางเรียน</a>
       <a href="#manual" data-t="manual">คู่มือการใช้งาน</a>
+      <a href="#admin" data-t="admin" class="admin-only">ผู้ดูแลระบบ</a>
     </nav>
     <div class="bar-right">
       <button class="iconbtn" id="themebtn" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง"><svg width="18" height="18"><use href="#i-moon"/></svg></button>
@@ -458,6 +459,25 @@
     </section>
 
     <!-- ============ คู่มือการใช้งาน ============ -->
+    <section id="admin" class="page" hidden>
+      <div class="subnav" id="admsub" role="tablist" aria-label="หมวดของผู้ดูแลระบบ">
+        <button role="tab" data-a="status" aria-selected="true">สถานะระบบ</button>
+        <button role="tab" data-a="settings" aria-selected="false">ตั้งค่าระบบ</button>
+      </div>
+      <div id="adm-status">
+        <div class="admcards" id="adm_cards"></div>
+        <section class="panel"><h3>ตรวจสุขภาพระบบ</h3><ul class="admchecks" id="adm_checks"></ul></section>
+        <section class="panel"><h3>งานจัดตารางที่กำลังทำ</h3><div id="adm_running"></div></section>
+        <section class="panel"><h3>ประวัติการจัดตาราง <small class="muted">100 ครั้งล่าสุด ทุกวิทยาลัย</small></h3><p class="muted" id="adm_24h"></p><div class="tablewrap" id="adm_history"></div></section>
+        <p class="muted" id="adm_refresh"></p>
+      </div>
+      <div id="adm-settings" hidden>
+        <p class="lead">ค่าเหล่านี้เก็บในฐานข้อมูล เปลี่ยนแล้วใช้ทันที ไม่ต้องรีสตาร์ต ช่องที่ไม่ได้แก้จะไม่ถูกส่ง</p>
+        <div id="adm_settings_body"></div>
+        <div class="row" style="margin-top:14px"><button class="btn primary lg" type="button" id="adm_save">บันทึกการตั้งค่า</button><span class="muted" id="adm_msg" role="status"></span></div>
+      </div>
+    </section>
+
     <section id="manual" class="page manual" hidden>
       <div class="card" id="manual-pics" hidden><div class="cardhead">คู่มือแบบภาพ</div><div class="cardbody">
         <div class="gallery" id="gallery"></div>

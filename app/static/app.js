@@ -16,7 +16,7 @@ function fixExportLinks() {   // a link is not an api() call, so it carries the 
   const id = collegeId();
   $$('#exportmenu a[href^="/api/export"]').forEach((a) => { const u = new URL(a.getAttribute("href"), location.origin); u.searchParams.delete("college"); if (id) u.searchParams.set("college", id); a.setAttribute("href", u.pathname + u.search); });
 }
-const UNBOUND_OK = /^\/api\/(login|logout|loginhint|me|colleges|rules|template|guide)/;   // calls that are not about one college's data
+const UNBOUND_OK = /^\/api\/(login|logout|loginhint|me|colleges|rules|template|guide|admin)/;   // calls that are not about one college's data
 function forgetCollege() { setCollege(""); try { document.cookie = "tt_college=; Path=/; Max-Age=0"; } catch { /* ignore */ } }
 async function api(path, opts = {}) {
   const o = { credentials: "same-origin", ...opts };
@@ -101,16 +101,18 @@ $("#logout").addEventListener("click", async () => { await api("/api/logout", { 
 $("#burger").addEventListener("click", () => { const o = $("#nav").classList.toggle("open"); $("#burger").setAttribute("aria-expanded", o); });
 
 /* ---------- routing ---------- */
-const PAGES = { overview: "หน้าแรก", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน" };
+const PAGES = { overview: "หน้าแรก", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน", admin: "ผู้ดูแลระบบ" };
 function route() {
   const h = location.hash.slice(1);
   const id = h.startsWith("manual") ? "manual" : (PAGES[h] ? h : "overview");   // "#manual-3" = a section of the manual
   if (id === "schedule" && !collegeId()) { location.hash = "#overview"; return; }   // nothing to show until a college is opened
+  if (id === "admin" && !(me && me.role === "admin")) { location.hash = "#overview"; return; }
   Object.keys(PAGES).forEach((p) => { $("#" + p).hidden = p !== id; });
   $$("#nav a").forEach((a) => (a.dataset.t === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   document.body.dataset.page = id; $("#pagetitle").textContent = PAGES[id]; $("#nav").classList.remove("open"); $("#burger").setAttribute("aria-expanded", "false");
   document.title = PAGES[id] + " · ตารางสอนอัตโนมัติ";
-  $("#stepper").style.display = id === "manual" ? "none" : "";
+  $("#stepper").style.display = (id === "manual" || id === "admin") ? "none" : "";
+  admStop(); if (id === "admin") admOpen();
   if (me && me.role === "admin") syncStepLocks();   // the six steps belong to the working pages, not the manual
   if (id === "overview") loadOverview(); else if (id === "schedule") loadSchedule();
   else if (h.startsWith("manual-")) { const el = document.getElementById(h); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }
@@ -124,6 +126,10 @@ function adoptCookie() {   // a new tab of the same browser continues with the c
 }
 async function boot() {
   try { me = await api("/api/me"); } catch { return showLogin(); }
+  if (me.maintenance) {   // the administrator closed the system for a while: say it on the login page
+    try { await api("/api/logout", { method: "POST" }); } catch { /* ignore */ }
+    await showLogin(); const er = $("#lerr"); er.textContent = me.maintenance; er.hidden = false; return;
+  }
   $("#login").hidden = true; $("#app").hidden = false;
   $("#whoname").textContent = me.username; $("#avatar").textContent = me.username.slice(0, 1).toUpperCase();
   $("#whorole").textContent = { admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" }[me.role] || me.role;
@@ -1225,3 +1231,77 @@ $("#ai_reset").addEventListener("click", aiReset);
 
 fixExportLinks();
 boot();
+
+
+/* ---------- administrator: system status and settings ---------- */
+var admTimer = 0, admTab = "status";
+function admStop() { if (admTimer) { clearInterval(admTimer); admTimer = 0; } }
+function admOpen() { admTab = admTab || "status"; admShow(admTab); }
+function admShow(tab) {
+  admTab = tab; admStop();
+  $$("#admsub button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.a === tab)));
+  $("#adm-status").hidden = tab !== "status"; $("#adm-settings").hidden = tab !== "settings";
+  if (tab === "status") { admLoadStatus(); admTimer = setInterval(admLoadStatus, 5000); } else admLoadSettings();
+}
+$$("#admsub button").forEach((b) => b.addEventListener("click", () => admShow(b.dataset.a)));
+const admFmtTime = (t) => t ? new Date(t * 1000).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "–";
+const admFmtSpan = (s) => { s = Math.round(s); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d} วัน ${h} ชม.` : h ? `${h} ชม. ${m} นาที` : m ? `${m} นาที` : `${s} วินาที`; };
+const ADM_STATUS = { done: ["ok", "สำเร็จ"], cancelled: ["warn", "ยกเลิก"], error: ["bad", "ผิดพลาด"], running: ["", "กำลังทำ"] };
+async function admLoadStatus() {
+  let d; try { d = await api("/api/admin/status"); } catch (e) { $("#adm_refresh").textContent = e.message; return; }
+  const s = d.system, card = (t, v, sub = "") => `<div class="admcard"><small>${esc(t)}</small><b>${esc(String(v))}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</div>`;
+  $("#adm_cards").innerHTML = card("เวอร์ชัน", s.version, "Python " + s.python + (s.ortools ? " · OR-Tools " + s.ortools : "")) + card("เปิดทำงานมาแล้ว", admFmtSpan(s.uptime_s))
+    + card("วิทยาลัยในระบบ", s.colleges, `โหลดในหน่วยความจำ ${s.loaded}`) + card("งานที่กำลังทำ", d.running.length)
+    + card("ฐานข้อมูล", s.db_mb + " MB") + card("พื้นที่ดิสก์ว่าง", s.free_gb === null ? "–" : s.free_gb + " GB", s.total_gb ? `จากทั้งหมด ${s.total_gb} GB` : "")
+    + card("หน่วยความจำที่ใช้", s.memory_mb === null ? "–" : s.memory_mb + " MB") + card("จำนวน CPU", s.cpus);
+  $("#adm_checks").innerHTML = d.checks.map((c) => `<li class="${c.ok ? "ok" : "warn"}"><span class="st" aria-hidden="true">${c.ok ? "✓" : "!"}</span><div><b>${esc(c.text)}</b>${c.hint ? `<small>${esc(c.hint)}</small>` : ""}</div></li>`).join("");
+  $("#adm_running").innerHTML = d.running.length
+    ? `<div class="tablewrap"><table><tr><th>วิทยาลัย</th><th>วิธี</th><th>ใช้เวลาแล้ว</th><th>เวลาสูงสุด</th><th></th></tr>${d.running.map((j) => `<tr><td>${esc(j.college || "(ยังไม่มีชื่อ)")}</td><td>${esc(j.method)}</td><td>${admFmtSpan(j.elapsed)}</td><td>${j.limit ? Math.round(j.limit) + " วิ" : "–"}</td><td>${j.cancelling ? '<span class="pill warn">กำลังหยุด…</span>' : `<button class="btn sm out" type="button" data-stop="${esc(j.id)}">หยุดงานนี้</button>`}</td></tr>`).join("")}</table></div>`
+    : '<p class="muted">ตอนนี้ไม่มีงานจัดตารางที่กำลังทำ</p>';
+  $$("#adm_running [data-stop]").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("หยุดงานจัดตารางนี้ใช่หรือไม่? ผลที่วางไปได้แล้วจะถูกเก็บไว้เท่าที่มี")) return;
+    try { await api(`/api/admin/jobs/${b.dataset.stop}/cancel`, { method: "POST" }); toast("สั่งหยุดแล้ว", 3000); admLoadStatus(); } catch (e) { toast(e.message, 6000); }
+  }));
+  const c24 = d.last24h || {}; $("#adm_24h").textContent = `24 ชั่วโมงที่ผ่านมา: สำเร็จ ${c24.done || 0} · ยกเลิก ${c24.cancelled || 0} · ผิดพลาด ${c24.error || 0}`;
+  $("#adm_history").innerHTML = d.history.length
+    ? `<table><tr><th>เริ่มเมื่อ</th><th>วิทยาลัย</th><th>วิธี</th><th>ใช้เวลา</th><th>วางได้</th><th>สถานะ</th><th>ข้อผิดพลาด</th></tr>${d.history.map((j) => { const st = ADM_STATUS[j.status] || ["", j.status];
+        return `<tr><td>${admFmtTime(j.started)}</td><td>${esc(j.college || "–")}</td><td>${esc(j.method)}</td><td>${j.seconds} วิ <small class="muted">(จำกัด ${j.time_limit ? Math.round(j.time_limit) : "–"})</small></td><td>${j.placed === null ? "–" : `${j.placed}/${j.demand}`}</td><td><span class="pill ${st[0]}">${st[1]}</span></td><td>${esc(j.error || "")}</td></tr>`; }).join("")}</table>`
+    : '<p class="muted">ยังไม่มีประวัติ (บันทึกตั้งแต่เริ่มใช้เวอร์ชันนี้)</p>';
+  $("#adm_refresh").textContent = "หน้านี้อัปเดตเองทุก 5 วินาที · ล่าสุด " + new Date().toLocaleTimeString("th-TH");
+}
+let admSpecs = [];
+async function admLoadSettings() {
+  let d; try { d = await api("/api/admin/settings"); } catch (e) { toast(e.message, 6000); return; }
+  admSpecs = d.settings; $("#adm_msg").textContent = "";
+  const field = (x) => {
+    const id = "as_" + x.key, ctl = x.kind === "bool" ? `<label class="chk"><input type="checkbox" id="${id}" ${x.value ? "checked" : ""}> เปิดใช้</label>`
+      : x.kind === "text" ? `<input id="${id}" type="text" value="${esc(String(x.value))}" maxlength="${x.max}">`
+      : `<input id="${id}" type="number" min="${x.min}" max="${x.max}" value="${esc(String(x.value))}">`;
+    const dflt = x.kind === "bool" ? (x.default ? "เปิด" : "ปิด") : x.kind === "text" ? "" : x.default;
+    return `<div class="admset" data-key="${esc(x.key)}"><label for="${id}"><b>${esc(x.label)}</b></label>${ctl}
+      <small>${esc(x.help)}</small>
+      <small class="muted">${x.is_default ? "ใช้ค่าตั้งต้น" : `แก้ล่าสุดโดย ${esc(x.updated_by || "–")} เมื่อ ${admFmtTime(x.updated)}`}${dflt !== "" ? ` · ค่าตั้งต้น: ${esc(String(dflt))}` : ""}
+      ${x.is_default ? "" : ` · <button class="linkbtn" type="button" data-reset="${esc(x.key)}">กลับไปใช้ค่าตั้งต้น</button>`}</small></div>`;
+  };
+  $("#adm_settings_body").innerHTML = d.groups.map((g) => {
+    const llm = g.id === "ai" ? `<p class="admllm ${d.llm.configured ? "ok" : ""}">${d.llm.configured ? `เซิร์ฟเวอร์ตั้งคีย์ AI ไว้แล้ว (${esc(d.llm.provider)} · ${esc(d.llm.model)}) คีย์ไม่แสดงในหน้านี้` : "เซิร์ฟเวอร์ยังไม่ได้ตั้งคีย์ AI ผู้ช่วยจึงใช้ตัวอ่านภาษาไทยแบบกฎในตัว (ตั้งคีย์ที่ตัวแปรสภาพแวดล้อม ดู DEPLOY.md)"}</p>` : "";
+    return `<section class="panel"><h3>${esc(g.label)}</h3>${llm}${d.settings.filter((x) => x.group === g.id).map(field).join("")}</section>`;
+  }).join("");
+  $$("#adm_settings_body [data-reset]").forEach((b) => b.addEventListener("click", () => admSave({ [b.dataset.reset]: null })));
+}
+async function admSave(changes) {
+  try {
+    await api("/api/admin/settings", { method: "PUT", json: { settings: changes } });
+    toast("บันทึกการตั้งค่าแล้ว ใช้ทันที", 4000); admLoadSettings(); $("#adm_msg").textContent = "บันทึกเมื่อ " + new Date().toLocaleTimeString("th-TH");
+  } catch (e) { $("#adm_msg").textContent = e.message; toast(e.message, 8000); }
+}
+$("#adm_save").addEventListener("click", () => {
+  const changes = {};
+  for (const x of admSpecs) {
+    const el = document.getElementById("as_" + x.key); if (!el) continue;
+    const v = x.kind === "bool" ? el.checked : x.kind === "text" ? el.value : el.value.trim();
+    if (String(v) !== String(x.value)) changes[x.key] = v;
+  }
+  if (!Object.keys(changes).length) { $("#adm_msg").textContent = "ไม่มีอะไรเปลี่ยน"; return; }
+  admSave(changes);
+});

@@ -43,6 +43,26 @@ CREATE TABLE IF NOT EXISTS sources (
   edited INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (college_id, idx)
 );
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated REAL NOT NULL,
+  updated_by TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS job_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job TEXT NOT NULL,
+  college_id INTEGER,
+  college TEXT NOT NULL DEFAULT '',
+  method TEXT NOT NULL DEFAULT '',
+  time_limit REAL,
+  started REAL NOT NULL,
+  seconds REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,
+  placed INTEGER,
+  demand INTEGER,
+  error TEXT NOT NULL DEFAULT ''
+);
 """
 AUTO_PREFIX = "ไม่ระบุชื่อ"
 
@@ -255,3 +275,58 @@ def import_legacy(name: str, doc: dict, summary: dict, files: list[tuple[str, by
         db.executemany("INSERT INTO sources (college_id, idx, name, data, edited) VALUES (?,?,?,?,?)",
                        [(cid, i, n, d, 1 if n in edited else 0) for i, (n, d) in enumerate(files)])
         return cid
+
+
+# ---------------------------------------------------------------- admin: settings and the log of timetable jobs
+def settings_all() -> dict:
+    """{key: (json text, updated, updated_by)} of every setting that was ever saved (the rest use their defaults)."""
+    with _LOCK:
+        return {r["key"]: (r["value"], r["updated"], r["updated_by"]) for r in _db().execute("SELECT key, value, updated, updated_by FROM settings")}
+
+
+def settings_save(values: dict, who: str) -> None:
+    """All or nothing: {key: json text}."""
+    with _Tx() as db:
+        for k, v in values.items():
+            db.execute("INSERT INTO settings(key, value, updated, updated_by) VALUES(?,?,?,?) "
+                       "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated=excluded.updated, updated_by=excluded.updated_by",
+                       (k, v, time.time(), who))
+
+
+def settings_forget(keys: list) -> None:
+    with _Tx() as db:
+        for k in keys:
+            db.execute("DELETE FROM settings WHERE key=?", (k,))
+
+
+JOB_LOG_KEEP = 2000
+
+
+def job_log_add(row: dict) -> None:
+    with _Tx() as db:
+        db.execute("INSERT INTO job_log(job, college_id, college, method, time_limit, started, seconds, status, placed, demand, error) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                   (row["job"], row.get("college_id"), row.get("college", ""), row.get("method", ""), row.get("time_limit"), row["started"],
+                    row.get("seconds", 0), row["status"], row.get("placed"), row.get("demand"), (row.get("error") or "")[:500]))
+        db.execute("DELETE FROM job_log WHERE id <= (SELECT MAX(id) FROM job_log) - ?", (JOB_LOG_KEEP,))
+
+
+def job_log_list(limit: int = 100) -> list[dict]:
+    with _LOCK:
+        return [dict(r) for r in _db().execute("SELECT * FROM job_log ORDER BY id DESC LIMIT ?", (int(limit),))]
+
+
+def job_log_counts(since: float) -> dict:
+    with _LOCK:
+        return {r["status"]: r["n"] for r in _db().execute("SELECT status, COUNT(*) n FROM job_log WHERE started >= ? GROUP BY status", (since,))}
+
+
+def db_bytes() -> int:
+    try:
+        return sum(p.stat().st_size for p in (_PATH, Path(str(_PATH) + "-wal"), Path(str(_PATH) + "-shm")) if p and p.exists())
+    except OSError:
+        return 0
+
+
+def db_path() -> Optional[Path]:
+    return _PATH

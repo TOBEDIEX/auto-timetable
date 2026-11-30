@@ -36,8 +36,14 @@ def _openai_cfg() -> Optional[tuple[str, str]]:
     return (base.rstrip("/"), key) if base and key else None
 
 
-def llm_available() -> bool:
+def llm_configured() -> bool:
+    """A key is set on the server (whatever the administrator chose in the settings page)."""
     return bool(_openai_cfg() or os.environ.get("ANTHROPIC_API_KEY"))
+
+
+def llm_available() -> bool:
+    from . import admin as _adm
+    return llm_configured() and bool(_adm.get("llm_enabled"))
 
 
 def llm_info() -> dict:

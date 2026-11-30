@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import archives, assistant, editing, filecheck, loader, merge, official, sample, security, views
+from . import admin as adm, archives, assistant, editing, filecheck, loader, merge, official, sample, security, views
 from . import explain, fontsel, report_pdf, report_xlsx, rubric, severity, sources, store
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
@@ -277,7 +277,7 @@ class WorkspaceMiddleware:
 
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "")
-        if scope["type"] != "http" or not path.startswith("/api/") or path in self.UNBOUND_OK:
+        if scope["type"] != "http" or not path.startswith("/api/") or path in self.UNBOUND_OK or path.startswith("/api/admin/"):
             return await self.app(scope, receive, send)
         method = scope["method"]
         headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", [])}
@@ -342,7 +342,35 @@ class WorkspaceMiddleware:
                 _LAST[0] = ws
 
 
+class GuardMiddleware:
+    """Two refusals that need no route: the maintenance mode (everybody but the administrator) and an upload that is too big (judged by its
+    Content-Length before the body is read into memory)."""
+    OPEN = ("/api/login", "/api/logout", "/api/loginhint", "/api/me")
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if scope["type"] == "http" and path.startswith("/api/"):
+            role = ((scope.get("session") or {}).get("user") or {}).get("role")
+            if adm.get("maintenance") and role != "admin" and path not in self.OPEN and not path.startswith("/api/admin/"):
+                return await JSONResponse({"detail": adm.get("maintenance_message") or "ระบบปิดปรับปรุงชั่วคราว", "code": "maintenance"}, status_code=503)(scope, receive, send)
+            if scope["method"] == "POST" and path in ("/api/import", "/api/auto/import"):
+                headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", [])}
+                limit = adm.get("upload_max_mb") * 1048576
+                try:
+                    size = int(headers.get("content-length", "0"))
+                except ValueError:
+                    size = 0
+                if size > limit + 65536:     # a little room for the form's own framing
+                    return await JSONResponse({"detail": f"ไฟล์ที่ส่งมาใหญ่เกิน {adm.get('upload_max_mb')} MB (ตั้งไว้ที่หน้าผู้ดูแลระบบ > ตั้งค่าระบบ) ลดจำนวนไฟล์หรือแบ่งส่งทีละชุด",
+                                               "code": "upload_too_big"}, status_code=413)(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
 app.add_middleware(WorkspaceMiddleware)
+app.add_middleware(GuardMiddleware)
 app.add_middleware(SessionMiddleware, secret_key=os.environ.get("TT_SECRET", "dev-secret-change-me"),
                    max_age=60 * 60 * 12, same_site="lax")
 
@@ -367,6 +395,9 @@ def user(request: Request) -> dict:
     u = request.session.get("user")
     if not u:
         raise HTTPException(401, "กรุณาเข้าสู่ระบบ")
+    if adm.session_expired(u.get("at")):
+        request.session.clear()
+        raise HTTPException(401, "หมดเวลาเข้าสู่ระบบ กรุณาเข้าสู่ระบบใหม่")
     return u
 
 
@@ -379,11 +410,20 @@ def admin(u: dict = Depends(user)) -> dict:
 @app.post("/api/login")
 async def login(request: Request):
     body = await _json(request)
-    acc = USERS.get(str(body.get("username", "")).strip())
+    name = str(body.get("username", "")).strip()
+    acc = USERS.get(name)
+    key = f"{(request.client.host if request.client else '-')}|{name.lower()}"
+    wait = adm.login_locked(key)
+    if wait:
+        raise HTTPException(429, f"ใส่รหัสผิดหลายครั้ง ถูกล็อกชั่วคราว ลองใหม่อีก {max(1, round(wait / 60))} นาที")
     if not acc or acc["password"] != body.get("password"):
+        adm.login_failed(key)
         raise HTTPException(401, "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง")
-    request.session["user"] = {"username": body["username"].strip(), "role": acc["role"]}
-    return request.session["user"]
+    if adm.get("maintenance") and acc["role"] != "admin":
+        raise HTTPException(503, adm.get("maintenance_message") or "ระบบปิดปรับปรุงชั่วคราว")
+    adm.login_ok(key)
+    request.session["user"] = {"username": name, "role": acc["role"], "at": time.time()}
+    return {k: v for k, v in request.session["user"].items() if k != "at"}
 
 
 @app.post("/api/logout")
@@ -395,7 +435,8 @@ async def logout(request: Request, response: Response):
 
 @app.get("/api/me")
 async def me(u: dict = Depends(user)):
-    return {**u, "insecure": INSECURE if u.get("role") == "admin" else []}
+    return {**{k: v for k, v in u.items() if k != "at"}, "insecure": INSECURE if u.get("role") == "admin" else [],
+            "maintenance": (adm.get("maintenance_message") or "ระบบปิดปรับปรุงชั่วคราว") if adm.get("maintenance") and u.get("role") != "admin" else ""}
 
 
 # ---------------------------------------------------------------- import
@@ -424,9 +465,17 @@ def _set_pending(prob: Problem, issues: list, source: str, unmapped=None, raw=No
     return _pending_payload()
 
 
+def _check_upload_size(data: list) -> None:
+    """The same limit the guard applies to Content-Length, for an upload that did not state its size."""
+    limit = adm.get("upload_max_mb")
+    if sum(len(d) for _n, d in data) > limit * 1048576:
+        raise HTTPException(413, f"ไฟล์ที่ส่งมาใหญ่เกิน {limit} MB (ตั้งไว้ที่หน้าผู้ดูแลระบบ > ตั้งค่าระบบ) ลดจำนวนไฟล์หรือแบ่งส่งทีละชุด")
+
+
 @app.post("/api/import")
 async def import_files(files: list[UploadFile] = File(...), _: dict = Depends(admin)):
     data = [(f.filename or "file", await f.read()) for f in files]
+    _check_upload_size(data)
     if not data:
         raise HTTPException(400, "ไม่พบไฟล์")
     raw, cfg, read_issues = loader.read_files(data)
@@ -585,12 +634,12 @@ async def generate(request: Request, _: dict = Depends(admin)):
     try:
         seed = int(body.get("seed", 42))
         quality = body.get("quality", "normal")
-        tl = float(body["time_limit"]) if body.get("time_limit") not in (None, "", 0) else auto_time_limit(S.problem, quality)
+        tl = adm.clamp_limit(float(body["time_limit"]) if body.get("time_limit") not in (None, "", 0) else None, auto_time_limit(S.problem, quality))
     except (TypeError, ValueError):
         raise HTTPException(400, "seed/เวลาต้องเป็นตัวเลข")
     prev = S.current_run()
     keep = list(prev.placements) if (body.get("stable") and prev and method == "cpsat") else None
-    return {"job_id": _start_job(method, seed, max(2.0, min(600.0, tl)), bool(body.get("deterministic", False)),
+    return {"job_id": _start_job(method, seed, tl, bool(body.get("deterministic", False)),
                                  quick=(quality == "fast"), keep=keep)}
 
 
@@ -706,7 +755,25 @@ def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = Fal
             with S.lock:
                 S.stats["errors"] += 1
 
-    threading.Thread(target=work, daemon=True).start()
+    def log_end():
+        """One line in the system's log of timetable jobs, whatever the way it ended."""
+        try:
+            run = S.runs.get(job.get("run_id")) if job.get("run_id") else None
+            status = "cancelled" if job.get("superseded") else job["status"]
+            demand = sum(c.periods for c in prob.courses.values()) if prob else None
+            store.job_log_add({"job": job_id, "college_id": ws.college_id, "college": ws.college_name, "method": method, "time_limit": tl,
+                               "started": job["started"], "seconds": round(time.time() - job["started"], 1), "status": status,
+                               "placed": sum(p.length for p in run.placements) if run else None, "demand": demand, "error": job.get("error") or ""})
+        except Exception as e:     # a failed log line must never break a run
+            print("job log failed:", e)
+
+    def work_logged():
+        try:
+            work()
+        finally:
+            log_end()
+
+    threading.Thread(target=work_logged, daemon=True).start()
     return job_id
 
 
@@ -757,7 +824,7 @@ def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", qual
     gate = _gate()
     clean = _is_clean()
     needs_ack = bool(start and not ack and not gate["stop"] and _blocking())   # the same rules as /api/generate, for an import that starts straight away
-    job_id = _start_job(method, 42, auto_time_limit(prob, quality), False, replace=True, quick=(quality == "fast")) if (start and not needs_ack and not gate["stop"]) else None
+    job_id = _start_job(method, 42, adm.clamp_limit(None, auto_time_limit(prob, quality)), False, replace=True, quick=(quality == "fast")) if (start and not needs_ack and not gate["stop"]) else None
     return {"job_id": job_id, "needs_ack": needs_ack, "stopped": bool(gate["stop"]), "gate": gate, "clean": clean, "summary": prob.summary(), "fixes": S.fix_log, "files": S.file_report,
             "findings": S.findings, "merge": filecheck.merge_summary(prob, S.file_report)}
 
@@ -826,6 +893,7 @@ async def auto_import(files: list[UploadFile] = File(...), method: str = Form("c
     """Any file(s) in -> repaired -> timetable job started. Never asks the user to fix anything.
     append=true adds the files to the college's existing data instead of replacing it (see merge.py)."""
     data = [(f.filename or "file", await f.read()) for f in files]
+    _check_upload_size(data)
     if not data:
         raise HTTPException(400, "ไม่พบไฟล์")
     try:
@@ -1560,6 +1628,58 @@ async def guide_images(_: dict = Depends(user)):
 async def login_hint():
     """Public: which published default accounts the login page may show (none once real passwords are set)."""
     return {"accounts": security.default_accounts()}
+
+
+# ---------------------------------------------------------------- administrator: what the system is doing, and its settings
+def _running_jobs() -> list[dict]:
+    now = time.time()
+    out = []
+    for ws in list(WORKSPACES.values()):
+        for j in list(ws.jobs.values()):
+            if j["status"] == "running":
+                out.append({"id": j["id"], "college_id": ws.college_id, "college": ws.college_name, "method": j.get("method", ""),
+                            "started": j["started"], "elapsed": round(now - j["started"], 1), "limit": j.get("limit"),
+                            "cancelling": bool(j["cancel"].is_set())})
+    return sorted(out, key=lambda x: x["started"])
+
+
+@app.get("/api/admin/status")
+async def admin_status(_: dict = Depends(admin)):
+    info = adm.system_info(DATA_DIR)
+    llm = assistant.llm_info() if assistant.llm_configured() else {}
+    return {"system": {**info, "colleges": len(store.list_colleges(with_data_only=False)), "loaded": len(WORKSPACES)},
+            "checks": adm.health_checks(info, INSECURE, llm), "running": _running_jobs(),
+            "history": store.job_log_list(100), "last24h": store.job_log_counts(time.time() - 86400)}
+
+
+@app.post("/api/admin/jobs/{job_id}/cancel")
+async def admin_cancel_job(job_id: str, _: dict = Depends(admin)):
+    ws = JOB_WS.get(job_id)
+    job = ws.jobs.get(job_id) if ws else None
+    if job is None or job["status"] != "running":
+        raise HTTPException(404, "ไม่พบงานนี้ หรืองานนี้เสร็จไปแล้ว")
+    job["cancel"].set()
+    return {"ok": True, "college": ws.college_name}
+
+
+@app.get("/api/admin/settings")
+async def admin_settings(_: dict = Depends(admin)):
+    cfg = assistant.llm_info() if assistant.llm_configured() else {}
+    return {"settings": adm.listing(), "groups": [{"id": g, "label": l} for g, l in adm.GROUPS],
+            "llm": {"configured": bool(cfg), "provider": cfg.get("provider", ""), "model": cfg.get("model", "")}}
+
+
+@app.put("/api/admin/settings")
+async def admin_settings_put(request: Request, u: dict = Depends(admin)):
+    body = await _json(request)
+    changes = body.get("settings") if isinstance(body.get("settings"), dict) else None
+    if not changes:
+        raise HTTPException(400, "ไม่มีค่าที่ต้องการเปลี่ยน")
+    try:
+        adm.save(changes, u.get("username", ""))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return await admin_settings(u)
 
 
 @app.get("/healthz")
