@@ -339,6 +339,12 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
                           _cellstr(r[ei]) if ei is not None else ""))
         except (ValueError, IndexError):
             continue
+    seen_slot, uniq = set(), []
+    for s_ in slots:   # a day/period listed twice: the first row counts (the file check says so)
+        if (s_[1], s_[2]) not in seen_slot:
+            seen_slot.add((s_[1], s_[2]))
+            uniq.append(s_)
+    slots = uniq
     day_order = []
     for _, d, *_r in slots:
         if d not in day_order:

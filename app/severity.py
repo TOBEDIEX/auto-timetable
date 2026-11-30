@@ -40,6 +40,7 @@ CODES: dict[str, tuple[int, int, str]] = {
     "room_file_missing": (15, 0, "ไม่มีไฟล์ห้อง"),
     "bad_student_count": (8, 0, "จำนวนผู้เรียนไม่ใช่ตัวเลข"),
     "timeslot_dup": (8, 0, "ช่องเวลาซ้ำ"),
+    "timeslot_overlap": (8, 0, "เวลาของคาบซ้อนกัน"),
     "idle_teachers": (3, 0, "ครูที่ไม่มีวิชาสอน"),
 }
 LEVEL_DEFAULT = {"error": 60, "warn": 15, "info": 3, "ok": 0}   # a finding without a code (old saved data, hand-made) still gets a weight

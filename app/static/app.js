@@ -601,6 +601,31 @@ function wireEditing(root) {
   root.addEventListener("drop", (e) => { const td = e.target.closest("td.ok-slot"); if (td) { e.preventDefault(); dropOn(td, root); } });
 }
 $("#printbtn").addEventListener("click", () => window.print());
+/* PDF preview: the file is made, shown in a window, and only downloaded when the person presses the button */
+let pvUrl = "";
+function pvClose() { const d = $("#pvdlg"); if (d.open) d.close(); }
+$("#pvdlg").addEventListener("close", () => { $("#pv_frame").removeAttribute("src"); $("#pv_frame").hidden = true; if (pvUrl) { URL.revokeObjectURL(pvUrl); pvUrl = ""; } });
+$("#pv_close").addEventListener("click", pvClose);
+async function previewPdf(href, name) {
+  const d = $("#pvdlg"); if (!d.open) d.showModal();
+  $("#pv_title").textContent = "ตัวอย่าง PDF ก่อนดาวน์โหลด · " + name;
+  $("#pv_dl").hidden = $("#pv_tab").hidden = true; $("#pv_frame").hidden = true;
+  $("#pv_note").hidden = false; $("#pv_note").textContent = "กำลังสร้างตัวอย่าง… (ถ้าเลือก “ทั้งหมด” อาจใช้เวลาสักครู่)";
+  try {
+    const r = await fetch(href, { credentials: "same-origin" });
+    if (!r.ok) { let m = ""; try { m = (await r.json()).detail || ""; } catch { /* not json */ } throw new Error(m || "สร้างตัวอย่างไม่สำเร็จ"); }
+    const blob = await r.blob();
+    if (pvUrl) URL.revokeObjectURL(pvUrl);
+    pvUrl = URL.createObjectURL(blob);
+    $("#pv_dl").href = pvUrl; const q = new URL(href, location.origin).searchParams; $("#pv_dl").download = `timetable_${q.get("view") || "group"}${q.get("id") ? "" : "_all"}.pdf`;   // plain letters: some browsers drop Thai letters from a download name $("#pv_tab").href = pvUrl;
+    $("#pv_dl").hidden = $("#pv_tab").hidden = false;
+    $("#pv_frame").src = pvUrl; $("#pv_frame").hidden = false;
+    $("#pv_note").textContent = `ขนาดไฟล์ ${blob.size >= 1048576 ? (blob.size / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(blob.size / 1024)) + " KB"} · ถ้าไม่เห็นตัวอย่าง (บางเบราว์เซอร์/มือถือไม่แสดง PDF ในหน้านี้) กด “เปิดในแท็บใหม่” หรือ “ดาวน์โหลด PDF”`;
+  } catch (e) { $("#pv_note").textContent = e.message; toast(e.message, 6000); }
+}
+[["#xpdf", () => ($("#ent").selectedOptions[0] || {}).textContent || "ที่เปิดอยู่"], ["#xpdfall", () => "ทั้งหมด"]].forEach(([sel, nm]) => $(sel).addEventListener("click", (e) => {
+  e.preventDefault(); const m = $("#exportmenu"); if (m) m.open = false; previewPdf($(sel).getAttribute("href"), nm());
+}));
 $$("#subnav button").forEach((b) => b.addEventListener("click", () => {
   $$("#subnav button").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
   ["grid", "report", "find", "settings"].forEach((s) => { const el = $("#sec-" + s); if (el) el.hidden = s !== b.dataset.s; });
@@ -819,6 +844,7 @@ async function loadRules() {
   try {
     const r = await api("/api/rules");
     $("#hardlist").innerHTML = r.hard.map((h) => `<li><span class="pill bad">${h.id}</span><span class="grow">${esc(h.text)}</span></li>`).join("");
+    $("#softlist").innerHTML = (r.soft || []).filter((s) => s.weight > 0).sort((a, b) => b.weight - a.weight).map((s) => `${esc(s.text)} <b>(${s.weight})</b>`).join(" · ") || "ไม่มี";
   } catch { /* ignore */ }
 }
 async function loadLlm() {

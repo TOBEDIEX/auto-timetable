@@ -70,6 +70,19 @@
       <label class="gskip"><input type="checkbox" id="gskip"> ไม่แสดงคู่มือนี้อีกเมื่อเข้าสู่ระบบ (เปิดดูได้จากปุ่ม ? ด้านบน)</label>
     </div>
   </dialog>
+  <dialog id="pvdlg" aria-labelledby="pv_title">
+    <div class="pvbox2">
+      <div class="pvhead2">
+        <b id="pv_title">ตัวอย่าง PDF ก่อนดาวน์โหลด</b>
+        <span class="spacer"></span>
+        <a class="btn primary" id="pv_dl" href="#" download hidden>ดาวน์โหลด PDF</a>
+        <a class="btn out" id="pv_tab" href="#" target="_blank" rel="noopener" hidden>เปิดในแท็บใหม่</a>
+        <button class="btn out" id="pv_close" type="button">ปิด</button>
+      </div>
+      <p class="pvnote" id="pv_note" role="status">กำลังสร้างตัวอย่าง…</p>
+      <iframe id="pv_frame" title="ตัวอย่าง PDF" hidden></iframe>
+    </div>
+  </dialog>
   <dialog id="filedlg" aria-labelledby="fd_title">
     <div class="fdbox">
       <div class="fdhead">
@@ -231,6 +244,7 @@
               <div class="row"><button class="btn primary" type="button" id="stage_go">เริ่มอ่านไฟล์</button><button class="btn out" type="button" id="stage_more">เพิ่มไฟล์</button><button class="btn out" type="button" id="stage_clear">ล้างรายการ</button></div>
             </div>
             <p class="hero-sample"><span>ไม่มีไฟล์ ลองข้อมูลตัวอย่าง</span><button class="chip" data-sample="small" type="button">เล็ก</button><button class="chip" data-sample="medium" type="button">กลาง</button><button class="chip" data-sample="large" type="button">ใหญ่</button></p>
+            <p class="hero-template"><span>แม่แบบไฟล์ (ดูรูปแบบแล้วแก้เป็นข้อมูลของคุณ)</span><a class="chip" href="/api/template/official" download>ชุด 7 ไฟล์ CSV (ZIP)</a><a class="chip" href="/api/template/xlsx" download>Excel</a><a class="chip" href="/api/template/csv" download>CSV แบบตารางเดียว (ZIP)</a></p>
             <details class="more" id="moreopt">
               <summary>ตัวเลือกเพิ่มเติม</summary>
               <fieldset class="opt">
@@ -337,8 +351,8 @@
             <details class="menu" id="exportmenu">
               <summary class="btn primary">ส่งออกและพิมพ์</summary>
               <div class="menu-pop">
-                <a id="xpdf" href="#">PDF ของตารางที่เปิดอยู่</a>
-                <a id="xpdfall" href="#">PDF ทั้งหมด</a>
+                <a id="xpdf" href="#">ดูตัวอย่าง PDF ของตารางที่เปิดอยู่ ก่อนโหลด</a>
+                <a id="xpdfall" href="#">ดูตัวอย่าง PDF ทั้งหมด ก่อนโหลด</a>
                 <button id="metabtn" type="button" class="admin-only">ตั้งค่าหัวกระดาษของตารางพิมพ์ (ชื่อวิทยาลัย ภาคเรียน ผู้ลงนาม)</button>
                 <a id="xxlsx" href="#">Excel ฟอร์มวิทยาลัย ของที่เปิดอยู่</a>
                 <a id="xxlsxall" href="#">Excel ฟอร์มวิทยาลัย ทั้งหมด (1 ชีตต่อ 1 รายการ)</a>
@@ -418,7 +432,21 @@
                 <div class="field check"><label><input id="det" type="checkbox"> ทำซ้ำได้แน่นอน (ช้ากว่า)</label></div>
               </div>
             </details>
-            <details class="more"><summary>กฎที่ระบบใช้</summary>
+            <details class="more" id="rulesbox"><summary>กฎที่ระบบใช้และลำดับความสำคัญ</summary>
+              <h4 style="margin:12px 0 8px">ระบบให้ความสำคัญอะไรก่อน (เรียงจากสำคัญที่สุด)</h4>
+              <ol class="prio">
+                <li><b>กติกาบังคับ</b> คือกฎที่ผิดไม่ได้ (รายการด้านล่าง) กับเงื่อนไขบังคับที่คุณตั้ง เช่น ครูไม่ว่าง ห้องปิดใช้ ระบบไม่ยอมละเมิดเลย ถ้าทำไม่ได้จะบอกตรง ๆ ว่าเพราะอะไร</li>
+                <li><b>วางคาบให้ครบ</b> ภายใต้ข้อ 1 ระบบวางให้ได้มากที่สุดก่อนเสมอ ไม่ยอมแลกคาบที่หายกับความสวยงามของตาราง</li>
+                <li><b>ความต้องการแบบ “ถ้าเป็นไปได้”</b> ที่คุณตั้ง เช่น ไม่ให้เรียนหลัง 17:00 ทำให้เท่าที่ไม่กระทบข้อ 1–2</li>
+                <li><b>ความสวยงามของตาราง</b> ระบบถ่วงน้ำหนักเรื่องต่อไปนี้ ตัวเลขยิ่งมากยิ่งสำคัญ: <span id="softlist"></span></li>
+              </ol>
+              <h4 style="margin:12px 0 8px">ปัจจัยที่ระบบคำนึงถึง</h4>
+              <table class="factors"><tr><th>ปัจจัย</th><th>ระบบดูอะไร</th></tr>
+                <tr><td><b>ครู</b></td><td>สอนเฉพาะวิชาที่มีสิทธิ์ · ไม่สอนซ้อนคาบ · ไม่เกินเพดานคาบต่อวัน/สัปดาห์ · เวลาที่ไม่ว่าง · ชั่วโมงขั้นต่ำ</td></tr>
+                <tr><td><b>ห้อง</b></td><td>จุนักเรียนพอ · ชนิดห้องตรงกับวิชา · ไม่ถูกใช้ซ้อน · เวลาที่ปิดใช้</td></tr>
+                <tr><td><b>เวลา</b></td><td>คาบพักเที่ยง · เพดานคาบต่อวันของกลุ่ม · คาบติดกันไม่ข้ามพัก · เวลาที่ล็อกไว้</td></tr>
+                <tr><td><b>เงื่อนไขพิเศษ</b></td><td>ครูที่ปรึกษา · วิชาเรียนรวมหลายกลุ่ม · ครูต้องสอนทุกวัน · เงื่อนไขที่พิมพ์เพิ่มในขั้น 4</td></tr>
+              </table>
               <h4 style="margin:12px 0 8px">กฎที่ผิดไม่ได้</h4>
               <ul class="rules" id="hardlist"></ul>
               <h4 style="margin:16px 0 8px">เปรียบเทียบวิธีจัดตาราง</h4>

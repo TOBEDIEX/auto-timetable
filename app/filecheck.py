@@ -298,6 +298,22 @@ def crosscheck(files: list[tuple[str, bytes]], prob) -> list[dict]:
             dups = len(keys) - len(set(keys))
             if dups:
                 out.append(_finding("warn", 2, "timeslot.csv", f"มีช่องเวลาซ้ำ {dups} แถว (วันและคาบเดียวกัน)", "ใช้แถวแรก", code="timeslot_dup"))
+        i_s, i_e = official._col(h, "start"), official._col(h, "end")
+        if i_d is not None and i_p is not None and i_s is not None and i_e is not None:   # two different periods of one day whose times overlap
+            by_day = defaultdict(dict)
+            for r in rows:
+                if max(i_d, i_p, i_s, i_e) < len(r):
+                    a, b = official._minutes(str(r[i_s]).strip()), official._minutes(str(r[i_e]).strip())
+                    if a is not None and b is not None:
+                        by_day[str(r[i_d]).strip()].setdefault(str(r[i_p]).strip(), (a, b))
+            clash = []
+            for day, per in by_day.items():
+                seq = sorted(per.items(), key=lambda kv: kv[1])
+                clash += [f"{day} คาบ {p1} ({per[p1][0] // 60:02d}:{per[p1][0] % 60:02d}-{per[p1][1] // 60:02d}:{per[p1][1] % 60:02d}) ซ้อนกับคาบ {p2}"
+                          for (p1, _t1), (p2, t2) in zip(seq, seq[1:]) if t2[0] < per[p1][1]]
+            if clash:
+                out.append(_finding("warn", 2, "timeslot.csv", f"เวลาของคาบซ้อนกัน {len(clash)} จุด: " + "; ".join(clash[:3]),
+                                    "แก้เวลาเริ่ม/จบในไฟล์ให้คาบไม่ทับกัน (ระบบใช้เลขคาบในการจัด ไม่ได้ใช้เวลา แต่ตารางที่พิมพ์จะแสดงเวลาที่ซ้อนกัน)", code="timeslot_overlap"))
 
     # feasibility on the merged data (any format): can this ever fit?
     out += feasibility(prob)
