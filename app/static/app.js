@@ -747,7 +747,7 @@ async function renderOptCard(d) {
   const unspec = ((d.fixes && d.fixes.info) || []).filter((x) => String(x.kind).startsWith("unspecified"));
   const row = (title, sub, status, btn) => `<div class="optrow"><div><b>${title} <span class="opt">ไม่บังคับ</span></b>${sub ? `<small>${sub}</small>` : ""}${status}</div>${btn}</div>`;
   const brk = (st.break || []).length ? st.break.map((b) => "คาบ " + b).join(", ") : "ไม่มีคาบพัก";
-  const gridLines = `<ul><li>คาบพัก: <b>${esc(brk)}</b> <em>(${esc(src.break || "")})</em></li><li>จำนวนคาบสูงสุดต่อวันของกลุ่มเรียน: <b>${st.cap ? st.cap + " คาบ" : "ไม่จำกัด"}</b> <em>(${esc(src.cap || "")})</em></li><li>จำนวนคาบติดกันสูงสุดของหนึ่งช่วงเรียน: <b>${st.block ?? "-"} คาบ</b> <em>(${esc(src.block || "")})</em></li></ul>`;
+  const gridLines = `<ul><li>คาบพัก: <b>${esc(brk)}</b> <em>(${esc(src.break || "")})</em></li><li>จำนวนคาบสูงสุดต่อวันของกลุ่มเรียน: <b>${st.cap ? st.cap + " คาบ" : "ไม่จำกัด"}</b> <em>(${esc(src.cap || "")})</em></li><li>จำนวนคาบติดกันสูงสุดของหนึ่งช่วงเรียน: <b>${st.block ?? "-"} คาบ</b> <em>(${esc(src.block || "")})</em></li><li>แบ่งวิชาเช้า/บ่ายในวันเดียวกัน: <b>${st.split ? "เปิด" : "ปิด"}</b> <em>(${esc(src.split || "นโยบายของระบบ")})</em></li></ul>`;
   box.innerHTML = `<h4 id="opt_title">ตั้งค่าเพิ่มเติม <span class="opt">ไม่บังคับ</span></h4>
     <p>ระบบใช้ค่ามาตรฐานอยู่แล้ว สามารถข้ามส่วนนี้และคลิกถัดไปได้ ตั้งค่าเฉพาะเมื่อต้องการ</p>`
     + row("หัวกระดาษของตารางพิมพ์ (PDF / Excel)", "ชื่อสถานศึกษา ภาคเรียน ปีการศึกษา วันที่ ผู้ลงนาม และตรา (ตราเริ่มต้นคือของสำนักงานคณะกรรมการการอาชีวศึกษา เปลี่ยนได้) ใช้กับตารางสอนที่ส่งออก",
@@ -770,6 +770,7 @@ function openGridSettings(st) {
   set("#sd_break_mode", "#sd_break", bySrc("break") ? ((st.break || []).length ? "custom" : "none") : "default", (st.break || []).join(","));
   set("#sd_cap_mode", "#sd_cap", bySrc("cap") ? (st.cap ? "custom" : "none") : "default", st.cap || "");
   set("#sd_block_mode", "#sd_block", bySrc("block") ? "custom" : "default", st.block || "");
+  $("#sd_split").value = st.split ? "on" : "default";
   const lock = st.break_from_column;
   $("#sd_break_mode").disabled = $("#sd_break").disabled = !!lock;
   $("#sd_note").textContent = (lock ? "คาบพักถูกกำหนดจากคอลัมน์ในไฟล์ timeslot.csv จึงเปลี่ยนที่นี่ไม่ได้ " : "") + `ตารางนี้มี ${st.periods} คาบต่อวัน ช่วงต่อเนื่องที่ยาวที่สุดคือ ${st.longest_run} คาบ`;
@@ -782,6 +783,7 @@ $("#sd_save").addEventListener("click", async () => {
   pick("#sd_break_mode", "#sd_break", "break", (v) => v.trim());
   pick("#sd_cap_mode", "#sd_cap", "cap", (v) => v.trim());
   pick("#sd_block_mode", "#sd_block", "block", (v) => v.trim());
+  body.split = $("#sd_split").value === "on" ? "on" : "default";
   const hasWork = window.hasSchedule === true || condCount() > 0;
   if (!confirm("ต้องการบันทึกค่านี้และอ่านไฟล์ทั้งหมดใหม่ใช่หรือไม่?" + (hasWork ? "\n\nเงื่อนไขที่ตั้งไว้และตารางสอนเดิมจะถูกล้าง เนื่องจากเป็นของข้อมูลชุดเก่า" : ""))) return;
   $("#sd_save").disabled = true;

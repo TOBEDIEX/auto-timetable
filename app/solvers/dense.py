@@ -4,7 +4,8 @@ The ordinary model (cpsat.py) cuts every subject into blocks BEFORE solving (6 p
 rooms are nearly full (95% of the room-periods used) neither choice can be taken back, and the solver ends with periods that fit nowhere
 although a complete timetable exists. This model decides all three together, one yes/no per (subject of a group, day, period):
 
-  - a subject meets at most ONCE a day, as one run of consecutive periods that stays on one side of a break and is at most `block` long,
+  - a subject meets at most ONCE a day, as one run of consecutive periods that stays on one side of a break and is at most `block` long
+    (when the admin has opened Config.split_same_day: one run on each side of the break, still at most `block` periods a day in all),
   - how many periods it takes each day is left to the solver,
   - among the teachers who may teach it, exactly one is chosen (the earlier choice is only the starting guess).
 
@@ -144,17 +145,21 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
             # one run a day: a period starts a run when it is taken and the one before it is not; at most one such start
             sts = []
             for seg in segs:
+                seg_sts = []
                 for k, p in enumerate(seg):
                     if p not in lits_day:
                         continue
                     prev = lits_day.get(seg[k - 1]) if k > 0 else None
                     if prev is None:
-                        sts.append(lits_day[p])             # nothing before it: taking it IS a start
+                        seg_sts.append(lits_day[p])         # nothing before it: taking it IS a start
                     else:
                         st = m.new_bool_var(f"st_{cid}_{d}_{p}")
                         m.add(st >= lits_day[p] - prev)
-                        sts.append(st)
-            if len(sts) > 1:
+                        seg_sts.append(st)
+                if cfg.split_same_day and len(seg_sts) > 1:
+                    m.add(sum(seg_sts) <= 1)                # opened by the admin: one run on each side of the break
+                sts.extend(seg_sts)
+            if not cfg.split_same_day and len(sts) > 1:
                 m.add(sum(sts) <= 1)
             starts_all.extend(sts)
             day_all.extend(lits_day.values())
@@ -289,12 +294,19 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
         idx = 0
         for d in range(cfg.days):
             ps = sorted(taken.get((cid, d), ()))
-            if not ps:
-                continue
-            u = Unit(len(new_units), cid, idx, len(ps))
-            new_units.append(u)
-            timed.append((u, d, ps[0]))
-            idx += 1
+            runs, cur = [], []
+            for q in ps:                      # one run a day, or one on each side of the break when the admin opened that
+                if cur and q != cur[-1] + 1:
+                    runs.append(cur)
+                    cur = []
+                cur.append(q)
+            if cur:
+                runs.append(cur)
+            for run in runs:
+                u = Unit(len(new_units), cid, idx, len(run))
+                new_units.append(u)
+                timed.append((u, d, run[0]))
+                idx += 1
         chosen = [t for (cc, t), on in y_val.items() if cc == cid and on]
         if chosen:
             teachers[cid] = chosen[0]

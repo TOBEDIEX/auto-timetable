@@ -910,8 +910,8 @@ def _grid_settings() -> dict:
     longest = max(official._runs(cfg), default=0)
     src = cfg.sources or {}
     return {"editable": bool(p.source_format == "official" and S.sources), "break": [b for b in cfg.break_after], "cap": cfg.group_max_per_day,
-            "block": cfg.max_block, "periods": cfg.periods, "longest_run": longest,
-            "sources": {"break": src.get("break", ""), "cap": src.get("cap", ""), "block": src.get("block", "")},
+            "block": cfg.max_block, "periods": cfg.periods, "longest_run": longest, "split": bool(cfg.split_same_day),
+            "sources": {"break": src.get("break", ""), "cap": src.get("cap", ""), "block": src.get("block", ""), "split": src.get("split", "")},
             "break_from_column": str(src.get("break", "")).startswith("คอลัมน์ในไฟล์")}
 
 
@@ -970,6 +970,9 @@ async def settings_put(request: Request, _: dict = Depends(admin)):
             if n < 1 or (longest and n > longest):
                 raise HTTPException(422, f"จำนวนคาบติดกันต้องอยู่ระหว่าง 1 ถึง {longest} (ช่วงต่อเนื่องที่ยาวที่สุดของวัน)")
             want["block"] = str(n)
+    if "split" in body:
+        v = body["split"]
+        want["split"] = None if v in (None, "default", False, "false", "off") else "ใช่"
     if not want:
         raise HTTPException(400, "ไม่มีค่าที่ต้องการเปลี่ยน")
     files = list(S.sources)
@@ -981,13 +984,13 @@ async def settings_put(request: Request, _: dict = Depends(admin)):
         import io as _io
         data = next(d for n, d in files if n == kv_name)
         rows = [[c for c in r] for r in _csv.reader(_io.StringIO(official._decode(data))) if len(r) >= 2 and r[0].strip()]
-    keys = {"break": official._K_BREAK, "cap": official._K_GROUP_MAX, "block": official._K_BLOCK}
+    keys = {"break": official._K_BREAK, "cap": official._K_GROUP_MAX, "block": official._K_BLOCK, "split": official._K_SPLIT}
     from .loader import _norm
     for k, val in want.items():
         norm = {_norm(x) for x in keys[k]}
         rows = [r for r in rows if _norm(r[0]) not in norm]
         if val is not None:
-            rows.append([{"break": "คาบพัก", "cap": "เพดานคาบต่อวัน", "block": "คาบติดกันสูงสุด"}[k], val])
+            rows.append([{"break": "คาบพัก", "cap": "เพดานคาบต่อวัน", "block": "คาบติดกันสูงสุด", "split": "แบ่งวิชาในวันเดียวกัน"}[k], val])
     import csv as _csv
     import io as _io
     buf = _io.StringIO()

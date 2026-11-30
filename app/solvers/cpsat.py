@@ -564,7 +564,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     if dres is None:
         full = max(3.0, (0.7 if len(units) > 500 else 0.4) * limit - (time.time() - started))
         A, solverA, stA, a_vals, a_len = classic_a(max(3.0, 0.3 * limit) if use_dense else full)
-        if use_dense and a_len < A.total_len and not cancelled() and limit - (time.time() - started) > 6:
+        if use_dense and a_len < sum(u.length for u in units) and not cancelled() and limit - (time.time() - started) > 6:   # (blocks with no possible start are not in A.total_len)
             notes.append(f"A={solverA.status_name(stA)} {a_len}/{A.total_len} ({time.time() - started:.1f}s) → ลองตัวจัดแบบตัดคาบเองและเลือกครูไปพร้อมกัน")
             dres = dense_try(min(0.55 * limit, limit - (time.time() - started) - 3), "incomplete")
             left = full - (time.time() - started)

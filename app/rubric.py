@@ -173,11 +173,19 @@ def evaluate(prob: Problem, placements: list[Placement], verification: dict, met
             continue
         if len(ps) > need or same_day:
             split_bad.append(f"{c.subject} ({c.group_id}) แบ่ง {len(ps)} ช่วง" + (" ในวันเดียวกัน" if same_day else ""))
+    if cfg.split_same_day:   # the admin opened it: a subject may meet in a morning part and an afternoon part, so this is not counted
+        n_same = sum(1 for c in prob.courses.values() if len({p.day for p in by_course.get(c.id, [])}) < len(by_course.get(c.id, [])))
+        split_bad = [x for x in split_bad if "ในวันเดียวกัน" not in x]   # splits across days beyond what is needed still count
+        same_note = f" · เปิดให้แบ่งวิชาเช้า/บ่ายในวันเดียวกันได้ตามตั้งค่า (มี {n_same} วิชาที่แบ่ง ไม่นับเป็นฉีกคาบ)"
+    else:
+        same_note = ""
     items.append(_item(11, "violate" if split_bad else "ok",
                        (f"ฉีกคาบ {len(split_bad)} จาก {len(prob.courses)} วิชา: " + "; ".join(split_bad[:3])) if split_bad else
                        f"ไม่มีวิชาไหนฉีกคาบโดยไม่จำเป็น (วิชาที่แบ่งหลายวัน {split_nec} วิชา เพราะยาวเกินช่วงต่อเนื่องสูงสุด {maxrun} คาบ หรือถูกจัดไว้คนละวัน)"
                        + (f" · {split_for_late} วิชาแบ่งเพราะช่วงต่อเนื่องที่เลิกก่อน 17:00 ยาวสุด {maxrun_early} คาบ (ถ้าไม่แบ่งจะเรียนเลย 17:00 ซึ่งขัดข้อ 9)" if split_for_late else ""),
                        "อ่านว่า คาบของวิชาเดียวกันในวันเดียวกันต้องติดกัน และไม่แบ่งเกินความจำเป็น"))
+    if same_note:
+        items[-1]["detail"] += same_note
 
     # ---- 13: teachers of the computer department teach every day
     comp = [t for t in teachers if "คอม" in (getattr(t, "dept", "") or "")]

@@ -36,6 +36,7 @@ LUNCH = (12 * 60, 13 * 60)  # the document's lunch hour: what the documented bre
 SETTINGS_NAME = re.compile(r"^(?:config|configs|setting|settings|ตั้งค่า|การตั้งค่า)(?:[^a-zก-๙].*)?$", re.I)
 _K_BREAK = ("break_after", "break_periods", "break", "lunch", "พัก", "คาบพัก", "พักเที่ยง")
 _K_GROUP_MAX = ("group_max_per_day", "max_periods_per_day", "เพดานคาบต่อวัน", "คาบสูงสุดต่อวัน", "กลุ่มเรียนสูงสุดต่อวัน", "คาบต่อวันสูงสุด")
+_K_SPLIT = ("allow_split_same_day", "split_same_day", "แบ่งวิชาในวันเดียวกัน", "แบ่งวิชาเช้าบ่ายวันเดียวกัน")
 _K_BLOCK = ("max_block", "block", "คาบติดกันสูงสุด", "เรียนติดกันสูงสุด", "คาบติดกัน")
 _K_TEACHER_DAY = ("teacher_max_per_day", "ครูสอนสูงสุดต่อวัน", "ชั่วโมงครูสูงสุดต่อวัน")
 _NONE = ("none", "no", "ไม่จำกัด", "ไม่มี", "-", "unlimited")
@@ -305,7 +306,12 @@ def _resolve_settings(files, cfg, rows, h, slots, fn, note) -> None:
     if longest and cfg.max_block > longest:
         note("setting_invalid", f"คาบติดกันสูงสุด {cfg.max_block} ยาวกว่าช่วงต่อเนื่องที่ยาวที่สุดของวัน ({longest} คาบ ถูกคาบพักตัด) ใช้ {longest} แทน", kv_name or fn, "fix")
         cfg.max_block = longest
-    cfg.sources = {"break": where, "cap": cap_where, "block": blk_where}
+    raw_split = _pick(kv, _K_SPLIT)
+    cfg.split_same_day = raw_split is not None and raw_split.strip().lower() in ("1", "true", "yes", "y", "ใช่", "เปิด", "อนุญาต")
+    split_where = f"ไฟล์ตั้งค่า {kv_name}" if raw_split is not None else "นโยบายของระบบ"
+    if cfg.split_same_day:
+        note("split_same_day", "เปิดให้แบ่งวิชาเป็นช่วงเช้า/บ่ายในวันเดียวกันได้ (ตามไฟล์ตั้งค่า) ใบคะแนนข้อ 11 จะไม่นับเป็นฉีกคาบ", kv_name)
+    cfg.sources = {"break": where, "cap": cap_where, "block": blk_where, "split": split_where}
     return blk_where
 
 

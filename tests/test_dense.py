@@ -91,3 +91,72 @@ def test_whole_run_on_the_tight_set_places_everything_without_a_clash():
     assert r.verification["conflicts"] == 0 and r.verification["unplaced_courses"] == 0, r.verification["checks"]
     assert sum(p.length for p in r.placements) == sum(c.periods for c in prob.courses.values())
     assert r.seconds < 48
+
+
+def test_split_same_day_is_off_by_default_and_opens_two_runs_a_day_when_asked():
+    from app.solvers import dense as dn
+    prob = _load()
+    assert prob.config.split_same_day is False
+    units = prob.units()
+
+    def sessions_per_day(r):
+        per = defaultdict(int)
+        for u, d, _s in r.timed:
+            per[(u.course_id, d)] += 1
+        return max(per.values())
+    r1 = dn.solve_dense(prob, units, build_options(prob, units), Fixed(), 40, 4, 7)
+    assert sessions_per_day(r1) == 1
+    prob.config.split_same_day = True
+    r2 = dn.solve_dense(prob, units, build_options(prob, units), Fixed(), 40, 4, 7)
+    assert r2 is not None and r2.placed == r2.demand
+    assert sessions_per_day(r2) <= 2          # at most one run on each side of the break
+
+
+def _one_day_problem(split: bool):
+    """One group, one day, a 4-period subject, but the group can only attend periods 1-2 and 6-7: it fits only as 2 + 2."""
+    from app.model import Config, Course, Group, Problem, Room, Teacher
+    cfg = Config(days=1, periods=8, break_after=[5], group_max_per_day=10)
+    cfg.max_block = 4
+    cfg.split_same_day = split
+    prob = Problem(config=cfg)
+    prob.teachers["T"] = Teacher("T", "ครู")
+    prob.rooms["R"] = Room("R", "ห้อง", 40)
+    g = Group("G", "กลุ่ม", 20)
+    g.unavailable = {(0, 2), (0, 3), (0, 7)}      # periods 3, 4 and 8 (0-based 2, 3, 7)
+    prob.groups["G"] = g
+    c = Course("G|S", "วิชา", "G", "T", 4, block=4)
+    c.block_free = True
+    prob.courses[c.id] = c
+    return prob
+
+
+def test_two_parts_in_one_day_make_an_otherwise_impossible_day_possible():
+    from app.solvers import dense as dn
+    for split, expect in ((False, False), (True, True)):
+        prob = _one_day_problem(split)
+        units = prob.units()
+        r = dn.solve_dense(prob, units, build_options(prob, units), Fixed(), 10, 1, 1)
+        done = r is not None and r.placed == r.demand
+        assert done is expect, (split, r and r.notes)
+
+
+def test_whole_run_uses_the_two_parts_only_when_the_setting_is_on():
+    from app import agent
+    for split in (False, True):
+        prob = _one_day_problem(split)
+        r = agent.run_agent(prob, method="cpsat", seed=1, time_limit=10)
+        placed = sum(p.length for p in r.placements)
+        assert (placed == 4) is split, (split, placed, r.verification["checks"])
+        if split:
+            assert r.verification["conflicts"] == 0 and len(r.placements) == 2
+
+
+def test_rubric_11_says_when_the_split_was_allowed_by_the_setting():
+    from app import agent, rubric
+    for split in (False, True):
+        prob = _one_day_problem(split)
+        r = agent.run_agent(prob, method="cpsat", seed=1, time_limit=10)
+        if not split:
+            continue
+        it = next(x for x in rubric.evaluate(prob, r.placements, r.verification, r.metrics) if x["n"] == 11)
+        assert it["status"] == "ok" and "ตามตั้งค่า" in it["detail"], it
