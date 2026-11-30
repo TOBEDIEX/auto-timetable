@@ -43,6 +43,25 @@ CREATE TABLE IF NOT EXISTS sources (
   edited INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (college_id, idx)
 );
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL,
+  uname TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL,
+  pw_hash TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  scope TEXT NOT NULL DEFAULT 'all',
+  created REAL NOT NULL,
+  created_by TEXT NOT NULL DEFAULT '',
+  last_login REAL,
+  last_ip TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS user_colleges (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  college_id INTEGER NOT NULL REFERENCES colleges(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, college_id)
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
@@ -330,3 +349,88 @@ def db_bytes() -> int:
 
 def db_path() -> Optional[Path]:
     return _PATH
+
+
+# ---------------------------------------------------------------- accounts (the ones made on the administrator's page)
+def _user(r, ids) -> dict:
+    d = {k: r[k] for k in r.keys() if k != "pw_hash"}
+    d["active"] = bool(d["active"])
+    d["colleges"] = sorted(ids.get(r["id"], []))
+    return d
+
+
+def _user_ids(db) -> dict:
+    out: dict = {}
+    for r in db.execute("SELECT user_id, college_id FROM user_colleges"):
+        out.setdefault(r["user_id"], []).append(r["college_id"])
+    return out
+
+
+def user_list() -> list[dict]:
+    with _LOCK:
+        ids = _user_ids(_db())
+        return [_user(r, ids) for r in _db().execute("SELECT * FROM users ORDER BY id")]
+
+
+def user_get(uid: int, with_hash: bool = False) -> Optional[dict]:
+    with _LOCK:
+        r = _db().execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        if r is None:
+            return None
+        d = _user(r, _user_ids(_db()))
+        if with_hash:
+            d["pw_hash"] = r["pw_hash"]
+        return d
+
+
+def user_by_name(name: str, with_hash: bool = False) -> Optional[dict]:
+    with _LOCK:
+        r = _db().execute("SELECT id FROM users WHERE uname=?", (str(name).strip().lower(),)).fetchone()
+    return user_get(r["id"], with_hash) if r else None
+
+
+def user_add(username: str, display_name: str, role: str, pw_hash: str, scope: str, colleges: list, by: str) -> int:
+    with _Tx() as db:
+        try:
+            cur = db.execute("INSERT INTO users(username, uname, display_name, role, pw_hash, active, scope, created, created_by) VALUES(?,?,?,?,?,1,?,?,?)",
+                             (username, username.lower(), display_name, role, pw_hash, scope, time.time(), by))
+        except sqlite3.IntegrityError:
+            raise StoreError(f"มีชื่อผู้ใช้ {username} อยู่แล้ว")
+        uid = cur.lastrowid
+        _set_user_colleges(db, uid, colleges if scope == "some" else [])
+        return uid
+
+
+def _set_user_colleges(db, uid: int, ids: list) -> None:
+    db.execute("DELETE FROM user_colleges WHERE user_id=?", (uid,))
+    for cid in sorted({int(i) for i in ids}):
+        if db.execute("SELECT 1 FROM colleges WHERE id=?", (cid,)).fetchone():
+            db.execute("INSERT INTO user_colleges(user_id, college_id) VALUES(?,?)", (uid, cid))
+
+
+def user_update(uid: int, fields: dict, colleges: Optional[list] = None) -> None:
+    allowed = {"display_name", "role", "pw_hash", "active", "scope"}
+    sets = {k: (int(v) if k == "active" else v) for k, v in fields.items() if k in allowed}
+    with _Tx() as db:
+        if sets:
+            db.execute("UPDATE users SET " + ", ".join(f"{k}=?" for k in sets) + " WHERE id=?", (*sets.values(), uid))
+        if colleges is not None:
+            _set_user_colleges(db, uid, colleges)
+        if sets.get("scope") == "all":
+            db.execute("DELETE FROM user_colleges WHERE user_id=?", (uid,))
+
+
+def user_delete(uid: int) -> None:
+    with _Tx() as db:
+        db.execute("DELETE FROM user_colleges WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM users WHERE id=?", (uid,))
+
+
+def user_login_mark(uid: int, ip: str) -> None:
+    with _Tx() as db:
+        db.execute("UPDATE users SET last_login=?, last_ip=? WHERE id=?", (time.time(), ip[:64], uid))
+
+
+def user_active_admins() -> list[int]:
+    with _LOCK:
+        return [r["id"] for r in _db().execute("SELECT id FROM users WHERE role='admin' AND active=1")]

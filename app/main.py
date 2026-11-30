@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import admin as adm, archives, assistant, editing, filecheck, loader, merge, official, sample, security, views
-from . import explain, fontsel, report_pdf, report_xlsx, rubric, severity, sources, store
+from . import explain, fontsel, report_pdf, report_xlsx, rubric, severity, sources, store, users
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -286,6 +286,12 @@ class WorkspaceMiddleware:
         explicit = self._int(headers.get("x-college")) if headers.get("x-college") else self._int((query.get("college") or [None])[0])   # a plain link carries it in the address
         cookie = self._int(self._cookie(headers.get("cookie", ""), COLLEGE_COOKIE))   # a cookie of its own, NOT the session: the session cookie is rewritten by every concurrent response, which would undo a switch
         ws = _load_workspace(explicit if explicit is not None else cookie)
+        sess_user = (scope.get("session") or {}).get("user") or {}
+        limit = users.visible_ids(sess_user) if sess_user else None   # None = every college
+        if limit is not None and ws is not None and ws.college_id not in limit:
+            if explicit is not None and not path.startswith("/api/colleges"):   # a tab that names a college this account may not open
+                return await JSONResponse({"detail": "บัญชีนี้ไม่มีสิทธิ์เปิดวิทยาลัยนี้", "code": "college_forbidden"}, status_code=403)(scope, receive, send)
+            ws = None   # a stale cookie: bind nothing, the page then offers the colleges that are allowed
         creator = path.startswith(self.CREATORS)
         new_name = unquote(headers["x-college-new"]).strip() if headers.get("x-college-new") else ""   # the home page says "this is a NEW college called ..."
         if creator and new_name and (scope.get("session") or {}).get("user", {}).get("role") == "admin":
@@ -317,6 +323,10 @@ class WorkspaceMiddleware:
                 return await JSONResponse({"detail": msg}, status_code=409)(scope, receive, send)
         if ws is None and not created:
             ws = _LAST[0]   # reads (and requests that will be refused anyway): the college opened most recently
+            if limit is not None and ws is not None and ws.college_id not in limit:
+                ws = None
+        if ws is None and limit is not None:
+            ws = _SCRATCH   # a limited account with nothing bound sees an empty workspace, never the college somebody else opened last
         if created:
             _LAST[0] = ws
         token = _CTX.set(ws)
@@ -338,7 +348,7 @@ class WorkspaceMiddleware:
             _CTX.reset(token)
             if created and status["code"] >= 400 and ws.problem is None and not ws.staged:
                 _discard_workspace(ws)   # an upload that failed before any data existed leaves no empty college behind
-            elif mutating and ws is not None:
+            elif mutating and ws is not None and ws is not _SCRATCH:
                 _LAST[0] = ws
 
 
@@ -398,6 +408,17 @@ def user(request: Request) -> dict:
     if adm.session_expired(u.get("at")):
         request.session.clear()
         raise HTTPException(401, "หมดเวลาเข้าสู่ระบบ กรุณาเข้าสู่ระบบใหม่")
+    if u.get("uid") is not None:   # an account made on the administrator's page: it must still exist, be open, and have the role it had
+        row = users.fresh(u["uid"])
+        if row is None or not row["active"]:
+            request.session.clear()
+            raise HTTPException(401, "บัญชีนี้ถูกปิดหรือถูกลบแล้ว")
+        if row["role"] != u.get("role") or row["username"] != u.get("username"):
+            u = {**u, "role": row["role"], "username": row["username"]}
+            request.session["user"] = u
+    elif u.get("role") != "admin" and adm.get("builtin_off"):
+        request.session.clear()
+        raise HTTPException(401, "บัญชีเริ่มต้นนี้ถูกปิดแล้ว กรุณาใช้บัญชีที่ผู้ดูแลสร้างให้")
     return u
 
 
@@ -411,19 +432,23 @@ def admin(u: dict = Depends(user)) -> dict:
 async def login(request: Request):
     body = await _json(request)
     name = str(body.get("username", "")).strip()
-    acc = USERS.get(name)
     key = f"{(request.client.host if request.client else '-')}|{name.lower()}"
     wait = adm.login_locked(key)
     if wait:
         raise HTTPException(429, f"ใส่รหัสผิดหลายครั้ง ถูกล็อกชั่วคราว ลองใหม่อีก {max(1, round(wait / 60))} นาที")
-    if not acc or acc["password"] != body.get("password"):
+    acc = users.authenticate(name, str(body.get("password", "")), USERS, bool(adm.get("builtin_off")))
+    if not acc:
         adm.login_failed(key)
         raise HTTPException(401, "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง")
+    if not acc["active"]:
+        raise HTTPException(403, "บัญชีนี้ถูกปิดการใช้งาน ติดต่อผู้ดูแลระบบ")
     if adm.get("maintenance") and acc["role"] != "admin":
         raise HTTPException(503, adm.get("maintenance_message") or "ระบบปิดปรับปรุงชั่วคราว")
     adm.login_ok(key)
-    request.session["user"] = {"username": name, "role": acc["role"], "at": time.time()}
-    return {k: v for k, v in request.session["user"].items() if k != "at"}
+    if acc["uid"] is not None:
+        store.user_login_mark(acc["uid"], request.client.host if request.client else "")
+    request.session["user"] = {"username": acc["username"], "role": acc["role"], "at": time.time(), "uid": acc["uid"], "display": acc["display"]}
+    return {k: v for k, v in request.session["user"].items() if k not in ("at", "uid")}
 
 
 @app.post("/api/logout")
@@ -435,7 +460,8 @@ async def logout(request: Request, response: Response):
 
 @app.get("/api/me")
 async def me(u: dict = Depends(user)):
-    return {**{k: v for k, v in u.items() if k != "at"}, "insecure": INSECURE if u.get("role") == "admin" else [],
+    return {**{k: v for k, v in u.items() if k not in ("at", "uid")}, "can_change_password": u.get("uid") is not None,
+            "insecure": INSECURE if u.get("role") == "admin" else [],
             "maintenance": (adm.get("maintenance_message") or "ระบบปิดปรับปรุงชั่วคราว") if adm.get("maintenance") and u.get("role") != "admin" else ""}
 
 
@@ -1174,8 +1200,9 @@ async def job_cancel(job_id: str, _: dict = Depends(admin)):
 async def colleges_list(request: Request, _: dict = Depends(user)):
     """Every college that holds data, newest first; `active` marks the one this tab is bound to."""
     bound = _ws().college_id
+    limit = users.visible_ids(_)
     return {"colleges": [{**c, "active": c["id"] == bound, "running": bool(c["id"] in WORKSPACES and any(j["status"] == "running" for j in WORKSPACES[c["id"]].jobs.values()))}
-                         for c in store.list_colleges()], "active": bound}
+                         for c in store.list_colleges() if limit is None or c["id"] in limit], "active": bound}
 
 
 @app.get("/api/colleges/check")
@@ -1244,7 +1271,10 @@ async def colleges_delete(cid: int, request: Request, _: dict = Depends(admin)):
 
 
 @app.post("/api/colleges/{cid}/open")
-async def colleges_open(cid: int, response: Response, _: dict = Depends(user)):
+async def colleges_open(cid: int, response: Response, u: dict = Depends(user)):
+    limit = users.visible_ids(u)
+    if limit is not None and cid not in limit:
+        raise HTTPException(403, "บัญชีนี้ไม่มีสิทธิ์เปิดวิทยาลัยนี้")
     ws = _load_workspace(cid)
     if ws is None:
         raise HTTPException(404, "ไม่พบวิทยาลัยนี้")
@@ -1705,3 +1735,69 @@ async def index():
         ver = int((STATIC / name).stat().st_mtime)
         html = html.replace(f'/static/{name}"', f'/static/{name}?v={ver}"')
     return Response(html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
+
+
+# ---------------------------------------------------------------- administrator: accounts
+def _user_view(r: dict) -> dict:
+    return {**{k: r[k] for k in ("id", "username", "display_name", "role", "active", "scope", "colleges", "created", "created_by", "last_login", "last_ip")},
+            "role_th": users.ROLE_TH.get(r["role"], r["role"])}
+
+
+@app.get("/api/admin/users")
+async def admin_users(u: dict = Depends(admin)):
+    """Every account: the built-in ones (read-only, their passwords live in the environment) and the ones made here; plus the colleges that can be granted."""
+    builtin = [{"username": n, "role": a["role"], "role_th": users.ROLE_TH[a["role"]],
+                "off": bool(adm.get("builtin_off")) and a["role"] != "admin"} for n, a in USERS.items()]
+    return {"users": [_user_view(r) for r in store.user_list()], "builtin": builtin, "me": u.get("uid"),
+            "colleges": [{"id": c["id"], "name": c["name"]} for c in store.list_colleges(with_data_only=False)]}
+
+
+@app.post("/api/admin/users")
+async def admin_users_create(request: Request, u: dict = Depends(admin)):
+    body = await _json(request)
+    try:
+        row, shown = users.create(body.get("username"), body.get("display_name"), body.get("role", "teacher"), body.get("password"),
+                                  body.get("scope", "all"), body.get("colleges") or [], USERS.keys(), u["username"])
+    except users.UserError as e:
+        raise HTTPException(422, str(e))
+    return {"user": _user_view(row), "temp_password": shown}
+
+
+@app.put("/api/admin/users/{uid}")
+async def admin_users_update(uid: int, request: Request, u: dict = Depends(admin)):
+    body = await _json(request)
+    try:
+        row = users.update(uid, body, u.get("uid"))
+    except users.UserError as e:
+        raise HTTPException(422, str(e))
+    return {"user": _user_view(row)}
+
+
+@app.post("/api/admin/users/{uid}/reset")
+async def admin_users_reset(uid: int, _: dict = Depends(admin)):
+    try:
+        return {"temp_password": users.reset_password(uid)}
+    except users.UserError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.delete("/api/admin/users/{uid}")
+async def admin_users_delete(uid: int, u: dict = Depends(admin)):
+    try:
+        row = users.delete(uid, u.get("uid"))
+    except users.UserError as e:
+        raise HTTPException(422, str(e))
+    return {"deleted": row["id"], "username": row["username"]}
+
+
+@app.post("/api/me/password")
+async def me_password(request: Request, u: dict = Depends(user)):
+    """An account made on the administrator's page changes its own password (the built-in ones change theirs in the environment)."""
+    if u.get("uid") is None:
+        raise HTTPException(400, "บัญชีเริ่มต้นเปลี่ยนรหัสผ่านที่หน้าจอไม่ได้ ให้ตั้งใน environment (ดู DEPLOY.md)")
+    body = await _json(request)
+    try:
+        users.change_password(u["uid"], str(body.get("current", "")), str(body.get("new", "")))
+    except users.UserError as e:
+        raise HTTPException(422, str(e))
+    return {"ok": True}

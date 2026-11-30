@@ -885,3 +885,19 @@ body[data-page=admin] #collegebar{display:none}
 @media print{#side,.sidebackdrop{display:none!important}.shell{display:block}}
 #side [hidden]{display:none!important}
 @media (min-width:901px){.toast{left:calc(264px + 20px)}}   /* beside the menu, not on top of its last items */
+
+/* ---- ผู้ใช้ (หน้าผู้ดูแลระบบ) ---- */
+.usrtab{width:100%;border-collapse:collapse}.usrtab th,.usrtab td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line2);vertical-align:top}
+.usrtab th{font:600 14px var(--body);color:var(--ink2);white-space:nowrap}.usrtab td small{display:block;color:var(--ink2)}
+.usrtab .acts{display:flex;flex-wrap:wrap;gap:6px}.usrtab .acts .btn{min-height:36px;padding:4px 12px;font-size:15px}
+.usrtab tr.off td{opacity:.6}
+.pill.p-off{background:var(--mist);color:var(--ink2)}
+.usrcols{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px 14px;margin:6px 0 4px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-md);max-height:220px;overflow:auto}
+.usrcols label{display:flex;gap:8px;align-items:center;font-size:16px}
+#usrdlg,#tmpdlg,#pwdlg{border:0;border-radius:var(--r-md);padding:0;max-width:min(560px,94vw);width:100%;box-shadow:0 12px 40px rgba(0,0,0,.28)}
+#usrdlg::backdrop,#tmpdlg::backdrop,#pwdlg::backdrop{background:rgba(10,20,40,.45)}
+.fdbox2{padding:20px 22px}.fdbox2 h3{margin:0 0 12px;font:600 21px var(--display)}
+#chgpw{margin-right:2px}
+@media (max-width:760px){.usrtab thead{display:none}.usrtab tr{display:block;padding:8px 0;border-bottom:1px solid var(--line)}.usrtab td{display:block;border:0;padding:3px 12px}}
+.fdbox2 .sdrow{grid-template-columns:minmax(0,1fr) minmax(0,1.4fr)}.fdbox2 .sdrow input,.fdbox2 .sdrow select{width:100%;font-size:17px;padding:9px 10px}
+@media(max-width:640px){.fdbox2 .sdrow{grid-template-columns:1fr}}

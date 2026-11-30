@@ -54,7 +54,7 @@
       <button class="iconbtn" id="themebtn" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง"><svg width="18" height="18"><use href="#i-moon"/></svg></button>
       <button class="iconbtn" id="guidebtn" aria-label="เปิดคู่มือแบบภาพ" title="คู่มือแบบภาพ" hidden style="font:700 18px var(--display)">?</button>
       <button class="iconbtn" id="bigtext" aria-label="ตัวอักษรใหญ่ขึ้น" aria-pressed="false" title="ตัวอักษรใหญ่ขึ้น" style="font:600 17px var(--display)">ก+</button>
-      <div class="who"><span class="avatar" id="avatar">A</span><span class="whoinfo"><b id="whoname">admin</b><small id="whorole"></small></span><button class="link" id="logout">ออกจากระบบ</button></div>
+      <div class="who"><span class="avatar" id="avatar">A</span><span class="whoinfo"><b id="whoname">admin</b><small id="whorole"></small></span><button class="link" id="chgpw" type="button" hidden>เปลี่ยนรหัสผ่าน</button><button class="link" id="logout">ออกจากระบบ</button></div>
     </div>
   </header>
   <div id="warnbar" class="warnbar" role="alert" hidden></div>
@@ -221,7 +221,7 @@
       <div class="runline" id="runline"></div>
     </section>
     <p class="sideempty muted">ยังไม่ได้นำเข้าข้อมูล เริ่มที่ นำเข้าข้อมูล › อัปโหลด</p>
-    <a href="#" data-v="upload" class="sidelink admin-only">เปลี่ยน / เลือกวิทยาลัย</a>
+    <a href="#" data-v="upload" class="sidelink">เปลี่ยน / เลือกวิทยาลัย</a>
     <nav id="menu" aria-label="เมนู">
       <div class="mgroup admin-only"><div class="mhead">นำเข้าข้อมูล</div>
         <a href="#" data-v="upload" class="sub">อัปโหลด</a>
@@ -486,6 +486,7 @@
       <div class="subnav" id="admsub" role="tablist" aria-label="หมวดของผู้ดูแลระบบ">
         <button role="tab" data-a="status" aria-selected="true">สถานะระบบ</button>
         <button role="tab" data-a="settings" aria-selected="false">ตั้งค่าระบบ</button>
+        <button role="tab" data-a="users" aria-selected="false">ผู้ใช้</button>
       </div>
       <div id="adm-status">
         <div class="admcards" id="adm_cards"></div>
@@ -493,6 +494,13 @@
         <section class="panel"><h3>งานจัดตารางที่กำลังทำ</h3><div id="adm_running"></div></section>
         <section class="panel"><h3>ประวัติการจัดตาราง <small class="muted">100 ครั้งล่าสุด ทุกวิทยาลัย</small></h3><p class="muted" id="adm_24h"></p><div class="tablewrap" id="adm_history"></div></section>
         <p class="muted" id="adm_refresh"></p>
+      </div>
+      <div id="adm-users" hidden>
+        <p class="lead">บัญชีที่ผู้ดูแลสร้างไว้ที่นี่ใช้เข้าระบบได้ทันที กำหนดได้ว่าครูหรือนักเรียนเปิดวิทยาลัยไหนได้ ส่วนบัญชีเริ่มต้น (admin / teacher / student) ตั้งรหัสผ่านใน environment แก้ที่หน้านี้ไม่ได้</p>
+        <div class="row" style="margin-bottom:12px"><button class="btn primary" type="button" id="usr_add">+ เพิ่มผู้ใช้</button><span class="muted" id="usr_msg" role="status"></span></div>
+        <div class="tablewrap" id="usr_list"></div>
+        <h3 style="margin:22px 0 8px">บัญชีเริ่มต้นของระบบ</h3>
+        <div class="tablewrap" id="usr_builtin"></div>
       </div>
       <div id="adm-settings" hidden>
         <p class="lead">ค่าเหล่านี้เก็บในฐานข้อมูล เปลี่ยนแล้วใช้ทันที ไม่ต้องรีสตาร์ต ช่องที่ไม่ได้แก้จะไม่ถูกส่ง</p>
@@ -658,6 +666,35 @@
 
     </section>
   </main>
+  <dialog id="usrdlg" aria-labelledby="usr_title">
+    <form method="dialog" id="usrform" class="fdbox2">
+      <h3 id="usr_title">เพิ่มผู้ใช้</h3>
+      <div class="sdrow"><label for="usr_name"><b>ชื่อผู้ใช้</b><br><small>3–32 ตัว ตัวอักษร ตัวเลข จุด ขีดกลาง ไม่มีช่องว่าง</small></label><input id="usr_name" type="text" autocomplete="off" maxlength="32"></div>
+      <div class="sdrow"><label for="usr_disp"><b>ชื่อที่แสดง</b></label><input id="usr_disp" type="text" maxlength="80" placeholder="เช่น ครูสมศรี ใจดี"></div>
+      <div class="sdrow"><label for="usr_role"><b>บทบาท</b></label><select id="usr_role"><option value="teacher">ครู (ดูตาราง)</option><option value="student">นักเรียน (ดูตาราง)</option><option value="admin">ผู้ดูแลระบบ (ทำได้ทุกอย่าง)</option></select></div>
+      <div class="sdrow" id="usr_pwrow"><label for="usr_pw"><b>รหัสผ่าน</b><br><small>เว้นว่าง = ให้ระบบสุ่มให้ (ยาวอย่างน้อย 8 ตัว)</small></label><input id="usr_pw" type="text" autocomplete="off"></div>
+      <div class="sdrow" id="usr_scoperow"><label for="usr_scope"><b>วิทยาลัยที่เปิดได้</b></label><select id="usr_scope"><option value="all">ทุกวิทยาลัย</option><option value="some">เฉพาะที่เลือก</option></select></div>
+      <div id="usr_colleges" class="usrcols" hidden></div>
+      <p class="msg w" id="usr_err" hidden></p>
+      <div class="row" style="margin-top:14px"><button class="btn primary" type="button" id="usr_save">บันทึก</button><button class="btn" type="button" id="usr_cancel">ยกเลิก</button></div>
+    </form>
+  </dialog>
+  <dialog id="tmpdlg" aria-labelledby="tmp_title">
+    <div class="fdbox2"><h3 id="tmp_title">รหัสผ่านของ <span id="tmp_user"></span></h3>
+      <p class="lead">รหัสนี้แสดง <b>ครั้งเดียว</b> ปิดหน้าต่างแล้วดูอีกไม่ได้ (ถ้าลืมให้กดรีเซ็ตใหม่) ส่งให้เจ้าของบัญชีและบอกให้เปลี่ยนรหัสหลังเข้าระบบ</p>
+      <input id="tmp_pw" type="text" readonly style="font:600 24px monospace;letter-spacing:.06em;width:100%">
+      <div class="row" style="margin-top:14px"><button class="btn primary" type="button" id="tmp_copy">คัดลอก</button><button class="btn" type="button" id="tmp_close">ปิด</button></div>
+    </div>
+  </dialog>
+  <dialog id="pwdlg" aria-labelledby="pw_title">
+    <form method="dialog" class="fdbox2"><h3 id="pw_title">เปลี่ยนรหัสผ่านของตัวเอง</h3>
+      <div class="sdrow"><label for="pw_cur"><b>รหัสผ่านเดิม</b></label><input id="pw_cur" type="password" autocomplete="current-password"></div>
+      <div class="sdrow"><label for="pw_new"><b>รหัสผ่านใหม่</b><br><small>อย่างน้อย 8 ตัวอักษร</small></label><input id="pw_new" type="password" autocomplete="new-password"></div>
+      <div class="sdrow"><label for="pw_new2"><b>พิมพ์รหัสใหม่อีกครั้ง</b></label><input id="pw_new2" type="password" autocomplete="new-password"></div>
+      <p class="msg w" id="pw_err" hidden></p>
+      <div class="row" style="margin-top:14px"><button class="btn primary" type="button" id="pw_save">เปลี่ยนรหัสผ่าน</button><button class="btn" type="button" id="pw_cancel">ยกเลิก</button></div>
+    </form>
+  </dialog>
   </div>
 </div>
 <script src="/static/app.js"></script>

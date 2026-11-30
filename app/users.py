@@ -1,0 +1,193 @@
+"""Accounts made on the administrator's page, next to the three built-in ones (admin / teacher / student, whose passwords come from the environment).
+
+  * a password is kept only as PBKDF2-HMAC-SHA256 (200,000 rounds, its own salt); nothing here ever writes one to a log or an answer except the
+    temporary one the administrator is shown once after a reset;
+  * every request of a signed-in database account is checked against the table (small cache), so a closed or deleted account stops at its next click;
+  * a teacher / student account may be limited to some colleges; the administrator always sees all of them.
+
+Rules the page cannot break: nobody closes / deletes / demotes themself. The built-in admin account (its password is in the environment) can be neither
+closed nor deleted from the page, so the system always has an administrator who can get in.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+import secrets
+import threading
+import time
+from typing import Optional
+
+from . import store
+
+ROUNDS = 200_000
+ROLES = ("admin", "teacher", "student")
+ROLE_TH = {"admin": "ผู้ดูแลระบบ", "teacher": "ครู", "student": "นักเรียน"}
+MIN_PASSWORD = 8
+_CACHE: dict = {}
+_LOCK = threading.Lock()
+_TTL = 2.0
+
+
+class UserError(Exception):
+    """A request the rules refuse; the message is shown to the administrator (Thai)."""
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), ROUNDS)
+    return f"pbkdf2_sha256${ROUNDS}${salt}${dk.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        kind, rounds, salt, want = stored.split("$")
+        if kind != "pbkdf2_sha256":
+            return False
+        dk = hashlib.pbkdf2_hmac("sha256", str(password).encode("utf-8"), bytes.fromhex(salt), int(rounds))
+        return hmac.compare_digest(dk.hex(), want)
+    except (ValueError, TypeError):
+        return False
+
+
+def valid_username(name: str, builtin) -> str:
+    name = str(name or "").strip()
+    if not re.fullmatch(r"[\w.\-\u0e00-\u0e7f]{3,32}", name):
+        raise UserError("ชื่อผู้ใช้ต้องยาว 3–32 ตัวอักษร ใช้ได้เฉพาะตัวอักษร ตัวเลข จุด ขีดกลาง และขีดล่าง (ไม่มีช่องว่าง)")
+    if name.lower() in {b.lower() for b in builtin}:
+        raise UserError(f"ชื่อ {name} ใช้ไม่ได้ เพราะเป็นชื่อบัญชีเริ่มต้นของระบบ")
+    return name
+
+
+def valid_password(pw: str) -> str:
+    pw = str(pw or "")
+    if len(pw) < MIN_PASSWORD:
+        raise UserError(f"รหัสผ่านต้องยาวอย่างน้อย {MIN_PASSWORD} ตัวอักษร")
+    return pw
+
+
+def temp_password() -> str:
+    alphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789"   # no 0/O, 1/l/I: read aloud or off a screen without mistakes
+    return "".join(secrets.choice(alphabet) for _ in range(10))
+
+
+def invalidate() -> None:
+    with _LOCK:
+        _CACHE.clear()
+
+
+def fresh(uid: int) -> Optional[dict]:
+    """The row of a database account as it is now (cached for a couple of seconds); None when it is gone."""
+    now = time.time()
+    with _LOCK:
+        hit = _CACHE.get(uid)
+        if hit and now - hit[0] < _TTL:
+            return hit[1]
+    row = store.user_get(uid)
+    with _LOCK:
+        _CACHE[uid] = (now, row)
+    return row
+
+
+def authenticate(username: str, password: str, builtin: dict, builtin_off: bool = False) -> Optional[dict]:
+    """The account that matches, or None. A database account comes back with `active` (the caller says "closed" only after the password was right).
+    A built-in teacher / student account is refused while the administrator has switched those off."""
+    row = store.user_by_name(username, with_hash=True)
+    if row is not None:
+        if not verify_password(password, row["pw_hash"]):
+            return None
+        return {"uid": row["id"], "username": row["username"], "role": row["role"], "active": row["active"], "builtin": False,
+                "display": row["display_name"] or row["username"]}
+    acc = builtin.get(username)
+    if acc is None or acc["password"] != password:
+        return None
+    if builtin_off and acc["role"] != "admin":
+        return None
+    return {"uid": None, "username": username, "role": acc["role"], "active": True, "builtin": True, "display": username}
+
+
+def visible_ids(sess_user: dict) -> Optional[set]:
+    """None = every college; otherwise the college ids this signed-in user may open (an administrator and a built-in account see all)."""
+    uid = (sess_user or {}).get("uid")
+    if uid is None or (sess_user or {}).get("role") == "admin":
+        return None
+    row = fresh(uid)
+    if row is None or row["scope"] != "some":
+        return None
+    return set(row["colleges"])
+
+
+def create(username: str, display_name: str, role: str, password: Optional[str], scope: str, colleges: list, builtin, by: str) -> tuple[dict, str]:
+    """(the new account, the password to show once: "" when the administrator chose it)."""
+    username = valid_username(username, builtin)
+    if role not in ROLES:
+        raise UserError("บทบาทต้องเป็น ผู้ดูแลระบบ ครู หรือ นักเรียน")
+    shown = ""
+    if not str(password or "").strip():
+        password = shown = temp_password()
+    valid_password(password)
+    scope = "all" if role == "admin" or scope != "some" else "some"
+    try:
+        uid = store.user_add(username, str(display_name or "").strip()[:80], role, hash_password(password), scope, list(colleges or []), by)
+    except store.StoreError as e:
+        raise UserError(str(e))
+    invalidate()
+    return store.user_get(uid), shown
+
+
+def update(uid: int, body: dict, me_uid: Optional[int]) -> dict:
+    row = store.user_get(uid)
+    if row is None:
+        raise UserError("ไม่พบบัญชีนี้")
+    fields: dict = {}
+    if "display_name" in body:
+        fields["display_name"] = str(body["display_name"] or "").strip()[:80]
+    role = body.get("role", row["role"])
+    if role not in ROLES:
+        raise UserError("บทบาทต้องเป็น ผู้ดูแลระบบ ครู หรือ นักเรียน")
+    active = bool(body["active"]) if "active" in body else row["active"]
+    if uid == me_uid and (role != row["role"] or not active):
+        raise UserError("แก้บทบาทหรือปิดบัญชีของตัวเองไม่ได้ ให้ผู้ดูแลคนอื่นทำให้")
+    fields["role"], fields["active"] = role, active
+    scope = body.get("scope", row["scope"])
+    scope = "all" if role == "admin" or scope != "some" else "some"
+    fields["scope"] = scope
+    colleges = body.get("colleges") if scope == "some" and "colleges" in body else None
+    if scope == "some" and colleges is None and row["scope"] != "some":
+        colleges = []
+    store.user_update(uid, fields, colleges)
+    invalidate()
+    return store.user_get(uid)
+
+
+def delete(uid: int, me_uid: Optional[int]) -> dict:
+    row = store.user_get(uid)
+    if row is None:
+        raise UserError("ไม่พบบัญชีนี้")
+    if uid == me_uid:
+        raise UserError("ลบบัญชีของตัวเองไม่ได้")
+    store.user_delete(uid)
+    invalidate()
+    return row
+
+
+def reset_password(uid: int) -> str:
+    if store.user_get(uid) is None:
+        raise UserError("ไม่พบบัญชีนี้")
+    pw = temp_password()
+    store.user_update(uid, {"pw_hash": hash_password(pw)})
+    invalidate()
+    return pw
+
+
+def change_password(uid: int, current: str, new: str) -> None:
+    row = store.user_get(uid, with_hash=True)
+    if row is None:
+        raise UserError("ไม่พบบัญชีนี้")
+    if not verify_password(current, row["pw_hash"]):
+        raise UserError("รหัสผ่านเดิมไม่ถูกต้อง")
+    valid_password(new)
+    if new == current:
+        raise UserError("รหัสผ่านใหม่ต้องไม่ซ้ำกับรหัสเดิม")
+    store.user_update(uid, {"pw_hash": hash_password(new)})
+    invalidate()
