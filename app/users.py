@@ -1,4 +1,4 @@
-"""Accounts made on the administrator's page, next to the three built-in ones (admin / teacher / student, whose passwords come from the environment).
+"""Accounts made on the administrator's page (or asked for on the sign-up form and approved there), next to the three built-in ones (admin / teacher / student, whose passwords come from the environment).
 
   * a password is kept only as PBKDF2-HMAC-SHA256 (200,000 rounds, its own salt); nothing here ever writes one to a log or an answer except the
     temporary one the administrator is shown once after a reset;
@@ -97,13 +97,13 @@ def authenticate(username: str, password: str, builtin: dict, builtin_off: bool 
         if not verify_password(password, row["pw_hash"]):
             return None
         return {"uid": row["id"], "username": row["username"], "role": row["role"], "active": row["active"], "builtin": False,
-                "display": row["display_name"] or row["username"]}
+                "status": row["status"], "display": row["display_name"] or row["username"]}
     acc = builtin.get(username)
     if acc is None or acc["password"] != password:
         return None
     if builtin_off and acc["role"] != "admin":
         return None
-    return {"uid": None, "username": username, "role": acc["role"], "active": True, "builtin": True, "display": username}
+    return {"uid": None, "username": username, "role": acc["role"], "active": True, "builtin": True, "status": "active", "display": username}
 
 
 def visible_ids(sess_user: dict) -> Optional[set]:
@@ -175,7 +175,7 @@ def reset_password(uid: int) -> str:
     if store.user_get(uid) is None:
         raise UserError("ไม่พบบัญชีนี้")
     pw = temp_password()
-    store.user_update(uid, {"pw_hash": hash_password(pw)})
+    store.user_update(uid, {"pw_hash": hash_password(pw), "must_change": True})   # the administrator saw it: the owner must choose another at once
     invalidate()
     return pw
 
@@ -189,5 +189,85 @@ def change_password(uid: int, current: str, new: str) -> None:
     valid_password(new)
     if new == current:
         raise UserError("รหัสผ่านใหม่ต้องไม่ซ้ำกับรหัสเดิม")
-    store.user_update(uid, {"pw_hash": hash_password(new)})
+    store.user_update(uid, {"pw_hash": hash_password(new), "must_change": False})
     invalidate()
+
+
+# ---------------------------------------------------------------- sign-up: asked for by the person, approved by the administrator
+SIGNUP_ROLES = ("teacher", "student")
+SIGNUP_PER_HOUR = 5
+_SIGNUPS: dict = {}
+
+
+def reset_signup_limits() -> None:
+    _SIGNUPS.clear()
+
+
+def _signup_rate(ip: str) -> None:
+    now = time.time()
+    hits = [t for t in _SIGNUPS.get(ip, []) if now - t < 3600]
+    if len(hits) >= SIGNUP_PER_HOUR:
+        raise UserError("สมัครจากเครื่องนี้บ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่")
+    hits.append(now)
+    _SIGNUPS[ip] = hits
+
+
+def signup(username: str, display_name: str, ref_id: str, role: str, college_id, password: str, builtin, ip: str, max_pending: int) -> dict:
+    """A pending account. It cannot sign in until the administrator approves it. Only a teacher or a student can ask; never an administrator."""
+    if role not in SIGNUP_ROLES:
+        raise UserError("สมัครได้เฉพาะบทบาท ครู หรือ นักเรียน/นักศึกษา")
+    username = valid_username(username, builtin)
+    display_name = re.sub(r"\s+", " ", str(display_name or "")).strip()
+    if len(display_name) < 3:
+        raise UserError("กรุณากรอกชื่อ-นามสกุลจริง เพื่อให้ผู้ดูแลตรวจสอบได้")
+    ref_id = re.sub(r"\s+", "", str(ref_id or ""))[:30]
+    if role == "student" and not ref_id:
+        raise UserError("นักศึกษาต้องกรอกรหัสนักศึกษา")
+    valid_password(password)
+    try:
+        cid = int(college_id)
+    except (TypeError, ValueError):
+        raise UserError("กรุณาเลือกวิทยาลัยที่สังกัด")
+    if not any(c["id"] == cid for c in store.list_colleges()):
+        raise UserError("ไม่พบวิทยาลัยที่เลือก")
+    if store.user_pending_count() >= max(1, int(max_pending)):
+        raise UserError("ตอนนี้มีคำขอสมัครรออนุมัติจำนวนมาก กรุณาติดต่อผู้ดูแลระบบโดยตรง")
+    _signup_rate(ip or "-")
+    try:
+        uid = store.user_add(username, display_name[:80], role, hash_password(password), "some", [cid], "signup", status="pending", ref_id=ref_id, requested_ip=(ip or "")[:64])
+    except store.StoreError as e:
+        raise UserError(str(e))
+    invalidate()
+    return store.user_get(uid)
+
+
+def approve(uid: int, body: dict) -> dict:
+    """Open a pending account. The administrator may correct the role, the name and the colleges first (an administrator role is not offered here:
+    that is made on the accounts page, on purpose)."""
+    row = store.user_get(uid)
+    if row is None:
+        raise UserError("ไม่พบบัญชีนี้")
+    if row["status"] != "pending":
+        raise UserError("บัญชีนี้ไม่ได้อยู่ในสถานะรออนุมัติ")
+    role = body.get("role", row["role"])
+    if role not in SIGNUP_ROLES:
+        raise UserError("อนุมัติได้เฉพาะบทบาท ครู หรือ นักเรียน/นักศึกษา (ผู้ดูแลระบบต้องสร้างจากปุ่ม “เพิ่มผู้ใช้”)")
+    scope = "some" if body.get("scope", "some") == "some" else "all"
+    colleges = list(body.get("colleges", row["colleges"])) if scope == "some" else None
+    fields = {"role": role, "status": "active", "active": True, "scope": scope}
+    if "display_name" in body:
+        fields["display_name"] = str(body["display_name"] or "").strip()[:80] or row["display_name"]
+    store.user_update(uid, fields, colleges)
+    invalidate()
+    return store.user_get(uid)
+
+
+def reject(uid: int) -> dict:
+    row = store.user_get(uid)
+    if row is None:
+        raise UserError("ไม่พบบัญชีนี้")
+    if row["status"] != "pending":
+        raise UserError("บัญชีนี้ไม่ได้อยู่ในสถานะรออนุมัติ")
+    store.user_update(uid, {"status": "rejected", "active": False})
+    invalidate()
+    return store.user_get(uid)

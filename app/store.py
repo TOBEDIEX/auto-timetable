@@ -55,7 +55,12 @@ CREATE TABLE IF NOT EXISTS users (
   created REAL NOT NULL,
   created_by TEXT NOT NULL DEFAULT '',
   last_login REAL,
-  last_ip TEXT NOT NULL DEFAULT ''
+  last_ip TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active',
+  ref_id TEXT NOT NULL DEFAULT '',
+  must_change INTEGER NOT NULL DEFAULT 0,
+  requested REAL,
+  requested_ip TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS user_colleges (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -112,6 +117,11 @@ def init(path) -> None:
         _DB.execute("PRAGMA journal_mode=WAL")
         _DB.execute("PRAGMA foreign_keys=ON")
         _DB.executescript(SCHEMA)
+        have = {r["name"] for r in _DB.execute("PRAGMA table_info(users)")}
+        for col, ddl in (("status", "TEXT NOT NULL DEFAULT 'active'"), ("ref_id", "TEXT NOT NULL DEFAULT ''"), ("must_change", "INTEGER NOT NULL DEFAULT 0"),
+                         ("requested", "REAL"), ("requested_ip", "TEXT NOT NULL DEFAULT ''")):
+            if col not in have:   # a database made before sign-up existed keeps every account as it was (all active)
+                _DB.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
 
 
 def _db() -> sqlite3.Connection:
@@ -355,6 +365,7 @@ def db_path() -> Optional[Path]:
 def _user(r, ids) -> dict:
     d = {k: r[k] for k in r.keys() if k != "pw_hash"}
     d["active"] = bool(d["active"])
+    d["must_change"] = bool(d.get("must_change"))
     d["colleges"] = sorted(ids.get(r["id"], []))
     return d
 
@@ -389,11 +400,15 @@ def user_by_name(name: str, with_hash: bool = False) -> Optional[dict]:
     return user_get(r["id"], with_hash) if r else None
 
 
-def user_add(username: str, display_name: str, role: str, pw_hash: str, scope: str, colleges: list, by: str) -> int:
+def user_add(username: str, display_name: str, role: str, pw_hash: str, scope: str, colleges: list, by: str,
+             status: str = "active", ref_id: str = "", requested_ip: str = "") -> int:
     with _Tx() as db:
         try:
-            cur = db.execute("INSERT INTO users(username, uname, display_name, role, pw_hash, active, scope, created, created_by) VALUES(?,?,?,?,?,1,?,?,?)",
-                             (username, username.lower(), display_name, role, pw_hash, scope, time.time(), by))
+            now = time.time()
+            cur = db.execute("INSERT INTO users(username, uname, display_name, role, pw_hash, active, scope, created, created_by, status, ref_id, requested, requested_ip) "
+                             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                             (username, username.lower(), display_name, role, pw_hash, 1 if status == "active" else 0, scope, now, by, status, ref_id,
+                              now if status != "active" or by == "signup" else None, requested_ip))
         except sqlite3.IntegrityError:
             raise StoreError(f"มีชื่อผู้ใช้ {username} อยู่แล้ว")
         uid = cur.lastrowid
@@ -409,8 +424,8 @@ def _set_user_colleges(db, uid: int, ids: list) -> None:
 
 
 def user_update(uid: int, fields: dict, colleges: Optional[list] = None) -> None:
-    allowed = {"display_name", "role", "pw_hash", "active", "scope"}
-    sets = {k: (int(v) if k == "active" else v) for k, v in fields.items() if k in allowed}
+    allowed = {"display_name", "role", "pw_hash", "active", "scope", "status", "ref_id", "must_change"}
+    sets = {k: (int(v) if k in ("active", "must_change") else v) for k, v in fields.items() if k in allowed}
     with _Tx() as db:
         if sets:
             db.execute("UPDATE users SET " + ", ".join(f"{k}=?" for k in sets) + " WHERE id=?", (*sets.values(), uid))
@@ -434,3 +449,8 @@ def user_login_mark(uid: int, ip: str) -> None:
 def user_active_admins() -> list[int]:
     with _LOCK:
         return [r["id"] for r in _db().execute("SELECT id FROM users WHERE role='admin' AND active=1")]
+
+
+def user_pending_count() -> int:
+    with _LOCK:
+        return _db().execute("SELECT COUNT(*) n FROM users WHERE status='pending'").fetchone()["n"]

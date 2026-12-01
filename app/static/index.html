@@ -25,9 +25,30 @@
     <label for="lp">รหัสผ่าน</label><input id="lp" type="password" autocomplete="current-password" required>
     <div id="lerr" class="msg" hidden></div>
     <button class="btn primary block">เข้าสู่ระบบ</button>
+    <p class="forgot muted">ลืมรหัสผ่าน? ติดต่อผู้ดูแลระบบ แจ้งชื่อ-นามสกุลและรหัสประจำตัว (รหัสนักศึกษา / เลขประจำตัวครู) ผู้ดูแลจะตั้งรหัสใหม่ให้</p>
+    <p class="signuplink" id="signuplink" hidden>ยังไม่มีบัญชี? <button class="link" type="button" id="signupbtn">สมัครสมาชิก</button></p>
     <dl class="accounts" id="accounts" hidden></dl>
   </form>
 </div>
+
+<dialog id="sgdlg" aria-labelledby="sg_title">
+  <form class="fdbox2" id="sgform" onsubmit="return false">
+    <h3 id="sg_title">สมัครสมาชิก</h3>
+    <p class="lead" id="sg_lead">กรอกข้อมูลจริงให้ครบ ผู้ดูแลระบบจะตรวจสอบและอนุมัติก่อนจึงเข้าระบบได้</p>
+    <div id="sg_fields">
+      <div class="sdrow"><label for="sg_role"><b>สมัครในฐานะ</b></label><select id="sg_role"><option value="student">นักเรียน / นักศึกษา</option><option value="teacher">ครู</option></select></div>
+      <div class="sdrow"><label for="sg_disp"><b>ชื่อ-นามสกุลจริง</b></label><input id="sg_disp" type="text" maxlength="80" autocomplete="name"></div>
+      <div class="sdrow"><label for="sg_ref"><b id="sg_reflabel">รหัสนักศึกษา</b></label><input id="sg_ref" type="text" maxlength="30" inputmode="text" autocomplete="off"></div>
+      <div class="sdrow"><label for="sg_college"><b>วิทยาลัยที่สังกัด</b></label><select id="sg_college"></select></div>
+      <div class="sdrow"><label for="sg_name"><b>ชื่อผู้ใช้</b><br><small>3–32 ตัว ตัวอักษร ตัวเลข จุด ขีดกลาง ไม่มีช่องว่าง</small></label><input id="sg_name" type="text" maxlength="32" autocomplete="username"></div>
+      <div class="sdrow"><label for="sg_pw"><b>รหัสผ่าน</b><br><small>อย่างน้อย 8 ตัวอักษร</small></label><input id="sg_pw" type="password" autocomplete="new-password"></div>
+      <div class="sdrow"><label for="sg_pw2"><b>พิมพ์รหัสผ่านอีกครั้ง</b></label><input id="sg_pw2" type="password" autocomplete="new-password"></div>
+    </div>
+    <p class="msg w" id="sg_err" hidden></p>
+    <p class="msg" id="sg_done" hidden></p>
+    <div class="row" style="margin-top:14px"><button class="btn primary" type="button" id="sg_save">ส่งคำขอสมัคร</button><button class="btn" type="button" id="sg_cancel">ปิด</button></div>
+  </form>
+</dialog>
 
 <!-- ชุดไอคอน -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -236,7 +257,7 @@
       <a href="#" data-v="export">ส่งออก / พิมพ์</a>
       <div class="msep"></div>
       <a href="#" data-v="manual">คู่มือการใช้งาน</a>
-      <a href="#" data-v="admin" class="admin-only">ผู้ดูแลระบบ</a>
+      <a href="#" data-v="admin" class="admin-only">ผู้ดูแลระบบ<span class="tabcount" id="menupending" hidden></span></a>
     </nav>
   </aside>
   <div class="sidebackdrop" id="sidebackdrop"></div>
@@ -491,7 +512,7 @@
       <div class="subnav" id="admsub" role="tablist" aria-label="หมวดของผู้ดูแลระบบ">
         <button role="tab" data-a="status" aria-selected="true">สถานะระบบ</button>
         <button role="tab" data-a="settings" aria-selected="false">ตั้งค่าระบบ</button>
-        <button role="tab" data-a="users" aria-selected="false">ผู้ใช้</button>
+        <button role="tab" data-a="users" aria-selected="false">ผู้ใช้<span class="tabcount" id="tabpending" hidden></span></button>
       </div>
       <div id="adm-status">
         <div class="admcards" id="adm_cards"></div>
@@ -502,7 +523,13 @@
       </div>
       <div id="adm-users" hidden>
         <p class="lead">บัญชีที่ผู้ดูแลสร้างไว้ที่นี่ใช้เข้าระบบได้ทันที กำหนดได้ว่าครูหรือนักเรียนเปิดวิทยาลัยไหนได้ ส่วนบัญชีเริ่มต้น (admin / teacher / student) ตั้งรหัสผ่านใน environment แก้ที่หน้านี้ไม่ได้</p>
-        <div class="row" style="margin-bottom:12px"><button class="btn primary" type="button" id="usr_add">+ เพิ่มผู้ใช้</button><span class="muted" id="usr_msg" role="status"></span></div>
+        <section class="panel" id="usr_pending_box" hidden><h3>รออนุมัติ <span class="tabcount" id="usr_pending_n"></span></h3>
+          <p class="muted" style="margin:0 0 8px">ตรวจชื่อ-นามสกุลและรหัสประจำตัวให้ตรงกับคนจริงก่อนกดอนุมัติ</p>
+          <div class="tablewrap" id="usr_pending"></div></section>
+        <div class="row" style="margin-bottom:12px;flex-wrap:wrap"><button class="btn primary" type="button" id="usr_add">+ เพิ่มผู้ใช้</button>
+          <input id="usr_q" type="search" placeholder="ค้นหา ชื่อผู้ใช้ ชื่อ-นามสกุล หรือรหัสประจำตัว" aria-label="ค้นหาผู้ใช้" style="flex:1;min-width:220px;max-width:420px">
+          <select id="usr_status" aria-label="กรองตามสถานะ"><option value="">ทุกสถานะ</option><option value="active">ใช้งานได้</option><option value="off">ปิดอยู่</option><option value="rejected">ไม่อนุมัติ</option></select>
+          <span class="muted" id="usr_msg" role="status"></span></div>
         <div class="tablewrap" id="usr_list"></div>
         <h3 style="margin:22px 0 8px">บัญชีเริ่มต้นของระบบ</h3>
         <div class="tablewrap" id="usr_builtin"></div>
@@ -675,6 +702,7 @@
     <form method="dialog" id="usrform" class="fdbox2">
       <h3 id="usr_title">เพิ่มผู้ใช้</h3>
       <div class="sdrow"><label for="usr_name"><b>ชื่อผู้ใช้</b><br><small>3–32 ตัว ตัวอักษร ตัวเลข จุด ขีดกลาง ไม่มีช่องว่าง</small></label><input id="usr_name" type="text" autocomplete="off" maxlength="32"></div>
+      <div class="sdrow" id="usr_refrow" hidden><label><b>รหัสประจำตัว</b></label><b id="usr_ref"></b></div>
       <div class="sdrow"><label for="usr_disp"><b>ชื่อที่แสดง</b></label><input id="usr_disp" type="text" maxlength="80" placeholder="เช่น ครูสมศรี ใจดี"></div>
       <div class="sdrow"><label for="usr_role"><b>บทบาท</b></label><select id="usr_role"><option value="teacher">ครู (ดูตาราง)</option><option value="student">นักเรียน (ดูตาราง)</option><option value="admin">ผู้ดูแลระบบ (ทำได้ทุกอย่าง)</option></select></div>
       <div class="sdrow" id="usr_pwrow"><label for="usr_pw"><b>รหัสผ่าน</b><br><small>เว้นว่าง = ให้ระบบสุ่มให้ (ยาวอย่างน้อย 8 ตัว)</small></label><input id="usr_pw" type="text" autocomplete="off"></div>
@@ -693,6 +721,7 @@
   </dialog>
   <dialog id="pwdlg" aria-labelledby="pw_title">
     <form method="dialog" class="fdbox2"><h3 id="pw_title">เปลี่ยนรหัสผ่านของตัวเอง</h3>
+      <p class="msg w" id="pw_must" hidden>ผู้ดูแลระบบตั้งรหัสชั่วคราวให้คุณ ต้องตั้งรหัสผ่านใหม่ของตัวเองก่อนใช้งานต่อ</p>
       <div class="sdrow"><label for="pw_cur"><b>รหัสผ่านเดิม</b></label><input id="pw_cur" type="password" autocomplete="current-password"></div>
       <div class="sdrow"><label for="pw_new"><b>รหัสผ่านใหม่</b><br><small>อย่างน้อย 8 ตัวอักษร</small></label><input id="pw_new" type="password" autocomplete="new-password"></div>
       <div class="sdrow"><label for="pw_new2"><b>พิมพ์รหัสใหม่อีกครั้ง</b></label><input id="pw_new2" type="password" autocomplete="new-password"></div>

@@ -16,7 +16,7 @@ function fixExportLinks() {   // a link is not an api() call, so it carries the 
   const id = collegeId();
   $$('#exportmenu a[href^="/api/export"]').forEach((a) => { const u = new URL(a.getAttribute("href"), location.origin); u.searchParams.delete("college"); if (id) u.searchParams.set("college", id); a.setAttribute("href", u.pathname + u.search); });
 }
-const UNBOUND_OK = /^\/api\/(login|logout|loginhint|me|colleges|rules|template|guide|admin)/;   // calls that are not about one college's data
+const UNBOUND_OK = /^\/api\/(login|logout|loginhint|me|colleges|rules|template|guide|admin|signup)/;   // calls that are not about one college's data
 function forgetCollege() { setCollege(""); try { document.cookie = "tt_college=; Path=/; Max-Age=0"; } catch { /* ignore */ } }
 async function api(path, opts = {}) {
   const o = { credentials: "same-origin", ...opts };
@@ -31,6 +31,7 @@ async function api(path, opts = {}) {
   const made = r.headers.get("x-college");   // the server says which college answered: an upload that created one switches this tab to it (a plain read never binds a tab)
   if (made && /^\/api\/(auto\/|import|sample)/.test(path)) setCollege(made);
   if (r.status === 401 && path !== "/api/login") { showLogin(); throw new Error("กรุณาเข้าสู่ระบบ"); }
+  if (r.status === 403 && r.headers.get("x-error-code") === "must_change_password") { openPwDlg(true); }
   let data = null; try { data = await r.json(); } catch (e) { /* no body */ }
   if (data && data.code === "college_forbidden") { forgetCollege(); toast(data.detail, 6000); location.hash = "#colleges"; setTimeout(() => location.reload(), 1500); }   // no right to that college: choose again
   if (data && data.code === "college_gone") { forgetCollege(); location.hash = "#colleges"; setTimeout(() => location.reload(), 1200); }   // deleted from another tab or machine
@@ -92,7 +93,29 @@ async function showLogin() {
   const dl = $("#accounts"), rows = Object.entries(acc);
   dl.innerHTML = rows.map(([r, p]) => `<dt>${ROLE_TH[r] || esc(r)}</dt><dd>${esc(r)} / ${esc(p)}</dd>`).join("");
   dl.hidden = !rows.length;
+  try { const si = await api("/api/signup/info"); sgInfo = si; $("#signuplink").hidden = !si.open; } catch { $("#signuplink").hidden = true; }
 }
+let sgInfo = { open: false, colleges: [] };
+function sgRoleSync() { const st = $("#sg_role").value === "student"; $("#sg_reflabel").textContent = st ? "รหัสนักศึกษา" : "เลขประจำตัวครู (ถ้ามี)"; }
+$("#sg_role").addEventListener("change", sgRoleSync);
+$("#signupbtn").addEventListener("click", () => {
+  ["#sg_disp", "#sg_ref", "#sg_name", "#sg_pw", "#sg_pw2"].forEach((x) => ($(x).value = ""));
+  $("#sg_role").value = "student"; sgRoleSync();
+  $("#sg_college").innerHTML = sgInfo.colleges.length ? sgInfo.colleges.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("") : '<option value="">ยังไม่มีวิทยาลัยในระบบ</option>';
+  $("#sg_err").hidden = true; $("#sg_done").hidden = true; $("#sg_fields").hidden = false; $("#sg_save").hidden = false; $("#sg_cancel").textContent = "ปิด";
+  $("#sgdlg").showModal(); $("#sg_disp").focus();
+});
+$("#sg_cancel").addEventListener("click", () => $("#sgdlg").close());
+$("#sg_save").addEventListener("click", async () => {
+  const fail = (t) => { $("#sg_err").textContent = t; $("#sg_err").hidden = false; };
+  $("#sg_err").hidden = true;
+  if ($("#sg_pw").value !== $("#sg_pw2").value) return fail("รหัสผ่านที่พิมพ์สองครั้งไม่ตรงกัน");
+  $("#sg_save").disabled = true;
+  try {
+    const r = await api("/api/signup", { json: { role: $("#sg_role").value, display_name: $("#sg_disp").value, ref_id: $("#sg_ref").value, college: $("#sg_college").value, username: $("#sg_name").value, password: $("#sg_pw").value } });
+    $("#sg_fields").hidden = true; $("#sg_save").hidden = true; $("#sg_done").textContent = r.message + " (ชื่อผู้ใช้ของคุณคือ " + r.username + ")"; $("#sg_done").hidden = false; $("#sg_cancel").textContent = "ตกลง";
+  } catch (e) { fail(e.message); } finally { $("#sg_save").disabled = false; }
+});
 $("#loginform").addEventListener("submit", async (e) => {
   e.preventDefault(); const err = $("#lerr"); err.hidden = true;
   try { await api("/api/login", { json: { username: $("#lu").value, password: $("#lp").value } }); await boot(); }
@@ -141,6 +164,8 @@ async function boot() {
   $("#whorole").textContent = { admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" }[me.role] || me.role;
   $$(".admin-only").forEach((e) => { e.hidden = me.role !== "admin"; });
   $("#chgpw").hidden = !me.can_change_password;
+  paintPending(me.pending_signups || 0);
+  if (me.must_change) openPwDlg(true);
   if (me.role !== "admin") $(".sideempty").textContent = "ยังไม่ได้เปิดวิทยาลัย กดเมนู “วิทยาลัย” ด้านล่างเพื่อเลือก";
   $("#gatebar").hidden = !(me.role === "admin" && window._gate && window._gate.stop);   // the red bar only exists while the data is stopped
   if (me.insecure && me.insecure.length && !sessionStorage.getItem("tt_warn_off")) {
@@ -1330,7 +1355,8 @@ async function admLoadStatus() {
     + card("วิทยาลัยในระบบ", s.colleges, `โหลดในหน่วยความจำ ${s.loaded}`) + card("งานที่กำลังทำ", d.running.length)
     + card("ฐานข้อมูล", s.db_mb + " MB") + card("พื้นที่ดิสก์ว่าง", s.free_gb === null ? "–" : s.free_gb + " GB", s.total_gb ? `จากทั้งหมด ${s.total_gb} GB` : "")
     + card("หน่วยความจำที่ใช้", s.memory_mb === null ? "–" : s.memory_mb + " MB") + card("จำนวน CPU", s.cpus);
-  $("#adm_checks").innerHTML = d.checks.map((c) => `<li class="${c.ok ? "ok" : "warn"}"><span class="st" aria-hidden="true">${c.ok ? "✓" : "!"}</span><div><b>${esc(c.text)}</b>${c.hint ? `<small>${esc(c.hint)}</small>` : ""}</div></li>`).join("");
+  $("#adm_checks").innerHTML = d.checks.map((c) => `<li class="${c.ok ? "ok" : "warn"}"><span class="st" aria-hidden="true">${c.ok ? "✓" : "!"}</span><div><b>${esc(c.text)}</b>${c.hint ? `<small>${esc(c.hint)}</small>` : ""}${/^มีคำขอสมัคร/.test(c.text) ? ' <button class="linkbtn" type="button" data-to-users>ไปตรวจรายการ</button>' : ""}</div></li>`).join("");
+  $$("#adm_checks [data-to-users]").forEach((b) => b.addEventListener("click", () => admShow("users")));
   $("#adm_running").innerHTML = d.running.length
     ? `<div class="tablewrap"><table><tr><th>วิทยาลัย</th><th>วิธี</th><th>ใช้เวลาแล้ว</th><th>เวลาสูงสุด</th><th></th></tr>${d.running.map((j) => `<tr><td>${esc(j.college || "(ยังไม่มีชื่อ)")}</td><td>${esc(j.method)}</td><td>${admFmtSpan(j.elapsed)}</td><td>${j.limit ? Math.round(j.limit) + " วิ" : "–"}</td><td>${j.cancelling ? '<span class="pill warn">กำลังหยุด…</span>' : `<button class="btn sm out" type="button" data-stop="${esc(j.id)}">หยุดงานนี้</button>`}</td></tr>`).join("")}</table></div>`
     : '<p class="muted">ตอนนี้ไม่มีงานจัดตารางที่กำลังทำ</p>';
@@ -1385,39 +1411,61 @@ $("#adm_save").addEventListener("click", () => {
 
 /* ---------- administrator: accounts ---------- */
 let usrData = null;
+function paintPending(n) { ["#menupending", "#tabpending", "#usr_pending_n"].forEach((x) => { const e = $(x); if (e) { e.hidden = !n; e.textContent = n; } }); }
 async function admLoadUsers() {
   let d; try { d = await api("/api/admin/users"); } catch (e) { toast(e.message, 6000); return; }
-  usrData = d;
+  usrData = d; usrRender();
+}
+const usrStatusLabel = (u) => u.status === "pending" ? ["รออนุมัติ", "p-w"] : u.status === "rejected" ? ["ไม่อนุมัติ", "p-off"] : u.active ? ["ใช้งานได้", "p-ok"] : ["ปิดอยู่", "p-off"];
+function usrRender() {
+  const d = usrData; if (!d) return;
   const names = Object.fromEntries(d.colleges.map((c) => [c.id, c.name]));
   const cols = (u) => u.role === "admin" || u.scope !== "some" ? "ทุกวิทยาลัย" : (u.colleges.length ? u.colleges.map((i) => esc(names[i] || "#" + i)).join(", ") : '<span class="muted">ยังไม่ได้เลือกวิทยาลัย (เปิดไม่ได้เลย)</span>');
-  $("#usr_list").innerHTML = d.users.length
-    ? `<table class="usrtab"><thead><tr><th>ผู้ใช้</th><th>บทบาท</th><th>วิทยาลัยที่เปิดได้</th><th>สถานะ</th><th>เข้าล่าสุด</th><th></th></tr></thead><tbody>${d.users.map((u) => {
-        const self = u.id === d.me;
-        return `<tr class="${u.active ? "" : "off"}" data-id="${u.id}"><td><b>${esc(u.username)}</b>${u.display_name ? `<small>${esc(u.display_name)}</small>` : ""}${self ? '<small>(บัญชีของคุณ)</small>' : ""}</td>
-          <td>${esc(u.role_th)}</td><td>${cols(u)}</td><td><span class="pill ${u.active ? "p-ok" : "p-off"}">${u.active ? "ใช้งานได้" : "ปิดอยู่"}</span></td>
+  const waiting = d.users.filter((u) => u.status === "pending");
+  paintPending(waiting.length);
+  $("#usr_pending_box").hidden = !waiting.length;
+  $("#usr_pending").innerHTML = waiting.length ? `<table class="usrtab"><thead><tr><th>ชื่อ-นามสกุล</th><th>รหัสประจำตัว</th><th>สมัครเป็น</th><th>วิทยาลัยที่เลือก</th><th>สมัครเมื่อ</th><th></th></tr></thead><tbody>${waiting.map((u) =>
+    `<tr data-id="${u.id}"><td><b>${esc(u.display_name)}</b><small>ชื่อผู้ใช้ ${esc(u.username)}</small></td><td>${esc(u.ref_id) || '<span class="muted">–</span>'}</td><td>${esc(u.role_th)}</td><td>${cols(u)}</td><td>${admFmtTime(u.requested)}</td>
+     <td><div class="acts"><button class="btn primary" type="button" data-ap="${u.id}">อนุมัติ</button><button class="btn" type="button" data-rj="${u.id}">ปฏิเสธ</button></div></td></tr>`).join("")}</tbody></table>` : "";
+  const q = $("#usr_q").value.trim().toLowerCase(), st = $("#usr_status").value;
+  const rows = d.users.filter((u) => u.status !== "pending").filter((u) => !st || (st === "active" ? u.status === "active" && u.active : st === "off" ? u.status === "active" && !u.active : u.status === "rejected"))
+    .filter((u) => !q || [u.username, u.display_name, u.ref_id].some((x) => String(x || "").toLowerCase().includes(q)));
+  $("#usr_msg").textContent = q || st ? `พบ ${rows.length} จาก ${d.users.filter((u) => u.status !== "pending").length} บัญชี` : "";
+  $("#usr_list").innerHTML = rows.length
+    ? `<table class="usrtab"><thead><tr><th>ผู้ใช้</th><th>บทบาท</th><th>วิทยาลัยที่เปิดได้</th><th>สถานะ</th><th>เข้าล่าสุด</th><th></th></tr></thead><tbody>${rows.map((u) => {
+        const self = u.id === d.me, [stx, stc] = usrStatusLabel(u);
+        return `<tr class="${u.active ? "" : "off"}" data-id="${u.id}"><td><b>${esc(u.username)}</b>${u.display_name ? `<small>${esc(u.display_name)}${u.ref_id ? " · " + esc(u.ref_id) : ""}</small>` : ""}${self ? '<small>(บัญชีของคุณ)</small>' : ""}</td>
+          <td>${esc(u.role_th)}</td><td>${cols(u)}</td><td><span class="pill ${stc}">${stx}</span>${u.must_change ? '<small>ต้องตั้งรหัสใหม่ตอนเข้าครั้งหน้า</small>' : ""}</td>
           <td>${u.last_login ? admFmtTime(u.last_login) : "<span class='muted'>ยังไม่เคย</span>"}</td>
           <td><div class="acts"><button class="btn" type="button" data-e="${u.id}">แก้ไข</button><button class="btn" type="button" data-r="${u.id}">รีเซ็ตรหัส</button>
-          <button class="btn" type="button" data-t="${u.id}" ${self ? "disabled" : ""}>${u.active ? "ปิดบัญชี" : "เปิดบัญชี"}</button><button class="btn" type="button" data-d="${u.id}" ${self ? "disabled" : ""}>ลบ</button></div></td></tr>`;
+          ${u.status === "rejected" ? "" : `<button class="btn" type="button" data-t="${u.id}" ${self ? "disabled" : ""}>${u.active ? "ปิดบัญชี" : "เปิดบัญชี"}</button>`}<button class="btn" type="button" data-d="${u.id}" ${self ? "disabled" : ""}>ลบ</button></div></td></tr>`;
       }).join("")}</tbody></table>`
-    : '<p class="muted">ยังไม่มีบัญชีที่สร้างเอง กด “+ เพิ่มผู้ใช้” เพื่อสร้างบัญชีแรก</p>';
+    : (q || st ? '<p class="muted">ไม่พบบัญชีที่ตรงกับที่ค้นหา</p>' : '<p class="muted">ยังไม่มีบัญชีที่สร้างเอง กด “+ เพิ่มผู้ใช้” หรือเปิดรับสมัครที่ตั้งค่าระบบ</p>');
   $("#usr_builtin").innerHTML = `<table class="usrtab"><thead><tr><th>ชื่อผู้ใช้</th><th>บทบาท</th><th>สถานะ</th></tr></thead><tbody>${d.builtin.map((b) =>
     `<tr class="${b.off ? "off" : ""}"><td><b>${esc(b.username)}</b><small>บัญชีเริ่มต้น รหัสผ่านตั้งใน environment</small></td><td>${esc(b.role_th)}</td><td><span class="pill ${b.off ? "p-off" : "p-ok"}">${b.off ? "ปิดอยู่ (ตั้งค่าระบบ)" : "ใช้งานได้"}</span></td></tr>`).join("")}</tbody></table>`;
-  $$("#usr_list [data-e]").forEach((b) => b.addEventListener("click", () => openUserDlg(d.users.find((u) => u.id === +b.dataset.e))));
-  $$("#usr_list [data-r]").forEach((b) => b.addEventListener("click", () => resetUser(d.users.find((u) => u.id === +b.dataset.r))));
-  $$("#usr_list [data-t]").forEach((b) => b.addEventListener("click", () => toggleUser(d.users.find((u) => u.id === +b.dataset.t))));
-  $$("#usr_list [data-d]").forEach((b) => b.addEventListener("click", () => deleteUser(d.users.find((u) => u.id === +b.dataset.d))));
+  const find = (id) => d.users.find((u) => u.id === +id);
+  $$("#usr_list [data-e]").forEach((b) => b.addEventListener("click", () => openUserDlg(find(b.dataset.e))));
+  $$("#usr_list [data-r]").forEach((b) => b.addEventListener("click", () => resetUser(find(b.dataset.r))));
+  $$("#usr_list [data-t]").forEach((b) => b.addEventListener("click", () => toggleUser(find(b.dataset.t))));
+  $$("#usr_list [data-d]").forEach((b) => b.addEventListener("click", () => deleteUser(find(b.dataset.d))));
+  $$("#usr_pending [data-ap]").forEach((b) => b.addEventListener("click", () => openUserDlg(find(b.dataset.ap), true)));
+  $$("#usr_pending [data-rj]").forEach((b) => b.addEventListener("click", () => rejectUser(find(b.dataset.rj))));
 }
+$("#usr_q").addEventListener("input", usrRender); $("#usr_status").addEventListener("change", usrRender);
 $("#usr_add").addEventListener("click", () => openUserDlg(null));
 function usrScopeSync() { $("#usr_colleges").hidden = $("#usr_scope").value !== "some" || $("#usr_role").value === "admin"; $("#usr_scoperow").hidden = $("#usr_role").value === "admin"; }
 $("#usr_scope").addEventListener("change", usrScopeSync); $("#usr_role").addEventListener("change", usrScopeSync);
-function openUserDlg(u) {
-  $("#usr_title").textContent = u ? `แก้ไขบัญชี ${u.username}` : "เพิ่มผู้ใช้";
+function openUserDlg(u, approve) {
+  $("#usr_title").textContent = approve ? `อนุมัติ ${u.display_name}` : u ? `แก้ไขบัญชี ${u.username}` : "เพิ่มผู้ใช้";
   $("#usr_name").value = u ? u.username : ""; $("#usr_name").disabled = !!u; $("#usr_disp").value = u ? u.display_name : "";
   $("#usr_role").value = u ? u.role : "teacher"; $("#usr_pw").value = ""; $("#usr_pwrow").hidden = !!u;
+  $("#usr_refrow").hidden = !(u && u.ref_id); $("#usr_ref").textContent = u ? u.ref_id : "";
+  $$("#usr_role option").forEach((o) => { o.hidden = !!approve && o.value === "admin"; o.disabled = !!approve && o.value === "admin"; });
   $("#usr_scope").value = u && u.scope === "some" ? "some" : "all";
   const have = new Set(u ? u.colleges : []);
   $("#usr_colleges").innerHTML = usrData.colleges.length ? usrData.colleges.map((c) => `<label><input type="checkbox" value="${c.id}" ${have.has(c.id) ? "checked" : ""}> ${esc(c.name)}</label>`).join("") : '<span class="muted">ยังไม่มีวิทยาลัยในระบบ</span>';
-  $("#usr_err").hidden = true; $("#usr_save").dataset.id = u ? u.id : ""; usrScopeSync(); $("#usrdlg").showModal(); (u ? $("#usr_disp") : $("#usr_name")).focus();
+  $("#usr_err").hidden = true; $("#usr_save").dataset.id = u ? u.id : ""; $("#usr_save").dataset.approve = approve ? "1" : ""; $("#usr_save").textContent = approve ? "อนุมัติ" : "บันทึก";
+  usrScopeSync(); $("#usrdlg").showModal(); (u ? $("#usr_disp") : $("#usr_name")).focus();
 }
 $("#usr_cancel").addEventListener("click", () => $("#usrdlg").close());
 $("#usr_save").addEventListener("click", async () => {
@@ -1426,8 +1474,9 @@ $("#usr_save").addEventListener("click", async () => {
   if (!id) { body.username = $("#usr_name").value; body.password = $("#usr_pw").value; }
   $("#usr_save").disabled = true;
   try {
-    const r = await api(id ? `/api/admin/users/${id}` : "/api/admin/users", { method: id ? "PUT" : "POST", json: body });
-    $("#usrdlg").close(); toast(id ? "บันทึกแล้ว" : "สร้างบัญชีแล้ว", 3500);
+    const appr = !!$("#usr_save").dataset.approve;
+    const r = await api(appr ? `/api/admin/users/${id}/approve` : id ? `/api/admin/users/${id}` : "/api/admin/users", { method: id && !appr ? "PUT" : "POST", json: body });
+    $("#usrdlg").close(); toast(appr ? "อนุมัติแล้ว ผู้สมัครเข้าระบบได้ทันที" : id ? "บันทึกแล้ว" : "สร้างบัญชีแล้ว", 3500);
     if (r.temp_password) showTemp(r.user.username, r.temp_password);
     admLoadUsers();
   } catch (e) { $("#usr_err").textContent = e.message; $("#usr_err").hidden = false; } finally { $("#usr_save").disabled = false; }
@@ -1438,23 +1487,37 @@ $("#tmpdlg").addEventListener("close", () => { $("#tmp_pw").value = ""; });
 $("#tmp_copy").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("#tmp_pw").value); toast("คัดลอกแล้ว", 2500); } catch { $("#tmp_pw").select(); toast("เลือกข้อความไว้แล้ว กด Ctrl+C", 4000); } });
 async function resetUser(u) {
   if (!confirm(`รีเซ็ตรหัสผ่านของ ${u.username} ใช่หรือไม่?\nรหัสเดิมจะใช้ไม่ได้ทันที และระบบจะแสดงรหัสใหม่ให้ครั้งเดียว`)) return;
-  try { const r = await api(`/api/admin/users/${u.id}/reset`, { method: "POST" }); showTemp(u.username, r.temp_password); } catch (e) { toast(e.message, 6000); }
+  try { const r = await api(`/api/admin/users/${u.id}/reset`, { method: "POST" }); showTemp(u.username, r.temp_password); admLoadUsers(); } catch (e) { toast(e.message, 6000); }
 }
 async function toggleUser(u) {
   if (u.active && !confirm(`ปิดบัญชี ${u.username} ใช่หรือไม่?\nคนที่ล็อกอินอยู่จะถูกออกจากระบบในคำขอถัดไป`)) return;
   try { await api(`/api/admin/users/${u.id}`, { method: "PUT", json: { active: !u.active } }); toast(u.active ? "ปิดบัญชีแล้ว" : "เปิดบัญชีแล้ว", 3000); admLoadUsers(); } catch (e) { toast(e.message, 6000); }
 }
+async function rejectUser(u) {
+  if (!confirm(`ปฏิเสธคำขอสมัครของ ${u.display_name} (${u.username}) ใช่หรือไม่?\nผู้สมัครจะเข้าระบบไม่ได้และเห็นข้อความว่าไม่ได้รับการอนุมัติ`)) return;
+  try { await api(`/api/admin/users/${u.id}/reject`, { method: "POST" }); toast("ปฏิเสธคำขอแล้ว", 3000); admLoadUsers(); } catch (e) { toast(e.message, 6000); }
+}
 async function deleteUser(u) {
   if (!confirm(`ลบบัญชี ${u.username} ถาวรใช่หรือไม่?`)) return;
   try { await api(`/api/admin/users/${u.id}`, { method: "DELETE" }); toast("ลบบัญชีแล้ว", 3000); admLoadUsers(); } catch (e) { toast(e.message, 6000); }
 }
-/* the account's own password */
-$("#chgpw").addEventListener("click", () => { ["#pw_cur", "#pw_new", "#pw_new2"].forEach((s) => ($(s).value = "")); $("#pw_err").hidden = true; $("#pwdlg").showModal(); $("#pw_cur").focus(); });
+/* the account's own password (forced after the administrator reset it: it cannot be closed until a new one is chosen) */
+let pwForced = false;
+function openPwDlg(forced) {
+  pwForced = !!forced; ["#pw_cur", "#pw_new", "#pw_new2"].forEach((x) => ($(x).value = "")); $("#pw_err").hidden = true;
+  $("#pw_must").hidden = !forced; $("#pw_cancel").hidden = !!forced;
+  if (!$("#pwdlg").open) $("#pwdlg").showModal();
+  $("#pw_cur").focus();
+}
+$("#chgpw").addEventListener("click", () => openPwDlg(false));
+$("#pwdlg").addEventListener("cancel", (e) => { if (pwForced) e.preventDefault(); });
 $("#pw_cancel").addEventListener("click", () => $("#pwdlg").close());
 $("#pw_save").addEventListener("click", async () => {
   const fail = (t) => { $("#pw_err").textContent = t; $("#pw_err").hidden = false; };
   if ($("#pw_new").value !== $("#pw_new2").value) return fail("รหัสใหม่ที่พิมพ์สองครั้งไม่ตรงกัน");
   $("#pw_save").disabled = true;
-  try { await api("/api/me/password", { json: { current: $("#pw_cur").value, new: $("#pw_new").value } }); $("#pwdlg").close(); toast("เปลี่ยนรหัสผ่านแล้ว", 4000); }
-  catch (e) { fail(e.message); } finally { $("#pw_save").disabled = false; }
+  try {
+    await api("/api/me/password", { json: { current: $("#pw_cur").value, new: $("#pw_new").value } });
+    const was = pwForced; pwForced = false; $("#pwdlg").close(); toast("เปลี่ยนรหัสผ่านแล้ว", 4000); if (was) location.reload();
+  } catch (e) { fail(e.message); } finally { $("#pw_save").disabled = false; }
 });

@@ -33,6 +33,10 @@ SPEC: dict[str, tuple] = {
     "login_lock_minutes": (10, "int", 1, 1440, "login", "ล็อกการเข้าระบบนานกี่นาที", "ใช้เมื่อใส่รหัสผิดครบจำนวนด้านบน"),
     "builtin_off": (False, "bool", None, None, "login", "ปิดบัญชีเริ่มต้นของครูและนักเรียน",
                     "เปิดแล้ว บัญชี teacher / student ที่ตั้งรหัสไว้ใน environment เข้าระบบไม่ได้ เหลือแต่บัญชีที่ผู้ดูแลสร้างในหน้า “ผู้ใช้” (บัญชี admin เริ่มต้นยังใช้ได้เสมอ)"),
+    "signup_open": (False, "bool", None, None, "login", "เปิดรับสมัครสมาชิก",
+                    "เปิดแล้ว หน้าเข้าสู่ระบบมีลิงก์ “สมัครสมาชิก” ครูและนักศึกษาสมัครเองได้ แต่ต้องรอผู้ดูแลอนุมัติในหน้า “ผู้ใช้” ก่อนจึงเข้าระบบได้"),
+    "signup_max_pending": (50, "int", 1, 500, "login", "คำขอสมัครที่รออนุมัติได้สูงสุด",
+                           "เกินจำนวนนี้ระบบไม่รับคำขอใหม่จนกว่าผู้ดูแลจะอนุมัติหรือปฏิเสธบางส่วน ใช้กันคนสมัครรัวจนรายการท่วม"),
     "maintenance": (False, "bool", None, None, "maintenance", "โหมดปิดปรับปรุง",
                     "เปิดแล้ว ครูและนักเรียนเข้าใช้ไม่ได้ (เห็นข้อความด้านล่าง) ผู้ดูแลยังใช้ได้ตามปกติ ใช้ตอนสำรอง/ย้ายข้อมูล"),
     "maintenance_message": ("ระบบปิดปรับปรุงชั่วคราว กรุณาลองใหม่ภายหลัง", "text", 0, 300, "maintenance", "ข้อความที่ผู้ใช้เห็นตอนปิดปรับปรุง", ""),
@@ -216,6 +220,15 @@ def health_checks(info: dict, insecure: list, llm: dict) -> list[dict]:
     out.append({"ok": mem is None or mem < 2500, "text": "หน่วยความจำของระบบ" + (f" {mem} MB" if mem is not None else " (อ่านไม่ได้)"),
                 "hint": "" if mem is None or mem < 2500 else "ใช้มากผิดปกติ ถ้ามีงานใหญ่ค้างอยู่ให้ยกเลิก หรือรีสตาร์ตระบบ"})
     out.append({"ok": True, "text": "ผู้ช่วย AI (LLM): " + (f"ต่อไว้ ({llm.get('model', '')})" + ("" if get("llm_enabled") else " แต่ปิดใช้ในหน้าตั้งค่า") if llm else "ไม่ได้ต่อ ใช้ตัวอ่านภาษาไทยแบบกฎในตัว"), "hint": ""})
+    try:
+        waiting = store.user_pending_count()
+    except Exception:           # the database is not open (a unit test of another module)
+        waiting = 0
+    if waiting:
+        out.append({"ok": False, "text": f"มีคำขอสมัครสมาชิกรออนุมัติ {waiting} รายการ",
+                    "hint": "ไปที่แท็บ “ผู้ใช้” ตรวจชื่อและรหัสประจำตัว แล้วกดอนุมัติหรือปฏิเสธ"})
+    elif get("signup_open"):
+        out.append({"ok": True, "text": "เปิดรับสมัครสมาชิกอยู่ ไม่มีคำขอที่รออนุมัติ", "hint": ""})
     if get("maintenance"):
         out.append({"ok": False, "text": "โหมดปิดปรับปรุงเปิดอยู่", "hint": "ครูและนักเรียนเข้าใช้ไม่ได้จนกว่าจะปิดในหน้าตั้งค่า"})
     return out

@@ -253,7 +253,7 @@ class WorkspaceMiddleware:
     An upload with nothing bound creates a new college. A write that names a college that no longer exists is refused."""
 
     CREATORS = ("/api/import", "/api/sample/", "/api/auto/import", "/api/auto/sample/")   # (the sample loaders are GET but they replace data)
-    UNBOUND_OK = ("/api/login", "/api/logout", "/api/loginhint", "/api/me")
+    UNBOUND_OK = ("/api/login", "/api/logout", "/api/loginhint", "/api/me", "/api/signup", "/api/signup/info", "/api/me/password")
 
     def __init__(self, app):
         self.app = app
@@ -416,6 +416,8 @@ def user(request: Request) -> dict:
         if row["role"] != u.get("role") or row["username"] != u.get("username"):
             u = {**u, "role": row["role"], "username": row["username"]}
             request.session["user"] = u
+        if row.get("must_change") and request.url.path not in ("/api/me", "/api/me/password", "/api/logout"):   # the administrator saw this password: choose another first
+            raise HTTPException(403, "กรุณาตั้งรหัสผ่านใหม่ก่อนใช้งานต่อ", headers={"X-Error-Code": "must_change_password"})
     elif u.get("role") != "admin" and adm.get("builtin_off"):
         request.session.clear()
         raise HTTPException(401, "บัญชีเริ่มต้นนี้ถูกปิดแล้ว กรุณาใช้บัญชีที่ผู้ดูแลสร้างให้")
@@ -440,6 +442,10 @@ async def login(request: Request):
     if not acc:
         adm.login_failed(key)
         raise HTTPException(401, "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง")
+    if acc.get("status") == "pending":
+        raise HTTPException(403, "บัญชีนี้รอผู้ดูแลระบบอนุมัติ ยังเข้าระบบไม่ได้ กรุณารอหรือติดต่อผู้ดูแล")
+    if acc.get("status") == "rejected":
+        raise HTTPException(403, "คำขอสมัครของบัญชีนี้ไม่ได้รับการอนุมัติ กรุณาติดต่อผู้ดูแลระบบ")
     if not acc["active"]:
         raise HTTPException(403, "บัญชีนี้ถูกปิดการใช้งาน ติดต่อผู้ดูแลระบบ")
     if adm.get("maintenance") and acc["role"] != "admin":
@@ -460,7 +466,9 @@ async def logout(request: Request, response: Response):
 
 @app.get("/api/me")
 async def me(u: dict = Depends(user)):
-    return {**{k: v for k, v in u.items() if k not in ("at", "uid")}, "can_change_password": u.get("uid") is not None,
+    must = bool(u.get("uid") is not None and (users.fresh(u["uid"]) or {}).get("must_change"))
+    return {**{k: v for k, v in u.items() if k not in ("at", "uid")}, "can_change_password": u.get("uid") is not None, "must_change": must,
+            "pending_signups": store.user_pending_count() if u.get("role") == "admin" else 0,
             "insecure": INSECURE if u.get("role") == "admin" else [],
             "maintenance": (adm.get("maintenance_message") or "ระบบปิดปรับปรุงชั่วคราว") if adm.get("maintenance") and u.get("role") != "admin" else ""}
 
@@ -1739,7 +1747,8 @@ async def index():
 
 # ---------------------------------------------------------------- administrator: accounts
 def _user_view(r: dict) -> dict:
-    return {**{k: r[k] for k in ("id", "username", "display_name", "role", "active", "scope", "colleges", "created", "created_by", "last_login", "last_ip")},
+    return {**{k: r[k] for k in ("id", "username", "display_name", "role", "active", "scope", "colleges", "created", "created_by", "last_login", "last_ip",
+                                  "status", "ref_id", "requested", "must_change")},
             "role_th": users.ROLE_TH.get(r["role"], r["role"])}
 
 
@@ -1801,3 +1810,47 @@ async def me_password(request: Request, u: dict = Depends(user)):
     except users.UserError as e:
         raise HTTPException(422, str(e))
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- sign-up (asked for here, approved by the administrator)
+@app.get("/api/signup/info")
+async def signup_info():
+    """Public: is sign-up open, and which colleges may be chosen (names only)."""
+    if not adm.get("signup_open") or adm.get("maintenance"):
+        return {"open": False, "colleges": []}
+    return {"open": True, "colleges": [{"id": c["id"], "name": c["name"]} for c in store.list_colleges()]}
+
+
+@app.post("/api/signup")
+async def signup(request: Request):
+    if not adm.get("signup_open"):
+        raise HTTPException(403, "ขณะนี้ไม่เปิดรับสมัครสมาชิก")
+    if adm.get("maintenance"):
+        raise HTTPException(503, adm.get("maintenance_message") or "ระบบปิดปรับปรุงชั่วคราว")
+    body = await _json(request)
+    ip = request.client.host if request.client else "-"
+    try:
+        row = users.signup(body.get("username"), body.get("display_name"), body.get("ref_id"), body.get("role"), body.get("college"),
+                           str(body.get("password", "")), USERS.keys(), ip, adm.get("signup_max_pending"))
+    except users.UserError as e:
+        raise HTTPException(422, str(e))
+    return {"ok": True, "username": row["username"], "message": "ส่งคำขอสมัครแล้ว กรุณารอผู้ดูแลระบบอนุมัติ จึงจะเข้าระบบได้"}
+
+
+@app.post("/api/admin/users/{uid}/approve")
+async def admin_users_approve(uid: int, request: Request, _: dict = Depends(admin)):
+    body = await _json(request)
+    try:
+        row = users.approve(uid, body)
+    except users.UserError as e:
+        raise HTTPException(422, str(e))
+    return {"user": _user_view(row)}
+
+
+@app.post("/api/admin/users/{uid}/reject")
+async def admin_users_reject(uid: int, _: dict = Depends(admin)):
+    try:
+        row = users.reject(uid)
+    except users.UserError as e:
+        raise HTTPException(422, str(e))
+    return {"user": _user_view(row)}

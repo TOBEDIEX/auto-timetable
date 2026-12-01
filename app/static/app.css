@@ -901,3 +901,13 @@ body[data-page=admin] #collegebar{display:none}
 @media (max-width:760px){.usrtab thead{display:none}.usrtab tr{display:block;padding:8px 0;border-bottom:1px solid var(--line)}.usrtab td{display:block;border:0;padding:3px 12px}}
 .fdbox2 .sdrow{grid-template-columns:minmax(0,1fr) minmax(0,1.4fr)}.fdbox2 .sdrow input,.fdbox2 .sdrow select{width:100%;font-size:17px;padding:9px 10px}
 @media(max-width:640px){.fdbox2 .sdrow{grid-template-columns:1fr}}
+/* ---- สมัครสมาชิก / ลืมรหัสผ่าน ---- */
+.forgot{margin:14px 0 0;font-size:15px;line-height:1.5}
+.signuplink{margin:10px 0 0;font-size:16px}.signuplink .link{font-size:inherit;font-weight:600;color:var(--brand-ink)}
+#sgdlg{border:0;border-radius:var(--r-md);padding:0;max-width:min(580px,94vw);width:100%;box-shadow:0 12px 40px rgba(0,0,0,.28);max-height:94vh;overflow:auto}
+#sgdlg::backdrop{background:rgba(10,20,40,.45)}
+#sg_done{background:var(--brand-soft);color:var(--brand-ink);padding:12px 14px;border-radius:var(--r-md);font-size:17px;line-height:1.5}
+.pill.p-w{background:var(--gold-soft,#fff1c9);color:var(--gold-ink,#7a5200)}
+#usr_pending_box{margin-bottom:16px;border-left:4px solid var(--a-orange,#e8710a)}
+#usr_pending_box h3{display:flex;align-items:center;gap:8px}
+#usr_refrow>b{font:600 18px var(--body)}
