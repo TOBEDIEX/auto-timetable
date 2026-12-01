@@ -1,0 +1,1545 @@
+{
+  "teachers": {
+    "G04|S01": "T01",
+    "G07|S02": "T02",
+    "G01|S03": "T01",
+    "G01|S04": "T04",
+    "G05|S05": "T07",
+    "G03|S06": "T02",
+    "G03|S07": "T07",
+    "G04|S08": "T09",
+    "G01|S09": "T02",
+    "G03|S10": "T02",
+    "G06|S11": "T12",
+    "G03|S12": "T02",
+    "G08|S13": "T10",
+    "G08|S14": "T05",
+    "G07|S15": "T11",
+    "G01|S16": "T06",
+    "G06|S17": "T05",
+    "G01|S18": "T10",
+    "G07|S19": "T04",
+    "G07|S20": "T06",
+    "G06|S21": "T05",
+    "G05|S22": "T11",
+    "G04|S23": "T07",
+    "G08|S24": "T08",
+    "G03|S25": "T09",
+    "G05|S26": "T02",
+    "G07|S27": "T11",
+    "G05|S28": "T06",
+    "G06|S29": "T11",
+    "G08|S30": "T03",
+    "G08|S31": "T05",
+    "G08|S32": "T02",
+    "G02|S33": "T03",
+    "G02|S34": "T01",
+    "G03|S35": "T03",
+    "G05|S36": "T03",
+    "G02|S37": "T03",
+    "G05|S38": "T08",
+    "G06|S39": "T05",
+    "G03|S40": "T08",
+    "G03|S41": "T04",
+    "G08|S42": "T10",
+    "G05|S43": "T07",
+    "G01|S44": "T04",
+    "G06|S45": "T03",
+    "G06|S46": "T01",
+    "G04|S47": "T02",
+    "G06|S48": "T08",
+    "G02|S49": "T08",
+    "G08|S50": "T04",
+    "G04|S51": "T09",
+    "G02|S52": "T11",
+    "G01|S53": "T06",
+    "G01|S54": "T03",
+    "G07|S55": "T08",
+    "G04|S56": "T11",
+    "G02|S57": "T03",
+    "G06|S58": "T05",
+    "G06|S59": "T10",
+    "G06|S60": "T04",
+    "G04|S61": "T09",
+    "G03|S62": "T05",
+    "G03|S63": "T03",
+    "G04|S64": "T02",
+    "G06|S65": "T04",
+    "G07|S66": "T10",
+    "G05|S67": "T12",
+    "G06|S68": "T06",
+    "G02|S69": "T02",
+    "G08|S70": "T05",
+    "G02|S71": "T04",
+    "G02|S72": "T05",
+    "G03|S73": "T07",
+    "G08|S74": "T08",
+    "G06|S75": "T03",
+    "G01|S76": "T01",
+    "G04|S77": "T11",
+    "G07|S78": "T12",
+    "G02|S79": "T11",
+    "G04|S80": "T11",
+    "G08|S81": "T07",
+    "G06|S82": "T05",
+    "G05|S83": "T06",
+    "G01|S84": "T11",
+    "G08|S85": "T12",
+    "G02|S86": "T07",
+    "G03|S87": "T01",
+    "G04|S88": "T03",
+    "G04|S89": "T01",
+    "G01|S90": "T01",
+    "G02|S91": "T05",
+    "G03|S92": "T01",
+    "G07|S93": "T09",
+    "G05|S94": "T12",
+    "G04|S95": "T09",
+    "G01|S96": "T09",
+    "G03|S97": "T02",
+    "G02|S98": "T01",
+    "G03|S99": "T07",
+    "G06|S100": "T04",
+    "G01|S101": "T06",
+    "G07|S102": "T12",
+    "G03|S103": "T02",
+    "G07|S104": "T03",
+    "G07|S105": "T07",
+    "G08|S106": "T12",
+    "G01|S107": "T05",
+    "G03|S108": "T02",
+    "G01|S109": "T11",
+    "G05|S110": "T01",
+    "G02|S111": "T04",
+    "G05|S112": "T06",
+    "G02|S113": "T05",
+    "G04|S114": "T10",
+    "G01|S115": "T08",
+    "G01|S116": "T09",
+    "G02|S117": "T06",
+    "G07|S118": "T07",
+    "G07|S119": "T09",
+    "G02|S120": "T09",
+    "G08|S121": "T07",
+    "G04|S122": "T03",
+    "G01|S123": "T11",
+    "G07|S124": "T10",
+    "G08|S125": "T04",
+    "G07|S126": "T10",
+    "G07|S127": "T07",
+    "G07|S128": "T09",
+    "G05|S129": "T08",
+    "G04|S130": "T12",
+    "G06|S131": "T06",
+    "G03|S132": "T12",
+    "G05|S133": "T06",
+    "G05|S134": "T07",
+    "G05|S135": "T05",
+    "G02|S136": "T11",
+    "G08|S137": "T04",
+    "G02|S138": "T06",
+    "G05|S139": "T04",
+    "G03|S140": "T07",
+    "G03|S141": "T04",
+    "G07|S142": "T03",
+    "G01|S143": "T06",
+    "G01|S144": "T03",
+    "G05|S145": "T03",
+    "G04|S146": "T12",
+    "G02|S147": "T05",
+    "G04|S148": "T01",
+    "G04|S149": "T12",
+    "G01|S150": "T11",
+    "G06|S151": "T07",
+    "G04|S152": "T10",
+    "G08|S153": "T10",
+    "G07|S154": "T10",
+    "G04|S155": "T10",
+    "G04|S156": "T09",
+    "G07|S157": "T11",
+    "G07|S158": "T07",
+    "G08|S159": "T10",
+    "G05|S160": "T10",
+    "G08|S161": "T07",
+    "G04|S162": "T12",
+    "G08|S163": "T01",
+    "G05|S164": "T09",
+    "G02|S165": "T08",
+    "G08|S166": "T01",
+    "G06|S167": "T09",
+    "G02|S168": "T06",
+    "G06|S169": "T11",
+    "G04|S170": "T08",
+    "G03|S171": "T12"
+  },
+  "placements": [
+    {
+      "course_id": "G04|S01",
+      "index": 0,
+      "day": 4,
+      "start": 1,
+      "length": 3,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G07|S02",
+      "index": 0,
+      "day": 1,
+      "start": 6,
+      "length": 3,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G01|S03",
+      "index": 0,
+      "day": 0,
+      "start": 1,
+      "length": 2,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G01|S04",
+      "index": 0,
+      "day": 2,
+      "start": 2,
+      "length": 2,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G05|S05",
+      "index": 0,
+      "day": 2,
+      "start": 6,
+      "length": 1,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G03|S06",
+      "index": 0,
+      "day": 0,
+      "start": 5,
+      "length": 3,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G03|S07",
+      "index": 0,
+      "day": 1,
+      "start": 3,
+      "length": 1,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G04|S08",
+      "index": 0,
+      "day": 3,
+      "start": 0,
+      "length": 1,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G01|S09",
+      "index": 0,
+      "day": 4,
+      "start": 0,
+      "length": 1,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G03|S10",
+      "index": 0,
+      "day": 0,
+      "start": 2,
+      "length": 2,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G06|S11",
+      "index": 0,
+      "day": 1,
+      "start": 0,
+      "length": 3,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G03|S12",
+      "index": 0,
+      "day": 1,
+      "start": 0,
+      "length": 3,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G08|S13",
+      "index": 0,
+      "day": 3,
+      "start": 5,
+      "length": 2,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G08|S14",
+      "index": 0,
+      "day": 0,
+      "start": 5,
+      "length": 2,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G07|S15",
+      "index": 0,
+      "day": 2,
+      "start": 7,
+      "length": 1,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G01|S16",
+      "index": 0,
+      "day": 4,
+      "start": 5,
+      "length": 1,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G06|S17",
+      "index": 0,
+      "day": 4,
+      "start": 0,
+      "length": 4,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G01|S18",
+      "index": 0,
+      "day": 2,
+      "start": 7,
+      "length": 2,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G07|S19",
+      "index": 0,
+      "day": 1,
+      "start": 0,
+      "length": 2,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G07|S20",
+      "index": 0,
+      "day": 0,
+      "start": 5,
+      "length": 3,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G06|S21",
+      "index": 0,
+      "day": 0,
+      "start": 3,
+      "length": 1,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G05|S22",
+      "index": 0,
+      "day": 1,
+      "start": 3,
+      "length": 1,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G04|S23",
+      "index": 0,
+      "day": 3,
+      "start": 1,
+      "length": 1,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G08|S24",
+      "index": 0,
+      "day": 1,
+      "start": 5,
+      "length": 2,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G03|S25",
+      "index": 0,
+      "day": 2,
+      "start": 0,
+      "length": 1,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G05|S26",
+      "index": 0,
+      "day": 3,
+      "start": 0,
+      "length": 3,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G07|S27",
+      "index": 0,
+      "day": 3,
+      "start": 5,
+      "length": 3,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G05|S28",
+      "index": 0,
+      "day": 1,
+      "start": 6,
+      "length": 3,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G06|S29",
+      "index": 0,
+      "day": 4,
+      "start": 5,
+      "length": 2,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G08|S30",
+      "index": 0,
+      "day": 3,
+      "start": 7,
+      "length": 2,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G08|S31",
+      "index": 0,
+      "day": 3,
+      "start": 0,
+      "length": 2,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G08|S32",
+      "index": 0,
+      "day": 2,
+      "start": 6,
+      "length": 1,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G02|S33",
+      "index": 0,
+      "day": 0,
+      "start": 6,
+      "length": 2,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G02|S34",
+      "index": 0,
+      "day": 4,
+      "start": 7,
+      "length": 1,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G03|S35",
+      "index": 0,
+      "day": 4,
+      "start": 0,
+      "length": 2,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G05|S36",
+      "index": 0,
+      "day": 4,
+      "start": 6,
+      "length": 2,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G02|S37",
+      "index": 0,
+      "day": 3,
+      "start": 3,
+      "length": 1,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G05|S38",
+      "index": 0,
+      "day": 2,
+      "start": 0,
+      "length": 3,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G06|S39",
+      "index": 0,
+      "day": 1,
+      "start": 5,
+      "length": 1,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G03|S40",
+      "index": 0,
+      "day": 4,
+      "start": 5,
+      "length": 2,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G03|S41",
+      "index": 0,
+      "day": 0,
+      "start": 8,
+      "length": 1,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G08|S42",
+      "index": 0,
+      "day": 1,
+      "start": 7,
+      "length": 2,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G05|S43",
+      "index": 0,
+      "day": 2,
+      "start": 7,
+      "length": 2,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G01|S44",
+      "index": 0,
+      "day": 4,
+      "start": 6,
+      "length": 1,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G06|S45",
+      "index": 0,
+      "day": 3,
+      "start": 5,
+      "length": 1,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G06|S46",
+      "index": 0,
+      "day": 2,
+      "start": 7,
+      "length": 2,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G04|S47",
+      "index": 0,
+      "day": 3,
+      "start": 6,
+      "length": 1,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G06|S48",
+      "index": 0,
+      "day": 4,
+      "start": 7,
+      "length": 1,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G02|S49",
+      "index": 0,
+      "day": 1,
+      "start": 2,
+      "length": 2,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G08|S50",
+      "index": 0,
+      "day": 2,
+      "start": 7,
+      "length": 1,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G04|S51",
+      "index": 0,
+      "day": 0,
+      "start": 5,
+      "length": 2,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G02|S52",
+      "index": 0,
+      "day": 1,
+      "start": 0,
+      "length": 1,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G01|S53",
+      "index": 0,
+      "day": 4,
+      "start": 7,
+      "length": 1,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G01|S54",
+      "index": 0,
+      "day": 1,
+      "start": 0,
+      "length": 4,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G07|S55",
+      "index": 0,
+      "day": 3,
+      "start": 0,
+      "length": 4,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G04|S56",
+      "index": 0,
+      "day": 4,
+      "start": 0,
+      "length": 1,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G02|S57",
+      "index": 0,
+      "day": 0,
+      "start": 5,
+      "length": 1,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G06|S58",
+      "index": 0,
+      "day": 1,
+      "start": 3,
+      "length": 1,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G06|S59",
+      "index": 0,
+      "day": 0,
+      "start": 5,
+      "length": 4,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G06|S60",
+      "index": 0,
+      "day": 3,
+      "start": 1,
+      "length": 3,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G04|S61",
+      "index": 0,
+      "day": 4,
+      "start": 6,
+      "length": 2,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G03|S62",
+      "index": 0,
+      "day": 4,
+      "start": 7,
+      "length": 1,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G03|S63",
+      "index": 0,
+      "day": 2,
+      "start": 6,
+      "length": 2,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G04|S64",
+      "index": 0,
+      "day": 4,
+      "start": 5,
+      "length": 1,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G06|S65",
+      "index": 0,
+      "day": 1,
+      "start": 6,
+      "length": 3,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G07|S66",
+      "index": 0,
+      "day": 2,
+      "start": 3,
+      "length": 1,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G05|S67",
+      "index": 0,
+      "day": 4,
+      "start": 0,
+      "length": 1,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G06|S68",
+      "index": 0,
+      "day": 2,
+      "start": 5,
+      "length": 2,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G02|S69",
+      "index": 0,
+      "day": 4,
+      "start": 2,
+      "length": 2,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G08|S70",
+      "index": 0,
+      "day": 1,
+      "start": 0,
+      "length": 1,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G02|S71",
+      "index": 0,
+      "day": 4,
+      "start": 5,
+      "length": 1,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G02|S72",
+      "index": 0,
+      "day": 3,
+      "start": 5,
+      "length": 1,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G03|S73",
+      "index": 0,
+      "day": 1,
+      "start": 6,
+      "length": 2,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G08|S74",
+      "index": 0,
+      "day": 0,
+      "start": 0,
+      "length": 4,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G06|S75",
+      "index": 0,
+      "day": 3,
+      "start": 0,
+      "length": 1,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G01|S76",
+      "index": 0,
+      "day": 3,
+      "start": 0,
+      "length": 2,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G04|S77",
+      "index": 0,
+      "day": 2,
+      "start": 5,
+      "length": 2,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G07|S78",
+      "index": 0,
+      "day": 2,
+      "start": 6,
+      "length": 1,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G02|S79",
+      "index": 0,
+      "day": 3,
+      "start": 0,
+      "length": 1,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G04|S80",
+      "index": 0,
+      "day": 3,
+      "start": 2,
+      "length": 2,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G08|S81",
+      "index": 0,
+      "day": 2,
+      "start": 2,
+      "length": 2,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G06|S82",
+      "index": 0,
+      "day": 3,
+      "start": 6,
+      "length": 1,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G05|S83",
+      "index": 0,
+      "day": 1,
+      "start": 1,
+      "length": 2,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G01|S84",
+      "index": 0,
+      "day": 0,
+      "start": 6,
+      "length": 2,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G08|S85",
+      "index": 0,
+      "day": 4,
+      "start": 2,
+      "length": 2,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G02|S86",
+      "index": 0,
+      "day": 1,
+      "start": 1,
+      "length": 1,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G03|S87",
+      "index": 0,
+      "day": 2,
+      "start": 5,
+      "length": 1,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G04|S88",
+      "index": 0,
+      "day": 2,
+      "start": 0,
+      "length": 1,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G04|S89",
+      "index": 0,
+      "day": 3,
+      "start": 5,
+      "length": 1,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G01|S90",
+      "index": 0,
+      "day": 2,
+      "start": 0,
+      "length": 2,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G02|S91",
+      "index": 0,
+      "day": 2,
+      "start": 0,
+      "length": 4,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G03|S92",
+      "index": 0,
+      "day": 1,
+      "start": 5,
+      "length": 1,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G07|S93",
+      "index": 0,
+      "day": 2,
+      "start": 2,
+      "length": 1,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G05|S94",
+      "index": 0,
+      "day": 2,
+      "start": 5,
+      "length": 1,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G04|S95",
+      "index": 0,
+      "day": 1,
+      "start": 7,
+      "length": 1,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G01|S96",
+      "index": 0,
+      "day": 3,
+      "start": 2,
+      "length": 2,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G03|S97",
+      "index": 0,
+      "day": 2,
+      "start": 1,
+      "length": 1,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G02|S98",
+      "index": 0,
+      "day": 3,
+      "start": 6,
+      "length": 3,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G03|S99",
+      "index": 0,
+      "day": 4,
+      "start": 2,
+      "length": 2,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G06|S100",
+      "index": 0,
+      "day": 3,
+      "start": 7,
+      "length": 2,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G01|S101",
+      "index": 0,
+      "day": 3,
+      "start": 5,
+      "length": 3,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G07|S102",
+      "index": 0,
+      "day": 2,
+      "start": 0,
+      "length": 2,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G03|S103",
+      "index": 0,
+      "day": 2,
+      "start": 2,
+      "length": 2,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G07|S104",
+      "index": 0,
+      "day": 2,
+      "start": 5,
+      "length": 1,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G07|S105",
+      "index": 0,
+      "day": 0,
+      "start": 8,
+      "length": 1,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G08|S106",
+      "index": 0,
+      "day": 4,
+      "start": 5,
+      "length": 3,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G01|S107",
+      "index": 0,
+      "day": 0,
+      "start": 0,
+      "length": 1,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G03|S108",
+      "index": 0,
+      "day": 3,
+      "start": 8,
+      "length": 1,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G01|S109",
+      "index": 0,
+      "day": 4,
+      "start": 2,
+      "length": 2,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G05|S110",
+      "index": 0,
+      "day": 0,
+      "start": 5,
+      "length": 3,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G02|S111",
+      "index": 0,
+      "day": 1,
+      "start": 5,
+      "length": 1,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G05|S112",
+      "index": 0,
+      "day": 2,
+      "start": 3,
+      "length": 1,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G02|S113",
+      "index": 0,
+      "day": 0,
+      "start": 8,
+      "length": 1,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G04|S114",
+      "index": 0,
+      "day": 2,
+      "start": 1,
+      "length": 1,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G01|S115",
+      "index": 0,
+      "day": 2,
+      "start": 5,
+      "length": 2,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G01|S116",
+      "index": 0,
+      "day": 0,
+      "start": 3,
+      "length": 1,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G02|S117",
+      "index": 0,
+      "day": 3,
+      "start": 1,
+      "length": 2,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G07|S118",
+      "index": 0,
+      "day": 4,
+      "start": 0,
+      "length": 1,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G07|S119",
+      "index": 0,
+      "day": 4,
+      "start": 1,
+      "length": 3,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G02|S120",
+      "index": 0,
+      "day": 2,
+      "start": 5,
+      "length": 3,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G08|S121",
+      "index": 0,
+      "day": 2,
+      "start": 0,
+      "length": 1,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G04|S122",
+      "index": 0,
+      "day": 2,
+      "start": 2,
+      "length": 1,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G01|S123",
+      "index": 0,
+      "day": 0,
+      "start": 5,
+      "length": 1,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G07|S124",
+      "index": 0,
+      "day": 1,
+      "start": 2,
+      "length": 1,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G08|S125",
+      "index": 0,
+      "day": 2,
+      "start": 1,
+      "length": 1,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G07|S126",
+      "index": 0,
+      "day": 1,
+      "start": 3,
+      "length": 1,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G07|S127",
+      "index": 0,
+      "day": 1,
+      "start": 5,
+      "length": 1,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G07|S128",
+      "index": 0,
+      "day": 0,
+      "start": 0,
+      "length": 1,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G05|S129",
+      "index": 0,
+      "day": 1,
+      "start": 0,
+      "length": 1,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G04|S130",
+      "index": 0,
+      "day": 1,
+      "start": 6,
+      "length": 1,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G06|S131",
+      "index": 0,
+      "day": 2,
+      "start": 2,
+      "length": 1,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G03|S132",
+      "index": 0,
+      "day": 0,
+      "start": 0,
+      "length": 2,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G05|S133",
+      "index": 0,
+      "day": 1,
+      "start": 5,
+      "length": 1,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G05|S134",
+      "index": 0,
+      "day": 3,
+      "start": 3,
+      "length": 1,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G05|S135",
+      "index": 0,
+      "day": 3,
+      "start": 8,
+      "length": 1,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G02|S136",
+      "index": 0,
+      "day": 0,
+      "start": 0,
+      "length": 1,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G08|S137",
+      "index": 0,
+      "day": 4,
+      "start": 0,
+      "length": 2,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G02|S138",
+      "index": 0,
+      "day": 4,
+      "start": 6,
+      "length": 1,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G05|S139",
+      "index": 0,
+      "day": 0,
+      "start": 0,
+      "length": 4,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G03|S140",
+      "index": 0,
+      "day": 3,
+      "start": 5,
+      "length": 3,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G03|S141",
+      "index": 0,
+      "day": 2,
+      "start": 8,
+      "length": 1,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G07|S142",
+      "index": 0,
+      "day": 0,
+      "start": 1,
+      "length": 2,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G01|S143",
+      "index": 0,
+      "day": 4,
+      "start": 1,
+      "length": 1,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G01|S144",
+      "index": 0,
+      "day": 1,
+      "start": 7,
+      "length": 1,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G05|S145",
+      "index": 0,
+      "day": 4,
+      "start": 5,
+      "length": 1,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G04|S146",
+      "index": 0,
+      "day": 2,
+      "start": 7,
+      "length": 2,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G02|S147",
+      "index": 0,
+      "day": 1,
+      "start": 6,
+      "length": 3,
+      "room_id": "R07"
+    },
+    {
+      "course_id": "G04|S148",
+      "index": 0,
+      "day": 2,
+      "start": 3,
+      "length": 1,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G04|S149",
+      "index": 0,
+      "day": 0,
+      "start": 3,
+      "length": 1,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G01|S150",
+      "index": 0,
+      "day": 1,
+      "start": 5,
+      "length": 2,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G06|S151",
+      "index": 0,
+      "day": 0,
+      "start": 0,
+      "length": 3,
+      "room_id": "R06"
+    },
+    {
+      "course_id": "G04|S152",
+      "index": 0,
+      "day": 1,
+      "start": 5,
+      "length": 1,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G08|S153",
+      "index": 0,
+      "day": 3,
+      "start": 2,
+      "length": 2,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G07|S154",
+      "index": 0,
+      "day": 4,
+      "start": 6,
+      "length": 2,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G04|S155",
+      "index": 0,
+      "day": 0,
+      "start": 0,
+      "length": 3,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G04|S156",
+      "index": 0,
+      "day": 1,
+      "start": 0,
+      "length": 4,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G07|S157",
+      "index": 0,
+      "day": 0,
+      "start": 3,
+      "length": 1,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G07|S158",
+      "index": 0,
+      "day": 4,
+      "start": 5,
+      "length": 1,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G08|S159",
+      "index": 0,
+      "day": 2,
+      "start": 5,
+      "length": 1,
+      "room_id": "R03"
+    },
+    {
+      "course_id": "G05|S160",
+      "index": 0,
+      "day": 4,
+      "start": 1,
+      "length": 3,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G08|S161",
+      "index": 0,
+      "day": 0,
+      "start": 7,
+      "length": 1,
+      "room_id": "R01"
+    },
+    {
+      "course_id": "G04|S162",
+      "index": 0,
+      "day": 0,
+      "start": 7,
+      "length": 2,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G08|S163",
+      "index": 0,
+      "day": 1,
+      "start": 2,
+      "length": 2,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G05|S164",
+      "index": 0,
+      "day": 3,
+      "start": 5,
+      "length": 3,
+      "room_id": "R05"
+    },
+    {
+      "course_id": "G02|S165",
+      "index": 0,
+      "day": 4,
+      "start": 0,
+      "length": 2,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G08|S166",
+      "index": 0,
+      "day": 1,
+      "start": 1,
+      "length": 1,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G06|S167",
+      "index": 0,
+      "day": 2,
+      "start": 3,
+      "length": 1,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G02|S168",
+      "index": 0,
+      "day": 0,
+      "start": 1,
+      "length": 3,
+      "room_id": "R04"
+    },
+    {
+      "course_id": "G06|S169",
+      "index": 0,
+      "day": 2,
+      "start": 0,
+      "length": 2,
+      "room_id": "R02"
+    },
+    {
+      "course_id": "G04|S170",
+      "index": 0,
+      "day": 3,
+      "start": 7,
+      "length": 1,
+      "room_id": "R08"
+    },
+    {
+      "course_id": "G03|S171",
+      "index": 0,
+      "day": 3,
+      "start": 0,
+      "length": 4,
+      "room_id": "R01"
+    }
+  ]
+}

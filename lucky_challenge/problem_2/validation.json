@@ -1,0 +1,121 @@
+{
+  "groups": 8,
+  "rooms": 8,
+  "teachers": 12,
+  "subjects": 176,
+  "registrations": 176,
+  "periods": 305,
+  "long_blocks": 29,
+  "joint_subjects": 0,
+  "thai_rules": [
+    {
+      "text": "ครูธนพลไม่ว่างวันจันทร์ คาบ 8",
+      "action": {
+        "action": "teacher_unavailable",
+        "teacher": "T01",
+        "slots": "จ.8-8",
+        "text": "ครู ครูธนพล ไม่ว่าง จันทร์ คาบ 8 (15:00) (1 คาบ)"
+      }
+    },
+    {
+      "text": "ครูธนพลสอนไม่เกิน 7 คาบต่อวัน",
+      "action": {
+        "action": "teacher_max_per_day",
+        "teacher": "T01",
+        "value": 7,
+        "key": "teacher_max_per_day:T01",
+        "text": "ครู ครูธนพล สอนไม่เกิน 7 คาบ/วัน"
+      }
+    },
+    {
+      "text": "ครูมนัสวีไม่ว่างวันอังคาร คาบ 4",
+      "action": {
+        "action": "teacher_unavailable",
+        "teacher": "T02",
+        "slots": "อ.4-4",
+        "text": "ครู ครูมนัสวี ไม่ว่าง อังคาร คาบ 4 (11:00) (1 คาบ)"
+      }
+    },
+    {
+      "text": "ครูมนัสวีสอนไม่เกิน 7 คาบต่อวัน",
+      "action": {
+        "action": "teacher_max_per_day",
+        "teacher": "T02",
+        "value": 7,
+        "key": "teacher_max_per_day:T02",
+        "text": "ครู ครูมนัสวี สอนไม่เกิน 7 คาบ/วัน"
+      }
+    },
+    {
+      "text": "ครูสาริศาไม่ว่างวันจันทร์ คาบ 7",
+      "action": {
+        "action": "teacher_unavailable",
+        "teacher": "T03",
+        "slots": "จ.7-7",
+        "text": "ครู ครูสาริศา ไม่ว่าง จันทร์ คาบ 7 (14:00) (1 คาบ)"
+      }
+    },
+    {
+      "text": "ครูสาริศาสอนไม่เกิน 7 คาบต่อวัน",
+      "action": {
+        "action": "teacher_max_per_day",
+        "teacher": "T03",
+        "value": 7,
+        "key": "teacher_max_per_day:T03",
+        "text": "ครู ครูสาริศา สอนไม่เกิน 7 คาบ/วัน"
+      }
+    }
+  ],
+  "witness_ok": true,
+  "witness_conflicts": 0,
+  "teacher_load_vs_available": {
+    "T01": [
+      31,
+      34
+    ],
+    "T02": [
+      31,
+      34
+    ],
+    "T03": [
+      32,
+      35
+    ],
+    "T04": [
+      32,
+      36
+    ],
+    "T05": [
+      34,
+      38
+    ],
+    "T06": [
+      32,
+      36
+    ],
+    "T07": [
+      19,
+      29
+    ],
+    "T08": [
+      19,
+      29
+    ],
+    "T09": [
+      20,
+      30
+    ],
+    "T10": [
+      19,
+      29
+    ],
+    "T11": [
+      18,
+      28
+    ],
+    "T12": [
+      18,
+      28
+    ]
+  }
+}

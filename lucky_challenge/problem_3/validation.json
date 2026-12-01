@@ -1,0 +1,31 @@
+{
+  "groups": 8,
+  "rooms": 8,
+  "teachers": 15,
+  "subjects": 122,
+  "registrations": 137,
+  "periods": 310,
+  "long_blocks": 38,
+  "joint_subjects": 9,
+  "thai_rules": [
+    {
+      "text": "ล็อกวิชา S19 ให้เริ่มเรียนวันอังคาร คาบ 6",
+      "action": {
+        "action": "subject_pin",
+        "course_ids": [
+          "G03|S19",
+          "G05|S19",
+          "G07|S19"
+        ],
+        "day": "อังคาร",
+        "period": 6,
+        "key": "subject_pin:G03|S19,G05|S19,G07|S19",
+        "text": "ย้ายปฏิบัติการรวม ฐานข้อมูล (S19)ทั้ง 3 กลุ่มไปวันอังคาร คาบ 6–9 (13:00–17:00)",
+        "period_to": 6,
+        "warn": "ช่วงที่ระบุคือคาบ 6–6 (1 คาบ) แต่วิชานี้เรียนต่อเนื่อง 4 คาบ ระบบจะจัดให้เรียน คาบ 6–9 (13:00–17:00)"
+      }
+    }
+  ],
+  "witness_ok": true,
+  "witness_conflicts": 0
+}

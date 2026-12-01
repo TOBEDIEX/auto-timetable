@@ -1,0 +1,162 @@
+[
+  {
+    "budget_seconds": 30,
+    "seed": 7,
+    "seconds": 9.325,
+    "placed": 297,
+    "demand": 297,
+    "conflicts": 0,
+    "verified": true,
+    "stages": [
+      "A=OPTIMAL 297/297 (1.0s)",
+      "B=FEASIBLE (9.2s)"
+    ],
+    "greedy_placed": 289,
+    "block_lengths_ok": true,
+    "joint_same_room": true
+  },
+  {
+    "budget_seconds": 30,
+    "seed": 19,
+    "seconds": 9.233,
+    "placed": 297,
+    "demand": 297,
+    "conflicts": 0,
+    "verified": true,
+    "stages": [
+      "A=OPTIMAL 297/297 (0.8s)",
+      "B=FEASIBLE (9.1s)"
+    ],
+    "greedy_placed": 290,
+    "block_lengths_ok": true,
+    "joint_same_room": true
+  },
+  {
+    "budget_seconds": 30,
+    "seed": 42,
+    "seconds": 9.019,
+    "placed": 297,
+    "demand": 297,
+    "conflicts": 0,
+    "verified": true,
+    "stages": [
+      "A=OPTIMAL 297/297 (0.7s)",
+      "B=FEASIBLE (8.9s)"
+    ],
+    "greedy_placed": 290,
+    "block_lengths_ok": true,
+    "joint_same_room": true
+  },
+  {
+    "budget_seconds": 30,
+    "seed": 73,
+    "seconds": 9.036,
+    "placed": 297,
+    "demand": 297,
+    "conflicts": 0,
+    "verified": true,
+    "stages": [
+      "A=OPTIMAL 297/297 (0.8s)",
+      "B=FEASIBLE (8.9s)"
+    ],
+    "greedy_placed": 291,
+    "block_lengths_ok": true,
+    "joint_same_room": true
+  },
+  {
+    "budget_seconds": 30,
+    "seed": 101,
+    "seconds": 8.939,
+    "placed": 297,
+    "demand": 297,
+    "conflicts": 0,
+    "verified": true,
+    "stages": [
+      "A=OPTIMAL 297/297 (0.7s)",
+      "B=FEASIBLE (8.9s)"
+    ],
+    "greedy_placed": 293,
+    "block_lengths_ok": true,
+    "joint_same_room": true
+  },
+  {
+    "budget_seconds": 60,
+    "seed": 7,
+    "seconds": 9.097,
+    "placed": 297,
+    "demand": 297,
+    "conflicts": 0,
+    "verified": true,
+    "stages": [
+      "A=OPTIMAL 297/297 (0.8s)",
+      "B=FEASIBLE (9.0s)"
+    ],
+    "greedy_placed": 289,
+    "block_lengths_ok": true,
+    "joint_same_room": true
+  },
+  {
+    "budget_seconds": 60,
+    "seed": 19,
+    "seconds": 9.197,
+    "placed": 297,
+    "demand": 297,
+    "conflicts": 0,
+    "verified": true,
+    "stages": [
+      "A=OPTIMAL 297/297 (0.8s)",
+      "B=FEASIBLE (9.1s)"
+    ],
+    "greedy_placed": 290,
+    "block_lengths_ok": true,
+    "joint_same_room": true
+  },
+  {
+    "budget_seconds": 60,
+    "seed": 42,
+    "seconds": 9.392,
+    "placed": 297,
+    "demand": 297,
+    "conflicts": 0,
+    "verified": true,
+    "stages": [
+      "A=OPTIMAL 297/297 (1.1s)",
+      "B=FEASIBLE (9.3s)"
+    ],
+    "greedy_placed": 290,
+    "block_lengths_ok": true,
+    "joint_same_room": true
+  },
+  {
+    "budget_seconds": 60,
+    "seed": 73,
+    "seconds": 9.191,
+    "placed": 297,
+    "demand": 297,
+    "conflicts": 0,
+    "verified": true,
+    "stages": [
+      "A=OPTIMAL 297/297 (0.9s)",
+      "B=FEASIBLE (9.1s)"
+    ],
+    "greedy_placed": 291,
+    "block_lengths_ok": true,
+    "joint_same_room": true
+  },
+  {
+    "budget_seconds": 60,
+    "seed": 101,
+    "seconds": 9.087,
+    "placed": 297,
+    "demand": 297,
+    "conflicts": 0,
+    "verified": true,
+    "stages": [
+      "A=OPTIMAL 297/297 (0.9s)",
+      "B=FEASIBLE (9.1s)"
+    ],
+    "greedy_placed": 293,
+    "block_lengths_ok": true,
+    "joint_same_room": true
+  }
+]

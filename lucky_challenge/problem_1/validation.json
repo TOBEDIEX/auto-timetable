@@ -1,0 +1,34 @@
+{
+  "groups": 8,
+  "rooms": 8,
+  "teachers": 12,
+  "subjects": 177,
+  "registrations": 177,
+  "periods": 297,
+  "long_blocks": 29,
+  "joint_subjects": 0,
+  "thai_rules": [
+    {
+      "text": "ห้องเครือข่าย 2 ปิดวันอังคาร คาบ 4",
+      "action": {
+        "action": "room_unavailable",
+        "room": "R02",
+        "slots": "อ.4-4",
+        "text": "ห้องเครือข่าย 2 ปิดใช้ อังคาร คาบ 4 (11:00) (1 คาบ)"
+      }
+    },
+    {
+      "text": "ห้องเครือข่าย 2 ปิดวันศุกร์ คาบ 9",
+      "action": {
+        "action": "room_unavailable",
+        "room": "R02",
+        "slots": "ศ.9-9",
+        "text": "ห้องเครือข่าย 2 ปิดใช้ ศุกร์ คาบ 9 (16:00) (1 คาบ)"
+      }
+    }
+  ],
+  "witness_ok": true,
+  "witness_conflicts": 0,
+  "lab_periods": 77,
+  "lab_available": 78
+}

@@ -1,0 +1,18 @@
+{
+  "groups": 8,
+  "rooms": 8,
+  "teachers": 14,
+  "subjects": 219,
+  "registrations": 219,
+  "periods": 310,
+  "long_blocks": 16,
+  "joint_subjects": 0,
+  "thai_rules": [],
+  "witness_ok": true,
+  "witness_conflicts": 0,
+  "uniqueness": {
+    "status_with_witness_excluded": "INFEASIBLE",
+    "pinned_subjects": 53,
+    "total_subjects": 219
+  }
+}
