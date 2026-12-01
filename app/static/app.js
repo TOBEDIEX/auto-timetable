@@ -250,7 +250,8 @@ function renderColleges(bound) {
   $$("#collist [data-open]").forEach((b) => b.addEventListener("click", () => openCollege(Number(b.dataset.open))));
   $$("#collist [data-add]").forEach((b) => b.addEventListener("click", () => {   // the name is filled in; the asking happens when the files are chosen
     const c = COLL.find((x) => x.id === Number(b.dataset.add)); if (!c) return;
-    $("#cname").value = c.name; $("#cname").dataset.typed = "1"; $("#setup").scrollIntoView({ behavior: "smooth", block: "center" });
+    location.hash = "#overview";   // the files are chosen on the upload page; the name is filled in there
+    $("#cname").value = c.name; $("#cname").dataset.typed = "1"; setTimeout(() => $("#setup").scrollIntoView({ behavior: "smooth", block: "center" }), 150);
     toast(`เลือกไฟล์ที่ต้องการเพิ่มใน “${c.name}” ได้เลย แล้วเลือก “เพิ่มข้อมูล”`, 7000);
   }));
   $$("#collist [data-rn]").forEach((b) => b.addEventListener("click", () => {

@@ -48,6 +48,10 @@ open('clash/student_group.csv','w',encoding='utf-8-sig').write(g[0]+'\\n'+','.jo
   await p.waitForSelector('#cfdlg[open]'); await p.click('#cf_new');
   await p.waitForFunction(() => /เพิ่มข้อมูลแล้ว|ไม่มีแถวใหม่/.test(document.querySelector('#toast').textContent), null, { timeout: 30000 });
   ok('use new: value replaced', (await info()).g === 'OTHERNAME');
+  // the "add data" item of a card's menu leads to the upload page with the name filled in (the form is not on the colleges page)
+  await p.goto(base + '/#colleges'); await p.reload(); await p.waitForSelector('#collist .ccard.active');
+  await p.locator('#collist .ccard.active .kebab summary').click(); await p.locator('#collist .ccard.active [data-add]').click(); await p.waitForTimeout(700);
+  ok('add data: the upload page opens with the name filled in', (await p.evaluate(() => document.body.dataset.page)) === 'overview' && (await p.inputValue('#cname')) === name && await p.isVisible('#drop'));
   console.log('errors:', errs);
   await b.close();
 })();
