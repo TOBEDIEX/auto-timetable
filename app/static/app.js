@@ -32,8 +32,8 @@ async function api(path, opts = {}) {
   if (made && /^\/api\/(auto\/|import|sample)/.test(path)) setCollege(made);
   if (r.status === 401 && path !== "/api/login") { showLogin(); throw new Error("กรุณาเข้าสู่ระบบ"); }
   let data = null; try { data = await r.json(); } catch (e) { /* no body */ }
-  if (data && data.code === "college_forbidden") { forgetCollege(); toast(data.detail, 6000); location.hash = "#overview"; setTimeout(() => location.reload(), 1500); }   // no right to that college: choose again
-  if (data && data.code === "college_gone") { forgetCollege(); location.hash = "#overview"; setTimeout(() => location.reload(), 1200); }   // deleted from another tab or machine
+  if (data && data.code === "college_forbidden") { forgetCollege(); toast(data.detail, 6000); location.hash = "#colleges"; setTimeout(() => location.reload(), 1500); }   // no right to that college: choose again
+  if (data && data.code === "college_gone") { forgetCollege(); location.hash = "#colleges"; setTimeout(() => location.reload(), 1200); }   // deleted from another tab or machine
   if (!r.ok) throw new Error((data && data.detail) || `เกิดข้อผิดพลาด (${r.status})`);
   return data;
 }
@@ -105,12 +105,12 @@ $("#sidebackdrop").addEventListener("click", closeSide);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSide(); });
 
 /* ---------- routing ---------- */
-const PAGES = { overview: "นำเข้าข้อมูล", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน", admin: "ผู้ดูแลระบบ" };
+const PAGES = { overview: "นำเข้าข้อมูล", colleges: "วิทยาลัย", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน", admin: "ผู้ดูแลระบบ" };
 function route() {
   const h = location.hash.slice(1);
   const id = h.startsWith("manual") ? "manual" : (PAGES[h] ? h : "overview");   // "#manual-3" = a section of the manual
-  if (id === "schedule" && !collegeId()) { location.hash = "#overview"; return; }   // nothing to show until a college is opened
-  if (id === "admin" && !(me && me.role === "admin")) { location.hash = "#overview"; return; }
+  if (id === "schedule" && !collegeId()) { location.hash = "#colleges"; return; }   // nothing to show until a college is opened
+  if ((id === "admin" || id === "overview") && !(me && me.role === "admin")) { location.hash = "#colleges"; return; }   // the upload and admin pages belong to the administrator
   Object.keys(PAGES).forEach((p) => { $("#" + p).hidden = p !== id; });
   $$("#nav a").forEach((a) => (a.dataset.t === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   document.body.dataset.page = id; $("#pagetitle").textContent = PAGES[id]; $("#nav").classList.remove("open"); $("#burger").setAttribute("aria-expanded", "false");
@@ -119,8 +119,8 @@ function route() {
   closeSide(); admStop(); if (id === "admin") admOpen();
   if (me && me.role === "admin") syncStepLocks();   // the six steps belong to the working pages, not the manual
   paintMenu();
-  if (id !== "overview" && id !== "schedule" && collegeId()) loadOverview();   // the college card in the menu is filled on every page (the schedule page refreshes it itself)
-  if (id === "overview") loadOverview(); else if (id === "schedule") loadSchedule();
+  if (id !== "overview" && id !== "colleges" && id !== "schedule" && collegeId()) loadOverview();   // the college card in the menu is filled on every page (the schedule page refreshes it itself)
+  if (id === "overview" || id === "colleges") loadOverview(); else if (id === "schedule") loadSchedule();
   else if (h.startsWith("manual-")) { const el = document.getElementById(h); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }
   else window.scrollTo(0, 0);
 }
@@ -141,7 +141,7 @@ async function boot() {
   $("#whorole").textContent = { admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" }[me.role] || me.role;
   $$(".admin-only").forEach((e) => { e.hidden = me.role !== "admin"; });
   $("#chgpw").hidden = !me.can_change_password;
-  if (me.role !== "admin") $(".sideempty").textContent = "ยังไม่ได้เปิดวิทยาลัย กด “เปลี่ยน / เลือกวิทยาลัย” ด้านล่างเพื่อเลือก";
+  if (me.role !== "admin") $(".sideempty").textContent = "ยังไม่ได้เปิดวิทยาลัย กดเมนู “วิทยาลัย” ด้านล่างเพื่อเลือก";
   $("#gatebar").hidden = !(me.role === "admin" && window._gate && window._gate.stop);   // the red bar only exists while the data is stopped
   if (me.insecure && me.insecure.length && !sessionStorage.getItem("tt_warn_off")) {
     const w = $("#warnbar"); w.textContent = "";
@@ -205,7 +205,6 @@ function collegeAvatar(name) {
 }
 function renderColleges(bound) {
   $("#colcount").textContent = COLL.length ? `${COLL.length} แห่ง` : ""; $("#colempty").hidden = COLL.length > 0;
-  $("#colleges").hidden = !COLL.length;
   const admin = me && me.role === "admin";
   $("#collist").innerHTML = COLL.map((c) => {
     const s = c.summary || {}, on = c.id === bound;
@@ -254,7 +253,7 @@ $("#del_go").addEventListener("click", async () => {
   try { await api(`/api/colleges/${id}`, { method: "DELETE", json: { confirm_name: $("#del_confirm").value } }); }
   catch (e) { toast(e.message, 6000); return; }
   $("#deldlg").close();
-  if (String(id) === collegeId()) { forgetCollege(); location.hash = "#overview"; location.reload(); return; }
+  if (String(id) === collegeId()) { forgetCollege(); location.hash = "#colleges"; location.reload(); return; }
   toast("ลบวิทยาลัยแล้ว", 4000); loadColleges();
 });
 $("#cname").addEventListener("input", (e) => { e.target.dataset.typed = "1"; });
@@ -295,9 +294,8 @@ async function loadOverview() {
   await loadColleges();
   let o = { loaded: false };
   if (collegeId()) { try { o = await api("/api/overview"); } catch { return; } }
-  const cur = $("#current"), cardless = !COLL.length;
+  const cur = $("#current");
   cur.hidden = !o.loaded; $("#fixcard").hidden = true;
-  $("#homegrid").classList.toggle("solo", cardless);
   if (!o.loaded) {
     $("#runline").innerHTML = "";
     if (!$("#overview").hidden) setStepper(1);   // only when this page is the one on screen: a refresh in the background must not move the bar
@@ -1038,7 +1036,7 @@ function lockWhy(n) {
 }
 function currentView() {
   const pg = document.body.dataset.page;
-  if (pg === "manual" || pg === "admin") return pg;
+  if (pg === "manual" || pg === "admin" || pg === "colleges") return pg;
   if (pg === "overview") return "upload";
   const vis = (id) => { const e = $(id); return e && !e.hidden; };
   if (vis("#sec-prep-check")) return "check";
@@ -1061,7 +1059,7 @@ function paintMenu() {
 }
 async function openView(v) {
   closeSide();
-  if (v === "manual" || v === "admin") { const same = location.hash.slice(1) === v; location.hash = "#" + v; if (same) route(); return; }
+  if (v === "manual" || v === "admin" || v === "colleges") { const same = location.hash.slice(1) === v; location.hash = "#" + v; if (same) route(); return; }
   const n = VIEW_STEP[v]; if (n === undefined) return;
   await syncStepLocks();
   if (stepLocked(n)) { toast(lockWhy(n), 6500); return; }
@@ -1075,12 +1073,12 @@ async function openView(v) {
   paintMenu();
 }
 $("#menu").addEventListener("click", (e) => { const a = e.target.closest("a[data-v]"); if (!a) return; e.preventDefault(); openView(a.dataset.v); });
-$$(".sidelink[data-v]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openView(a.dataset.v); }));
 async function landing() {   // the page to open when the address names none: where the work is
   if (location.hash.slice(1)) return;
-  if (!collegeId() && me && me.role !== "admin") {   // a teacher / student who has not opened a college yet: the only one they may open, or the list to choose from
+  if (!collegeId()) {   // nothing open yet: the only college there is (teacher / student), the list to choose from, or the upload page when there is none
     let l = []; try { l = (await api("/api/colleges")).colleges; } catch { return; }
-    if (l.length === 1) await openCollege(l[0].id);
+    if (me && me.role !== "admin" && l.length === 1) await openCollege(l[0].id);
+    else if (l.length) location.hash = "#colleges";
     return;
   }
   if (!collegeId()) return;

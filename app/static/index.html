@@ -221,8 +221,8 @@
       <div class="runline" id="runline"></div>
     </section>
     <p class="sideempty muted">ยังไม่ได้นำเข้าข้อมูล เริ่มที่ นำเข้าข้อมูล › อัปโหลด</p>
-    <a href="#" data-v="upload" class="sidelink">เปลี่ยน / เลือกวิทยาลัย</a>
     <nav id="menu" aria-label="เมนู">
+      <a href="#" data-v="colleges">วิทยาลัย</a>
       <div class="mgroup admin-only"><div class="mhead">นำเข้าข้อมูล</div>
         <a href="#" data-v="upload" class="sub">อัปโหลด</a>
         <a href="#" data-v="check" class="sub">ตรวจสอบ</a>
@@ -245,10 +245,20 @@
     <ol class="stepper admin-only" id="stepper" aria-label="ขั้นตอนการใช้งาน (คลิกย้อนกลับได้ ไปข้างหน้าได้เมื่อมีผลลัพธ์แล้ว)">
       <li data-n="1"><button type="button" aria-label="ขั้นที่ 1 อัปโหลด"><i>1</i><span>อัปโหลด</span></button></li><li data-n="2"><button type="button" aria-label="ขั้นที่ 2 ตรวจสอบ"><i>2</i><span>ตรวจสอบ</span></button></li><li data-n="3"><button type="button" aria-label="ขั้นที่ 3 รวมไฟล์"><i>3</i><span>รวมไฟล์</span></button></li><li data-n="4"><button type="button" aria-label="ขั้นที่ 4 ใส่เงื่อนไข"><i>4</i><span>ใส่เงื่อนไข</span></button></li><li data-n="5"><button type="button" aria-label="ขั้นที่ 5 ดูตาราง"><i>5</i><span>ดูตาราง</span></button></li><li data-n="6"><button type="button" aria-label="ขั้นที่ 6 ส่งออก"><i>6</i><span>ส่งออก</span></button></li>
     </ol>
-    <!-- ============ หน้าแรก ============ -->
+    <!-- ============ วิทยาลัย ============ -->
+    <section id="colleges" class="page" hidden>
+      <section class="colleges" id="colbox" aria-labelledby="colh">
+        <div class="colhead"><h2 id="colh">วิทยาลัยในระบบ</h2><span class="muted" id="colcount"></span></div>
+        <div class="collist" id="collist"></div>
+        <p class="muted colempty" id="colempty" hidden>ยังไม่มีวิทยาลัย</p>
+        </section>
+      <p class="muted colhint admin-only">ต้องการเพิ่มวิทยาลัยใหม่? ไปที่เมนู <a href="#overview" data-go="upload">นำเข้าข้อมูล › อัปโหลด</a> แล้วตั้งชื่อวิทยาลัยพร้อมวางไฟล์</p>
+    </section>
+
+    <!-- ============ นำเข้าข้อมูล ============ -->
     <section id="overview" class="page">
 
-      <div class="homegrid" id="homegrid">
+      <div class="homegrid solo" id="homegrid">
         <section class="import admin-only" id="import" aria-labelledby="imph">
           <h2 id="imph">นำเข้าข้อมูล</h2>
           <form class="setup" id="setup" onsubmit="return false">
@@ -284,11 +294,6 @@
           </form>
         </section>
 
-        <section class="colleges" id="colleges" aria-labelledby="colh">
-          <div class="colhead"><h2 id="colh">วิทยาลัยในระบบ</h2><span class="muted" id="colcount"></span></div>
-          <div class="collist" id="collist"></div>
-          <p class="muted colempty" id="colempty" hidden>ยังไม่มีวิทยาลัย</p>
-        </section>
         <aside class="starthow" id="starthow" aria-labelledby="howh">
           <h2 id="howh">ทำงานอย่างไร</h2>
           <ol>

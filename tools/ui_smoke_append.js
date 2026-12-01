@@ -22,29 +22,29 @@ open('clash/student_group.csv','w',encoding='utf-8-sig').write(g[0]+'\\n'+','.jo
   const info = () => p.evaluate(async () => { const h = { 'X-College': sessionStorage.getItem('tt_college') }; const d = (await (await fetch('/api/problem', { headers: h })).json()); return { groups: d.summary.groups, g: (d.data.groups.find(x => x.id === 'G-NEW') || {}).name }; });
   await p.goto(base + '/'); await p.fill('#lu', 'admin'); await p.fill('#lp', process.env.TT_PASS || 'admin1234'); await p.click('#loginform button');
   await p.waitForSelector('#app:not([hidden])'); await p.evaluate(() => localStorage.setItem('tt_guide_off', '1')); await p.reload(); await p.waitForSelector('#app:not([hidden])');
-  await p.fill('#cname', name); await p.setInputFiles('#files', files('base')); await p.waitForSelector('#sec-prep-check:not([hidden])', { timeout: 30000 });
+  await p.evaluate(() => { location.hash = '#overview'; }); await p.waitForTimeout(500); await p.fill('#cname', name); await p.setInputFiles('#files', files('base')); await p.waitForSelector('#sec-prep-check:not([hidden])', { timeout: 30000 });
   const n0 = (await info()).groups;
-  await p.goto(base + '/#overview'); await p.reload(); await p.waitForSelector('#collist .ccard.active');
+  await p.goto(base + '/#colleges'); await p.reload(); await p.waitForSelector('#collist .ccard.active');
   // 1 same files again -> nothing changes
-  await p.fill('#cname', name); await p.setInputFiles('#files', files('base')); await p.waitForSelector('#dupdlg[open]');
+  await p.evaluate(() => { location.hash = '#overview'; }); await p.waitForTimeout(500); await p.fill('#cname', name); await p.setInputFiles('#files', files('base')); await p.waitForSelector('#dupdlg[open]');
   ok('append button offered for an official-format college', await p.$eval('#dup_append', e => !e.hidden)); await p.screenshot({ path: out + '_dlg.png' });
   await p.click('#dup_append'); await p.waitForFunction(() => /ไม่มีอะไรเปลี่ยน/.test(document.querySelector('#toast').textContent), null, { timeout: 20000 });
   ok('same files: told nothing changed', (await info()).groups === n0);
   // 2 new rows
-  await p.goto(base + '/#overview'); await p.reload(); await p.waitForSelector('#collist .ccard.active');
-  await p.fill('#cname', name); await p.setInputFiles('#files', files('more')); await p.waitForSelector('#dupdlg[open]'); await p.click('#dup_append');
+  await p.goto(base + '/#colleges'); await p.reload(); await p.waitForSelector('#collist .ccard.active');
+  await p.evaluate(() => { location.hash = '#overview'; }); await p.waitForTimeout(500); await p.fill('#cname', name); await p.setInputFiles('#files', files('more')); await p.waitForSelector('#dupdlg[open]'); await p.click('#dup_append');
   await p.waitForFunction(() => /เพิ่มข้อมูลแล้ว/.test(document.querySelector('#toast').textContent), null, { timeout: 30000 });
   const t = await p.textContent('#toast'); const i2 = await info();
   ok('new group added, old ones kept', i2.groups === n0 + 1 && i2.g === 'NEWROOM'); console.log('   ', t);
   // 3 conflict -> asked; cancel keeps old
-  await p.goto(base + '/#overview'); await p.reload(); await p.waitForSelector('#collist .ccard.active');
-  await p.fill('#cname', name); await p.setInputFiles('#files', files('clash')); await p.waitForSelector('#dupdlg[open]'); await p.click('#dup_append');
+  await p.goto(base + '/#colleges'); await p.reload(); await p.waitForSelector('#collist .ccard.active');
+  await p.evaluate(() => { location.hash = '#overview'; }); await p.waitForTimeout(500); await p.fill('#cname', name); await p.setInputFiles('#files', files('clash')); await p.waitForSelector('#dupdlg[open]'); await p.click('#dup_append');
   await p.waitForSelector('#cfdlg[open]'); ok('conflict dialog lists the difference', (await p.textContent('#cf_list')).includes('OTHERNAME')); await p.screenshot({ path: out + '_conflict.png' });
   await p.click('#cf_cancel'); await p.waitForTimeout(800);
   ok('cancel: old value kept', (await info()).g === 'NEWROOM');
   // 4 conflict -> take the new value
-  await p.goto(base + '/#overview'); await p.reload(); await p.waitForSelector('#collist .ccard.active');
-  await p.fill('#cname', name); await p.setInputFiles('#files', files('clash')); await p.waitForSelector('#dupdlg[open]'); await p.click('#dup_append');
+  await p.goto(base + '/#colleges'); await p.reload(); await p.waitForSelector('#collist .ccard.active');
+  await p.evaluate(() => { location.hash = '#overview'; }); await p.waitForTimeout(500); await p.fill('#cname', name); await p.setInputFiles('#files', files('clash')); await p.waitForSelector('#dupdlg[open]'); await p.click('#dup_append');
   await p.waitForSelector('#cfdlg[open]'); await p.click('#cf_new');
   await p.waitForFunction(() => /เพิ่มข้อมูลแล้ว|ไม่มีแถวใหม่/.test(document.querySelector('#toast').textContent), null, { timeout: 30000 });
   ok('use new: value replaced', (await info()).g === 'OTHERNAME');

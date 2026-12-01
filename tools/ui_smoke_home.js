@@ -15,20 +15,21 @@ const { chromium, devices } = require('playwright');
   await p.click('[data-sample="small"]'); await p.waitForTimeout(600);
   ok('no name: refused, nothing created', (await list()).length === 0 && await p.evaluate(() => document.activeElement.id === 'cname'));
   await p.fill('#cname', A); await p.click('[data-sample="small"]'); await p.waitForSelector('#grid, #sec-prep-check:not([hidden])', { timeout: 30000 });
-  await p.goto(base + '/#overview'); await p.reload(); await p.waitForSelector('#collist .ccard');
+  await p.goto(base + '/#colleges'); await p.reload(); await p.waitForSelector('#collist .ccard');
   ok('college A saved and open', (await p.$$eval('#collist .ccard.active h3', e => e.map(x => x.textContent))).join() === A);
   await p.evaluate(() => { sessionStorage.removeItem('tt_college'); document.cookie = 'tt_college=; Path=/; Max-Age=0'; }); await p.reload(); await p.waitForSelector('#collist .ccard'); await p.waitForTimeout(600);
   const un = [await p.$$eval('#collist .ccard', e => e.length), await p.$eval('#current', e => e.hidden), await p.$eval('#collegebar', e => e.hidden), await p.$eval('#cname', e => e.value)];
   ok('unbound tab: list only, no data leaked', un[0] === 1 && un[1] && un[2] && un[3] === ''); console.log('   ', JSON.stringify(un));
-  await p.fill('#cname', B); await p.click('[data-sample="medium"]'); await p.waitForSelector('#sec-prep-check:not([hidden]), #grid', { timeout: 40000 });
-  await p.goto(base + '/#overview'); await p.reload(); await p.waitForSelector('#collist .ccard.active');
+  await p.click('#menu a[data-v="upload"]', { force: true }); await p.waitForTimeout(500); await p.fill('#cname', B); await p.click('[data-sample="medium"]'); await p.waitForSelector('#sec-prep-check:not([hidden]), #grid', { timeout: 40000 });
+  await p.goto(base + '/#colleges'); await p.reload(); await p.waitForSelector('#collist .ccard.active');
   const two = await list(); ok('two colleges kept, different data', two.length === 2 && two[0][1] !== two[1][1]); console.log('   ', JSON.stringify(two));
   await p.screenshot({ path: out + '_two.png' });
-  await Promise.all([p.waitForEvent('load'), p.click('#collist .ccard:not(.active) [data-open]')]); await p.waitForSelector('#collist .ccard.active'); await p.waitForTimeout(500);   // opening reloads the page
+  await Promise.all([p.waitForEvent('load'), p.click('#collist .ccard:not(.active) [data-open]')]); await p.waitForTimeout(1800);
+  ok('opening a college lands where its work is, not on a list', !['overview', 'colleges'].includes(await p.evaluate(() => document.body.dataset.page)));
+  await p.click('#menu a[data-v="colleges"]', { force: true }); await p.waitForSelector('#collist .ccard.active'); await p.waitForTimeout(400);   // opening reloads the page
   const act = await p.$eval('#collist .ccard.active h3', e => e.textContent); ok('open the other one', act === A);
   ok('name box follows the open college', await p.$eval('#cname', e => e.value) === A);
   ok('summary tiles belong to A', await p.$eval('#s_groups', e => e.textContent) === '6');
-  ok('opening a college lands where its work is, not on the upload page', await p.evaluate(() => document.body.dataset.page) !== 'overview');
   await p.click('#menu a[data-v="upload"]', { force: true }); await p.waitForTimeout(500);
   // same name -> asks; cancel changes nothing
   await p.click('[data-sample="medium"]'); await p.waitForSelector('#dupdlg[open]');
@@ -45,7 +46,7 @@ const { chromium, devices } = require('playwright');
   const rep = await list(); const a = rep.find(r => r[0] === A), bb = rep.find(r => r[0] === B);
   ok('replace: A has the new data, B untouched, still 2', rep.length === 2 && a[1] !== 6 && bb[1] === two.find(r => r[0] === B)[1]);
   // download the originals, then delete B (typing the name is required)
-  await p.goto(base + '/#overview'); await p.reload(); await p.waitForSelector('#collist .ccard');
+  await p.goto(base + '/#colleges'); await p.reload(); await p.waitForSelector('#collist .ccard');
   const dl = await p.$$eval('#collist .ccard', cs => cs.map(c => [c.querySelector('h3').textContent, c.querySelector('a[download]').getAttribute('href')]));
   const bl = dl.find(x => x[0] === B)[1]; const code = await p.evaluate(async u => (await fetch(u)).status, bl); ok('originals download as a zip', code === 200);
   await p.click(`#collist .ccard:has(h3:text-is("${B}")) summary`); await p.click(`#collist .ccard:has(h3:text-is("${B}")) [data-del]`); await p.waitForSelector('#deldlg[open]'); await p.screenshot({ path: out + '_delete.png' });
@@ -62,11 +63,11 @@ from app import official
 for n, d in official.sample_files():
     open('${dir}/' + ('b' if n == 'register.csv' else 'a') + '/' + n, 'wb').write(d)"`);
   const C = 'วิทยาลัยส่งไฟล์ทีละส่วน';
-  await p.goto(base + '/#overview'); await p.reload(); await p.waitForSelector('#collist .ccard');
-  await p.fill('#cname', C); await p.setInputFiles('#files', fs.readdirSync(dir + '/a').map(f => dir + '/a/' + f)); await p.waitForFunction(() => /ขาด|register/.test(document.querySelector('#toast').textContent), null, { timeout: 20000 });
+  await p.goto(base + '/#colleges'); await p.reload(); await p.waitForSelector('#collist .ccard');
+  await p.click('#menu a[data-v="upload"]', { force: true }); await p.waitForTimeout(500); await p.fill('#cname', C); await p.setInputFiles('#files', fs.readdirSync(dir + '/a').map(f => dir + '/a/' + f)); await p.waitForFunction(() => /ขาด|register/.test(document.querySelector('#toast').textContent), null, { timeout: 20000 });
   ok('incomplete set: told what is missing', true);
-  await p.waitForTimeout(500); await p.goto(base + '/#overview'); await p.reload(); await p.waitForSelector('#collist .ccard'); await p.waitForTimeout(500);
-  await p.fill('#cname', C); await p.setInputFiles('#files', fs.readdirSync(dir + '/b').map(f => dir + '/b/' + f));
+  await p.waitForTimeout(500); await p.goto(base + '/#colleges'); await p.reload(); await p.waitForSelector('#collist .ccard'); await p.waitForTimeout(500);
+  await p.click('#menu a[data-v="upload"]', { force: true }); await p.waitForTimeout(500); await p.fill('#cname', C); await p.setInputFiles('#files', fs.readdirSync(dir + '/b').map(f => dir + '/b/' + f));
   await p.waitForSelector('#sec-prep-check:not([hidden])', { timeout: 30000 });
   ok('the missing file completes it, no replace question', !(await p.$eval('#dupdlg', e => e.open)) && (await list()).some(r => r[0] === C && r[1] > 0));
   console.log('errors:', errs);
