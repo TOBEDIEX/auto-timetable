@@ -178,3 +178,17 @@ def test_joint_class_sentence(prob):
     assert kinds == ["subject_joint", "subject_pin"] and acts[1]["day"] == "พุธ", (acts, need)
     only, _ = rules_th.parse(prob, "วิชาการพัฒนาเว็บ เรียนรวมทุกกลุ่ม")
     assert [a["action"] for a in only] == ["subject_joint"]
+
+
+def test_room_type_sentences_are_read_without_the_llm(prob):
+    """A room's kind and the kind of room a subject needs can be typed (the Lucky Challenge asks for exactly this)."""
+    subj = next(iter(prob.courses.values())).subject
+    room = next(iter(prob.rooms.values()))
+    acts, need = rules_th.parse(prob, f"ห้อง {room.name} และห้อง {room.name} เป็นห้องประเภทคอมพิวเตอร์")
+    assert [a["action"] for a in acts] == ["room_type"] and acts[0]["type"] == "คอมพิวเตอร์" and room.id in acts[0]["rooms"], acts
+    for text, kind in ((f"วิชา{subj} ใช้ห้องคอมพิวเตอร์", "คอมพิวเตอร์"), (f"วิชา{subj} ต้องเรียนในห้องแล็บ", "แล็บ")):
+        acts, need = rules_th.parse(prob, text)
+        assert [a["action"] for a in acts] == ["subject_type"] and acts[0]["room_type"] == kind and acts[0]["subject"] == subj, (text, acts, need)
+    # a named room, a refusal, and a joint class are not room kinds
+    for text in (f"วิชา{subj} ใช้ห้อง {room.name}", f"วิชา{subj} ไม่ใช้ห้องแล็บ", f"วิชา{subj} เรียนรวมทุกกลุ่ม"):
+        assert "subject_type" not in [a["action"] for a in rules_th.parse(prob, text)[0]], text

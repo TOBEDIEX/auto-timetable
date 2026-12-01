@@ -303,6 +303,17 @@ def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str
             actions.append({"action": "subject_advisor_only", "subject": subjects[0][0], **({"group": groups[0][0]} if groups else {})})
             continue
 
+        # --- what kind of room a room is, and what kind of room a subject needs: "ห้อง 201 เป็นห้องคอมพิวเตอร์", "วิชาX ใช้ห้องแล็บ"
+        if not tf and not re.search(r"ห้าม|ไม่|ยกเลิก|ปิด|ว่าง", c):
+            mt = re.search(r"(?:เป็น|คือ)\s*ห้อง\s*(?:ประเภท|ชนิด)?\s*([ก-๙A-Za-z][ก-๙A-Za-z ]*?)\s*$", c) if rooms and not subjects else None
+            if mt:
+                actions.append({"action": "room_type", "rooms": [r[0] for r in rooms], "type": mt.group(1).strip()})
+                continue
+            ms = re.search(r"(?:ต้อง)?(?:เรียน|ใช้|จัด|สอน)(?:อยู่)?(?:ใน|ที่)?\s*ห้อง\s*(?:ประเภท|ชนิด)?\s*([ก-๙A-Za-z][ก-๙A-Za-z]*)", c) if subjects else None
+            if ms and not ms.group(1).startswith("ห้อง") and ms.group(1) not in ("เรียน", "เรียนรวม"):   # "ใช้ห้อง ห้อง 201" names a room, not a kind
+                actions.append({"action": "subject_type", "subject": subjects[0][0], "room_type": ms.group(1).strip()})
+                continue
+
         # --- wishes ("ถ้าเป็นไปได้ ..."): no class after a time, similar hours, one teacher per subject
         if re.search(_SOFT_END_RE, c) and re.search(SOFT_RE, c) and _clock(c) and not (teachers or rooms or groups or subjects):
             mins = _clock(c)[-1][1]

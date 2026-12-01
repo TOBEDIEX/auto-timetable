@@ -353,7 +353,7 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
             if t in mine and t in theirs:
                 m.add(mine[t] == theirs[t])
             else:
-                m.add((mine.get(t) or theirs[t]) == 0)
+                m.add((mine[t] if t in mine else theirs[t]) == 0)   # (not `or`: a solver variable has no truth value)
 
     if join_hard:   # the two pieces of a pair share a day and sit on the two sides of the break (the options are already cut to those places)
         by_c = defaultdict(list)

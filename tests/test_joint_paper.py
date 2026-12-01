@@ -148,3 +148,30 @@ def test_progress_lines_are_plain_words_and_describe_each_stage(prob):
     for must in ("อ่านข้อมูลครบแล้ว", "กำลังหาที่ลงให้ครบ", "ตอนนี้วางได้" if "ตอนนี้วางได้" in text else "วางได้ครบทุกคาบแล้ว", "จัดห้อง", "ตรวจทุกคาบอีกรอบ"):
         assert must in text, (must, text)
     assert {k for k, _t in lines} >= {"plan", "act", "check"} and run.verification["ok"]
+
+
+def test_a_joint_class_made_after_the_first_timetable_does_not_crash_when_the_groups_have_different_free_times():
+    """Joining two groups whose teachers are free at different times used to stop the solver (a solver variable was used as a truth value)."""
+    from app import conditions, sample
+    from app.agent import run_agent
+    from app.loader import auto_load
+    prob = auto_load(sample.sample_files("small"))[0]
+    by = {}
+    for c in prob.courses.values():
+        by.setdefault(c.subject, []).append(c)
+    biggest = max(r.capacity for r in prob.rooms.values())
+    s, a, b = next((s, cs[0], cs[1]) for s, cs in by.items() if len(cs) >= 2 and cs[0].periods == cs[1].periods and cs[0].block == cs[1].block
+                   and prob.groups[cs[0].group_id].size + prob.groups[cs[1].group_id].size <= biggest)
+    base = run_agent(prob, "cpsat", 1, 4)
+    acts = [{"action": "teacher_unavailable", "teacher": a.teacher_id, "days": ["จันทร์"], "from": 1, "to": 12},
+            {"action": "subject_joint", "subject": s, "groups": [a.group_id, b.group_id]}]
+    good = [conditions.validate(prob, x)[0] for x in acts]
+    assert all(good)
+    conditions.apply_conditions(prob, good, [])
+    r = run_agent(prob, "cpsat", 7, 6, keep=base.placements)
+    assert r.verification["conflicts"] == 0
+    seen = {}
+    for p in r.placements:
+        if p.course_id in (a.id, b.id):
+            seen.setdefault(p.index, set()).add((p.day, p.start, p.room_id))
+    assert seen and all(len(v) == 1 for v in seen.values()), seen      # both groups meet at the same time in the same room
