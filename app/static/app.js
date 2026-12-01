@@ -1457,9 +1457,9 @@ function usrScopeSync() { $("#usr_colleges").hidden = $("#usr_scope").value !== 
 $("#usr_scope").addEventListener("change", usrScopeSync); $("#usr_role").addEventListener("change", usrScopeSync);
 function openUserDlg(u, approve) {
   $("#usr_title").textContent = approve ? `อนุมัติ ${u.display_name}` : u ? `แก้ไขบัญชี ${u.username}` : "เพิ่มผู้ใช้";
-  $("#usr_name").value = u ? u.username : ""; $("#usr_name").disabled = !!u; $("#usr_disp").value = u ? u.display_name : "";
+  $("#usr_name").value = u ? u.username : ""; $("#usr_name").disabled = false; $("#usr_disp").value = u ? u.display_name : "";
   $("#usr_role").value = u ? u.role : "teacher"; $("#usr_pw").value = ""; $("#usr_pwrow").hidden = !!u;
-  $("#usr_refrow").hidden = !(u && u.ref_id); $("#usr_ref").textContent = u ? u.ref_id : "";
+  $("#usr_refin").value = u ? u.ref_id || "" : "";
   $$("#usr_role option").forEach((o) => { o.hidden = !!approve && o.value === "admin"; o.disabled = !!approve && o.value === "admin"; });
   $("#usr_scope").value = u && u.scope === "some" ? "some" : "all";
   const have = new Set(u ? u.colleges : []);
@@ -1471,7 +1471,8 @@ $("#usr_cancel").addEventListener("click", () => $("#usrdlg").close());
 $("#usr_save").addEventListener("click", async () => {
   const id = $("#usr_save").dataset.id, role = $("#usr_role").value;
   const body = { display_name: $("#usr_disp").value, role, scope: role === "admin" ? "all" : $("#usr_scope").value, colleges: $$("#usr_colleges input:checked").map((x) => +x.value) };
-  if (!id) { body.username = $("#usr_name").value; body.password = $("#usr_pw").value; }
+  body.username = $("#usr_name").value; body.ref_id = $("#usr_refin").value;
+  if (!id) body.password = $("#usr_pw").value;
   $("#usr_save").disabled = true;
   try {
     const appr = !!$("#usr_save").dataset.approve;
@@ -1485,10 +1486,20 @@ function showTemp(name, pw) { $("#tmp_user").textContent = name; $("#tmp_pw").va
 $("#tmp_close").addEventListener("click", () => { $("#tmp_pw").value = ""; $("#tmpdlg").close(); });
 $("#tmpdlg").addEventListener("close", () => { $("#tmp_pw").value = ""; });
 $("#tmp_copy").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("#tmp_pw").value); toast("คัดลอกแล้ว", 2500); } catch { $("#tmp_pw").select(); toast("เลือกข้อความไว้แล้ว กด Ctrl+C", 4000); } });
-async function resetUser(u) {
-  if (!confirm(`รีเซ็ตรหัสผ่านของ ${u.username} ใช่หรือไม่?\nรหัสเดิมจะใช้ไม่ได้ทันที และระบบจะแสดงรหัสใหม่ให้ครั้งเดียว`)) return;
-  try { const r = await api(`/api/admin/users/${u.id}/reset`, { method: "POST" }); showTemp(u.username, r.temp_password); admLoadUsers(); } catch (e) { toast(e.message, 6000); }
+let rsUser = null;
+function resetUser(u) {
+  rsUser = u; $("#rs_user").textContent = u.username; $("#rs_mode").value = "random"; $("#rs_pw").value = ""; $("#rs_pwrow").hidden = true; $("#rs_err").hidden = true; $("#rsdlg").showModal();
 }
+$("#rs_mode").addEventListener("change", () => { $("#rs_pwrow").hidden = $("#rs_mode").value !== "own"; if (!$("#rs_pwrow").hidden) $("#rs_pw").focus(); });
+$("#rs_cancel").addEventListener("click", () => $("#rsdlg").close());
+$("#rs_go").addEventListener("click", async () => {
+  const own = $("#rs_mode").value === "own"; $("#rs_go").disabled = true;
+  try {
+    const r = await api(`/api/admin/users/${rsUser.id}/reset`, { method: "POST", json: own ? { password: $("#rs_pw").value } : {} });
+    $("#rsdlg").close(); if (own) toast("ตั้งรหัสชั่วคราวให้แล้ว เจ้าของต้องตั้งรหัสใหม่ตอนเข้าระบบครั้งถัดไป", 5000); else showTemp(rsUser.username, r.temp_password);
+    admLoadUsers();
+  } catch (e) { $("#rs_err").textContent = e.message; $("#rs_err").hidden = false; } finally { $("#rs_go").disabled = false; }
+});
 async function toggleUser(u) {
   if (u.active && !confirm(`ปิดบัญชี ${u.username} ใช่หรือไม่?\nคนที่ล็อกอินอยู่จะถูกออกจากระบบในคำขอถัดไป`)) return;
   try { await api(`/api/admin/users/${u.id}`, { method: "PUT", json: { active: !u.active } }); toast(u.active ? "ปิดบัญชีแล้ว" : "เปิดบัญชีแล้ว", 3000); admLoadUsers(); } catch (e) { toast(e.message, 6000); }

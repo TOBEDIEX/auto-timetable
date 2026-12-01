@@ -117,7 +117,7 @@ def visible_ids(sess_user: dict) -> Optional[set]:
     return set(row["colleges"])
 
 
-def create(username: str, display_name: str, role: str, password: Optional[str], scope: str, colleges: list, builtin, by: str) -> tuple[dict, str]:
+def create(username: str, display_name: str, role: str, password: Optional[str], scope: str, colleges: list, builtin, by: str, ref_id: str = "") -> tuple[dict, str]:
     """(the new account, the password to show once: "" when the administrator chose it)."""
     username = valid_username(username, builtin)
     if role not in ROLES:
@@ -128,20 +128,31 @@ def create(username: str, display_name: str, role: str, password: Optional[str],
     valid_password(password)
     scope = "all" if role == "admin" or scope != "some" else "some"
     try:
-        uid = store.user_add(username, str(display_name or "").strip()[:80], role, hash_password(password), scope, list(colleges or []), by)
+        uid = store.user_add(username, str(display_name or "").strip()[:80], role, hash_password(password), scope, list(colleges or []), by,
+                           ref_id=re.sub(r"\s+", "", str(ref_id or ""))[:30])
     except store.StoreError as e:
         raise UserError(str(e))
     invalidate()
     return store.user_get(uid), shown
 
 
-def update(uid: int, body: dict, me_uid: Optional[int]) -> dict:
+def _identity(row: dict, body: dict, builtin) -> dict:
+    """The fields that say who the account is: name shown, user name, student / teacher number (each only when the request carries it)."""
+    fields: dict = {}
+    if "display_name" in body:
+        fields["display_name"] = re.sub(r"\s+", " ", str(body["display_name"] or "")).strip()[:80]
+    if "ref_id" in body:
+        fields["ref_id"] = re.sub(r"\s+", "", str(body["ref_id"] or ""))[:30]
+    if "username" in body and str(body["username"] or "").strip() != row["username"]:
+        fields["username"] = valid_username(body["username"], builtin)   # the same rules as when it was made; a taken name is refused by the table
+    return fields
+
+
+def update(uid: int, body: dict, me_uid: Optional[int], builtin=()) -> dict:
     row = store.user_get(uid)
     if row is None:
         raise UserError("ไม่พบบัญชีนี้")
-    fields: dict = {}
-    if "display_name" in body:
-        fields["display_name"] = str(body["display_name"] or "").strip()[:80]
+    fields: dict = _identity(row, body, builtin)
     role = body.get("role", row["role"])
     if role not in ROLES:
         raise UserError("บทบาทต้องเป็น ผู้ดูแลระบบ ครู หรือ นักเรียน")
@@ -155,7 +166,10 @@ def update(uid: int, body: dict, me_uid: Optional[int]) -> dict:
     colleges = body.get("colleges") if scope == "some" and "colleges" in body else None
     if scope == "some" and colleges is None and row["scope"] != "some":
         colleges = []
-    store.user_update(uid, fields, colleges)
+    try:
+        store.user_update(uid, fields, colleges)
+    except store.StoreError as e:
+        raise UserError(str(e))
     invalidate()
     return store.user_get(uid)
 
@@ -171,9 +185,16 @@ def delete(uid: int, me_uid: Optional[int]) -> dict:
     return row
 
 
-def reset_password(uid: int) -> str:
+def reset_password(uid: int, chosen: Optional[str] = None) -> str:
+    """A new password the owner must replace at the next sign-in. The administrator may type one; otherwise a random one is made.
+    Returns the password to SHOW (the random one); "" when the administrator typed it (they know it)."""
     if store.user_get(uid) is None:
         raise UserError("ไม่พบบัญชีนี้")
+    if chosen is not None and str(chosen) != "":
+        pw = valid_password(chosen)
+        store.user_update(uid, {"pw_hash": hash_password(pw), "must_change": True})
+        invalidate()
+        return ""
     pw = temp_password()
     store.user_update(uid, {"pw_hash": hash_password(pw), "must_change": True})   # the administrator saw it: the owner must choose another at once
     invalidate()
@@ -241,7 +262,7 @@ def signup(username: str, display_name: str, ref_id: str, role: str, college_id,
     return store.user_get(uid)
 
 
-def approve(uid: int, body: dict) -> dict:
+def approve(uid: int, body: dict, builtin=()) -> dict:
     """Open a pending account. The administrator may correct the role, the name and the colleges first (an administrator role is not offered here:
     that is made on the accounts page, on purpose)."""
     row = store.user_get(uid)
@@ -254,10 +275,13 @@ def approve(uid: int, body: dict) -> dict:
         raise UserError("อนุมัติได้เฉพาะบทบาท ครู หรือ นักเรียน/นักศึกษา (ผู้ดูแลระบบต้องสร้างจากปุ่ม “เพิ่มผู้ใช้”)")
     scope = "some" if body.get("scope", "some") == "some" else "all"
     colleges = list(body.get("colleges", row["colleges"])) if scope == "some" else None
-    fields = {"role": role, "status": "active", "active": True, "scope": scope}
-    if "display_name" in body:
-        fields["display_name"] = str(body["display_name"] or "").strip()[:80] or row["display_name"]
-    store.user_update(uid, fields, colleges)
+    fields = {"role": role, "status": "active", "active": True, "scope": scope, **_identity(row, body, builtin)}
+    if not fields.get("display_name", row["display_name"]):
+        fields["display_name"] = row["display_name"]
+    try:
+        store.user_update(uid, fields, colleges)
+    except store.StoreError as e:
+        raise UserError(str(e))
     invalidate()
     return store.user_get(uid)
 

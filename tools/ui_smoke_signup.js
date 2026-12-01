@@ -45,7 +45,7 @@ const { chromium, devices } = require('playwright');
   ok('the waiting list shows the name, the student number, the role and the college', /สมชาย ใจดี/.test(waiting) && /6401234/.test(waiting) && /นักเรียน/.test(waiting) && /วิทยาลัยหนึ่ง/.test(waiting));
   await a.screenshot({ path: (process.argv[2] || '/tmp/ui_signup') + '-2-admin.png' });
   await a.click('#usr_pending [data-ap]'); await a.waitForSelector('#usrdlg[open]');
-  ok('the approve dialog shows the student number', (await a.textContent('#usr_ref')).trim() === '6401234');
+  ok('the approve dialog shows the student number (and it can be corrected)', (await a.inputValue('#usr_refin')) === '6401234' && !(await a.$eval('#usr_refin', e => e.disabled)));
   ok('an administrator role is not offered when approving', (await a.$$eval('#usr_role option', o => o.filter(x => !x.disabled).map(x => x.value))).join() === 'teacher,student');
   await a.click('#usr_save'); await a.waitForTimeout(1200);
   ok('approved: the box is gone and the account is in the list', (await a.isHidden('#usr_pending_box')) && /somchai\.s/.test(await a.textContent('#usr_list')) && /ใช้งานได้/.test(await a.textContent('#usr_list')));
@@ -54,22 +54,33 @@ const { chromium, devices } = require('playwright');
   await a.fill('#usr_q', 'ไม่มีชื่อนี้'); await a.waitForTimeout(300);
   ok('nothing found says so', /ไม่พบ/.test(await a.textContent('#usr_list'))); await a.fill('#usr_q', '');
 
+  // the administrator corrects the user name and the number afterwards
+  await a.fill('#usr_q', ''); await a.waitForTimeout(200); await a.click('#usr_list [data-e]'); await a.waitForSelector('#usrdlg[open]');
+  ok('the edit dialog has the number and an editable user name', (await a.inputValue('#usr_refin')) === '6401234' && !(await a.$eval('#usr_name', e => e.disabled)));
+  await a.fill('#usr_name', 'somchai.sup'); await a.fill('#usr_refin', '6401299'); await a.click('#usr_save'); await a.waitForTimeout(1200);
+  ok('renamed, and the number is corrected in the list', /somchai\.sup/.test(await a.textContent('#usr_list')) && /6401299/.test(await a.textContent('#usr_list')));
+  await a.fill('#usr_q', '6401299'); await a.waitForTimeout(300); ok('found by the corrected number', /somchai\.sup/.test(await a.textContent('#usr_list'))); await a.fill('#usr_q', '');
   // the person signs in: one college only
-  const s = await page(); await tryLogin(s, 'somchai.s', 'longenough1'); await ready(s);
+  const s = await page(); await tryLogin(s, 'somchai.sup', 'longenough1'); await ready(s);
   ok('the student sees only the chosen college', await s.evaluate(async () => (await (await fetch('/api/colleges')).json()).colleges.map(c => c.name).join()) === 'วิทยาลัยหนึ่ง');
   ok('the student has no administrator menu', !(await s.$$eval('#menu a[data-v]', e => e.some(x => x.offsetParent !== null && ['admin', 'upload', 'conditions', 'generate'].includes(x.dataset.v)))));
 
   // forgotten password: the administrator resets it, the person must choose a new one
-  await a.fill('#usr_q', 'somchai'); await a.waitForTimeout(300); await a.click('#usr_list [data-r]'); await a.waitForSelector('#tmpdlg[open]');
+  await a.fill('#usr_q', 'somchai'); await a.waitForTimeout(300); await a.click('#usr_list [data-r]'); await a.waitForSelector('#rsdlg[open]'); await a.click('#rs_go'); await a.waitForSelector('#tmpdlg[open]');
   const temp = await a.inputValue('#tmp_pw'); await a.click('#tmp_close');
   ok('the list says the new password must be changed', /ต้องตั้งรหัสใหม่/.test(await a.textContent('#usr_list')));
-  const f = await page(); await tryLogin(f, 'somchai.s', temp); await f.waitForSelector('#pwdlg[open]');
+  const f = await page(); await tryLogin(f, 'somchai.sup', temp); await f.waitForSelector('#pwdlg[open]');
   ok('a forced change dialog opens at once and has no cancel', (await f.isVisible('#pw_must')) && (await f.isHidden('#pw_cancel')));
   await f.keyboard.press('Escape'); await f.waitForTimeout(300);
   ok('Escape does not close it', await f.evaluate(() => document.querySelector('#pwdlg').open));
   await f.fill('#pw_cur', temp); await f.fill('#pw_new', 'my-new-password'); await f.fill('#pw_new2', 'my-new-password'); await f.click('#pw_save'); await f.waitForTimeout(1800);
   ok('after the change the app opens normally', (await f.isVisible('#app')) && !(await f.evaluate(() => document.querySelector('#pwdlg').open)));
-  const f2 = await page(); await tryLogin(f2, 'somchai.s', 'my-new-password'); ok('the new password works', await f2.isVisible('#app:not([hidden])'));
+  const f2 = await page(); await tryLogin(f2, 'somchai.sup', 'my-new-password'); ok('the new password works', await f2.isVisible('#app:not([hidden])'));
+  await a.click('#usr_list [data-r]'); await a.waitForSelector('#rsdlg[open]'); await a.selectOption('#rs_mode', 'own'); await a.fill('#rs_pw', 'short'); await a.click('#rs_go'); await a.waitForTimeout(600);
+  ok('a too-short chosen password is refused in the dialog', /8 ตัว/.test(await a.textContent('#rs_err')));
+  await a.fill('#rs_pw', 'chosen-by-admin'); await a.click('#rs_go'); await a.waitForTimeout(1000);
+  const own = await page(); await tryLogin(own, 'somchai.sup', 'chosen-by-admin'); await own.waitForSelector('#pwdlg[open]');
+  ok('a password the administrator typed also has to be replaced at once', await own.isVisible('#pw_must'));
 
   // a second request is refused
   const r = await page(); await r.goto(base + '/'); await r.waitForSelector('#login:not([hidden])'); await r.waitForTimeout(800);

@@ -702,7 +702,7 @@
     <form method="dialog" id="usrform" class="fdbox2">
       <h3 id="usr_title">เพิ่มผู้ใช้</h3>
       <div class="sdrow"><label for="usr_name"><b>ชื่อผู้ใช้</b><br><small>3–32 ตัว ตัวอักษร ตัวเลข จุด ขีดกลาง ไม่มีช่องว่าง</small></label><input id="usr_name" type="text" autocomplete="off" maxlength="32"></div>
-      <div class="sdrow" id="usr_refrow" hidden><label><b>รหัสประจำตัว</b></label><b id="usr_ref"></b></div>
+      <div class="sdrow" id="usr_refrow"><label for="usr_refin"><b>รหัสประจำตัว</b><br><small>รหัสนักศึกษา / เลขประจำตัวครู (ใช้เทียบตอนลืมรหัสผ่าน)</small></label><input id="usr_refin" type="text" maxlength="30" autocomplete="off"></div>
       <div class="sdrow"><label for="usr_disp"><b>ชื่อที่แสดง</b></label><input id="usr_disp" type="text" maxlength="80" placeholder="เช่น ครูสมศรี ใจดี"></div>
       <div class="sdrow"><label for="usr_role"><b>บทบาท</b></label><select id="usr_role"><option value="teacher">ครู (ดูตาราง)</option><option value="student">นักเรียน (ดูตาราง)</option><option value="admin">ผู้ดูแลระบบ (ทำได้ทุกอย่าง)</option></select></div>
       <div class="sdrow" id="usr_pwrow"><label for="usr_pw"><b>รหัสผ่าน</b><br><small>เว้นว่าง = ให้ระบบสุ่มให้ (ยาวอย่างน้อย 8 ตัว)</small></label><input id="usr_pw" type="text" autocomplete="off"></div>
@@ -711,6 +711,15 @@
       <p class="msg w" id="usr_err" hidden></p>
       <div class="row" style="margin-top:14px"><button class="btn primary" type="button" id="usr_save">บันทึก</button><button class="btn" type="button" id="usr_cancel">ยกเลิก</button></div>
     </form>
+  </dialog>
+  <dialog id="rsdlg" aria-labelledby="rs_title">
+    <div class="fdbox2"><h3 id="rs_title">รีเซ็ตรหัสผ่านของ <span id="rs_user"></span></h3>
+      <p class="lead">รหัสเดิมจะใช้ไม่ได้ทันที และเจ้าของต้องตั้งรหัสใหม่ของตัวเองตอนเข้าระบบครั้งถัดไป ตรวจให้แน่ใจว่าเป็นเจ้าของบัญชีจริง (เทียบชื่อ-นามสกุลและรหัสประจำตัว)</p>
+      <div class="sdrow"><label for="rs_mode"><b>รหัสชั่วคราว</b></label><select id="rs_mode"><option value="random">ให้ระบบสุ่มให้ (แสดงครั้งเดียว)</option><option value="own">ผมตั้งเอง</option></select></div>
+      <div class="sdrow" id="rs_pwrow" hidden><label for="rs_pw"><b>รหัสที่ตั้ง</b><br><small>อย่างน้อย 8 ตัวอักษร</small></label><input id="rs_pw" type="text" autocomplete="off"></div>
+      <p class="msg w" id="rs_err" hidden></p>
+      <div class="row" style="margin-top:14px"><button class="btn primary" type="button" id="rs_go">รีเซ็ตรหัสผ่าน</button><button class="btn" type="button" id="rs_cancel">ยกเลิก</button></div>
+    </div>
   </dialog>
   <dialog id="tmpdlg" aria-labelledby="tmp_title">
     <div class="fdbox2"><h3 id="tmp_title">รหัสผ่านของ <span id="tmp_user"></span></h3>

@@ -259,3 +259,69 @@ def test_the_new_settings_are_on_the_settings_page():
     keys = {x["key"] for x in a.get("/api/admin/settings").json()["settings"]}
     assert {"signup_open", "signup_max_pending", "builtin_off"} <= keys
     assert a.put("/api/admin/settings", json={"settings": {"signup_max_pending": 0}}).status_code == 422   # a limit below 1 is refused with a reason
+
+
+# ---------------------------------------------------------------- the administrator manages an account that signed up
+def _active(a):
+    body, row, cid = _pending(a)
+    a.post(f"/api/admin/users/{row['id']}/approve", json={})
+    return body, row["id"], cid
+
+
+def test_the_user_name_and_the_number_can_be_corrected():
+    a = _admin()
+    _open(a)
+    body, uid, _ = _active(a)
+    c, _ = _login(body["username"], body["password"])
+    new = _name("n")
+    r = a.put(f"/api/admin/users/{uid}", json={"username": new, "ref_id": " 64 01 999 ", "display_name": "สมศรี  ใจดี "})
+    assert r.status_code == 200
+    u = r.json()["user"]
+    assert u["username"] == new and u["ref_id"] == "6401999" and u["display_name"] == "สมศรี ใจดี"
+    users.invalidate()
+    assert _login(body["username"], body["password"])[1].status_code == 401                 # the old name no longer signs in
+    assert _login(new, body["password"])[1].status_code == 200
+    assert c.get("/api/me").json()["username"] == new                                          # an open session follows the new name
+
+
+def test_a_renamed_user_name_follows_the_same_rules():
+    a = _admin()
+    _open(a)
+    b1, u1, _ = _active(a)
+    b2, u2, _ = _active(a)
+    put = lambda uid, name: a.put(f"/api/admin/users/{uid}", json={"username": name})
+    assert put(u1, b2["username"]).status_code == 422 and "อยู่แล้ว" in put(u1, b2["username"]).json()["detail"]
+    assert put(u1, b2["username"].upper()).status_code == 422          # taken in another letter case
+    assert put(u1, "admin").status_code == 422 and put(u1, "Teacher").status_code == 422
+    assert put(u1, "a b").status_code == 422 and put(u1, "ab").status_code == 422
+    assert put(u1, b1["username"]).status_code == 200                   # the same name again is no change, not an error
+
+
+def test_the_administrator_may_choose_the_new_password_or_let_the_system_make_one():
+    a = _admin()
+    _open(a)
+    body, uid, _ = _active(a)
+    r = a.post(f"/api/admin/users/{uid}/reset", json={"password": "chosen-by-admin"})
+    assert r.status_code == 200 and r.json()["temp_password"] == ""                               # nothing to show: the administrator typed it
+    c, login = _login(body["username"], "chosen-by-admin")
+    assert login.status_code == 200 and c.get("/api/me").json()["must_change"] is True            # still must be replaced by the owner
+    assert a.post(f"/api/admin/users/{uid}/reset", json={"password": "short"}).status_code == 422
+    assert _login(body["username"], "chosen-by-admin")[1].status_code == 200                      # a refused one changed nothing
+    random_ = a.post(f"/api/admin/users/{uid}/reset", json={}).json()["temp_password"]
+    assert len(random_) == 10 and _login(body["username"], random_)[1].status_code == 200
+
+
+def test_approve_can_fix_a_typo_in_the_number_and_the_user_name():
+    a = _admin()
+    _open(a)
+    body, row, _ = _pending(a)
+    new = _name("fix")
+    r = a.post(f"/api/admin/users/{row['id']}/approve", json={"ref_id": "6400000", "username": new})
+    assert r.status_code == 200 and r.json()["user"]["ref_id"] == "6400000" and r.json()["user"]["username"] == new
+    assert _login(new, body["password"])[1].status_code == 200
+
+
+def test_an_account_the_administrator_made_may_carry_a_number_too():
+    a = _admin()
+    r = a.post("/api/admin/users", json={"username": _name("m"), "display_name": "ครูทดสอบ", "role": "teacher", "password": "longenough1", "ref_id": "T-0042"})
+    assert r.status_code == 200 and r.json()["user"]["ref_id"] == "T-0042"

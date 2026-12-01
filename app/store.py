@@ -424,11 +424,16 @@ def _set_user_colleges(db, uid: int, ids: list) -> None:
 
 
 def user_update(uid: int, fields: dict, colleges: Optional[list] = None) -> None:
-    allowed = {"display_name", "role", "pw_hash", "active", "scope", "status", "ref_id", "must_change"}
+    allowed = {"display_name", "role", "pw_hash", "active", "scope", "status", "ref_id", "must_change", "username"}
     sets = {k: (int(v) if k in ("active", "must_change") else v) for k, v in fields.items() if k in allowed}
+    if "username" in sets:
+        sets["uname"] = str(sets["username"]).lower()
     with _Tx() as db:
         if sets:
-            db.execute("UPDATE users SET " + ", ".join(f"{k}=?" for k in sets) + " WHERE id=?", (*sets.values(), uid))
+            try:
+                db.execute("UPDATE users SET " + ", ".join(f"{k}=?" for k in sets) + " WHERE id=?", (*sets.values(), uid))
+            except sqlite3.IntegrityError:
+                raise StoreError(f"มีชื่อผู้ใช้ {sets.get('username', '')} อยู่แล้ว")
         if colleges is not None:
             _set_user_colleges(db, uid, colleges)
         if sets.get("scope") == "all":

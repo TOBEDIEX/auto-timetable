@@ -1766,7 +1766,7 @@ async def admin_users_create(request: Request, u: dict = Depends(admin)):
     body = await _json(request)
     try:
         row, shown = users.create(body.get("username"), body.get("display_name"), body.get("role", "teacher"), body.get("password"),
-                                  body.get("scope", "all"), body.get("colleges") or [], USERS.keys(), u["username"])
+                                  body.get("scope", "all"), body.get("colleges") or [], USERS.keys(), u["username"], body.get("ref_id") or "")
     except users.UserError as e:
         raise HTTPException(422, str(e))
     return {"user": _user_view(row), "temp_password": shown}
@@ -1776,16 +1776,17 @@ async def admin_users_create(request: Request, u: dict = Depends(admin)):
 async def admin_users_update(uid: int, request: Request, u: dict = Depends(admin)):
     body = await _json(request)
     try:
-        row = users.update(uid, body, u.get("uid"))
+        row = users.update(uid, body, u.get("uid"), USERS.keys())
     except users.UserError as e:
         raise HTTPException(422, str(e))
     return {"user": _user_view(row)}
 
 
 @app.post("/api/admin/users/{uid}/reset")
-async def admin_users_reset(uid: int, _: dict = Depends(admin)):
+async def admin_users_reset(uid: int, request: Request, _: dict = Depends(admin)):
+    body = await _json(request)
     try:
-        return {"temp_password": users.reset_password(uid)}
+        return {"temp_password": users.reset_password(uid, body.get("password"))}
     except users.UserError as e:
         raise HTTPException(422, str(e))
 
@@ -1841,7 +1842,7 @@ async def signup(request: Request):
 async def admin_users_approve(uid: int, request: Request, _: dict = Depends(admin)):
     body = await _json(request)
     try:
-        row = users.approve(uid, body)
+        row = users.approve(uid, body, USERS.keys())
     except users.UserError as e:
         raise HTTPException(422, str(e))
     return {"user": _user_view(row)}
