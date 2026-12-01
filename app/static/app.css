@@ -911,3 +911,9 @@ body[data-page=admin] #collegebar{display:none}
 #usr_pending_box{margin-bottom:16px;border-left:4px solid var(--a-orange,#e8710a)}
 #usr_pending_box h3{display:flex;align-items:center;gap:8px}
 #usr_refrow>b{font:600 18px var(--body)}
+/* หน้าต่างที่เพิ่มทีหลัง: สีพื้น สีตัวอักษร และช่องกรอกตามธีมเดียวกับทั้งแอป (ไม่ใช่สีดำล้วนของเบราว์เซอร์ในโหมดมืด) */
+#sgdlg,#usrdlg,#tmpdlg,#pwdlg,#rsdlg{background:var(--paper);color:var(--ink);font-family:var(--body);border:1px solid var(--line)}
+.fdbox2 label b{font-weight:600}
+.fdbox2 .sdrow input,.fdbox2 .sdrow select{background:var(--mist);color:var(--ink);border:1px solid var(--line)}
+.fdbox2 .sdrow input:focus,.fdbox2 .sdrow select:focus{background:var(--paper)}
+select option,select optgroup{background:var(--paper);color:var(--ink)}   /* รายการที่เปิดลงมาของช่องเลือก อ่านชัดทั้งโหมดสว่างและมืด */
