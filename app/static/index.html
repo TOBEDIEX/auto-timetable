@@ -20,6 +20,11 @@
   </section>
   <form id="loginform" class="entry-form">
     <div class="brand lg"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><use href="#i-mark"/></svg><span>ตารางสอน<small>อัตโนมัติ</small></span></div>
+    <p class="about">ระบบจัดตารางเรียนตารางสอนอัตโนมัติสำหรับวิทยาลัย นำเข้าข้อมูลกลุ่มเรียน รายวิชา ครู และห้อง แล้วระบบจัดตารางที่ไม่ชนกันให้ ตรวจสอบและแก้ไขได้ ส่งออกเป็น PDF / Excel</p>
+    <ul class="aboutlist">
+      <li><b>ผู้ดูแลระบบ</b> นำเข้าข้อมูล จัดตาราง จัดการผู้ใช้</li>
+      <li><b>ครู / นักเรียน นักศึกษา</b> ดูตารางของวิทยาลัยที่ได้รับสิทธิ์</li>
+    </ul>
     <h1>เข้าสู่ระบบ</h1>
     <label for="lu">ชื่อผู้ใช้</label><input id="lu" autocomplete="username" required>
     <label for="lp">รหัสผ่าน</label><input id="lp" type="password" autocomplete="current-password" required>
@@ -29,6 +34,7 @@
     <p class="signuplink" id="signuplink" hidden>ยังไม่มีบัญชี? <button class="link" type="button" id="signupbtn">สมัครสมาชิก</button></p>
     <dl class="accounts" id="accounts" hidden></dl>
   </form>
+  <button class="iconbtn entry-theme" type="button" id="themebtn2" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง"><svg width="18" height="18"><use href="#i-moon"/></svg></button>
 </div>
 
 <dialog id="sgdlg" aria-labelledby="sg_title">

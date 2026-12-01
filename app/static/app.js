@@ -42,11 +42,13 @@ async function api(path, opts = {}) {
 /* ---------- theme (a per-viewer convenience; works without storage) ---------- */
 function applyTheme(t) { if (t) document.documentElement.setAttribute("data-theme", t); else document.documentElement.removeAttribute("data-theme"); }
 try { applyTheme(localStorage.getItem("tt-theme")); } catch { /* storage unavailable */ }
-$("#themebtn").addEventListener("click", () => {
+function toggleTheme() {
   const cur = document.documentElement.getAttribute("data-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   const next = cur === "dark" ? "light" : "dark"; applyTheme(next);
   try { localStorage.setItem("tt-theme", next); } catch { /* ignore */ }
-});
+}
+$("#themebtn").addEventListener("click", toggleTheme);
+$("#themebtn2").addEventListener("click", toggleTheme);
 
 /* ---------- login ---------- */
 function paintArt() {
@@ -1099,7 +1101,8 @@ async function openView(v) {
 }
 $("#menu").addEventListener("click", (e) => { const a = e.target.closest("a[data-v]"); if (!a) return; e.preventDefault(); openView(a.dataset.v); });
 async function landing() {   // the page to open when the address names none: where the work is
-  if (location.hash.slice(1)) return;
+  const hash = location.hash.slice(1);
+  if (hash && !(hash === "colleges" && !collegeId())) return;   // an address that names a page; only "#colleges" with nothing open is still undecided (it is where a person with nothing open was sent just now)
   if (!collegeId()) {   // nothing open yet: the only college there is (teacher / student), the list to choose from, or the upload page when there is none
     let l = []; try { l = (await api("/api/colleges")).colleges; } catch { return; }
     if (me && me.role !== "admin" && l.length === 1) await openCollege(l[0].id);

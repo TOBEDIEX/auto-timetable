@@ -917,3 +917,11 @@ body[data-page=admin] #collegebar{display:none}
 .fdbox2 .sdrow input,.fdbox2 .sdrow select{background:var(--mist);color:var(--ink);border:1px solid var(--line)}
 .fdbox2 .sdrow input:focus,.fdbox2 .sdrow select:focus{background:var(--paper)}
 select option,select optgroup{background:var(--paper);color:var(--ink)}   /* รายการที่เปิดลงมาของช่องเลือก อ่านชัดทั้งโหมดสว่างและมืด */
+
+/* login page: theme switch and a short "what is this" */
+.entry{position:relative}
+.entry-theme{position:absolute;top:18px;right:18px;z-index:3}
+.entry-form .about{margin:0 0 10px;font-size:15px;line-height:1.55;color:var(--muted,inherit);max-width:42ch}
+.entry-form .aboutlist{margin:0 0 18px;padding:0;list-style:none;font-size:14px;line-height:1.5;display:grid;gap:4px}
+.entry-form .aboutlist li::before{content:"•";margin-right:8px;opacity:.6}
+@media (max-width:1000px){.entry-theme{top:12px;right:12px}.entry-form .brand{margin-top:6px}}
