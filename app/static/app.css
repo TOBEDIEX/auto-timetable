@@ -1010,3 +1010,21 @@ dialog#pdlg::backdrop{background:rgba(0,0,0,.45)}
 .excard{border:1px solid var(--line);border-radius:var(--r-md);padding:16px;display:flex;flex-direction:column;gap:10px;background:var(--paper)}
 .excard h4{margin:0;font-size:17px}.excard p{margin:0}.excard select{width:100%}
 .exbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto}
+
+/* ---------- master-data pages ---------- */
+.mgtabs{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0}
+.mgtab{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);font:500 16px var(--body);cursor:pointer}
+.mgtab em{font-style:normal;font-size:13px;color:var(--ink2);background:var(--soft,rgba(127,127,127,.12));border-radius:999px;padding:1px 8px}
+.mgtab[aria-selected="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}.mgtab[aria-selected="true"] em{background:rgba(255,255,255,.2);color:inherit}
+.mghead{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:flex-end;margin:6px 0 10px}.mghead h3{margin:0}.mghead p{margin:2px 0}
+.mgtools{display:flex;gap:8px;flex-wrap:wrap}.mgtools input{min-width:220px}
+.mgwarn{margin:8px 0;padding:10px 12px;border-radius:var(--r-md);background:#fff4d6;color:#5b4300;font-size:15px}
+:root[data-theme="dark"] .mgwarn{background:#3a3000;color:#ffe08a}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .mgwarn{background:#3a3000;color:#ffe08a}}
+#mg_table td.ac,#mg_table th.ac{text-align:right;white-space:nowrap}#mg_table td.ac .btn{margin-left:6px}
+.btn.danger{color:#b3261e;border-color:#b3261e}
+.mgpager{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
+.mgfields{display:grid;gap:12px}.mgfield{display:flex;flex-direction:column;gap:4px}.mgfield span{font-weight:600}.mgfield input,.mgfield select{width:100%}
+.mgbtns{display:flex;gap:8px;margin-top:14px}
+dialog#mgdlg{border:1px solid var(--line);border-radius:var(--r-md);background:var(--paper);color:var(--ink);padding:0;max-width:min(520px,calc(100vw - 32px));width:100%}
+dialog#mgdlg::backdrop{background:rgba(0,0,0,.45)}

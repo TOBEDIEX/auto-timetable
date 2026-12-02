@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import admin as adm, archives, assistant, editing, filecheck, loader, merge, official, sample, security, views
-from . import explain, fontsel, report_pdf, report_xlsx, rubric, severity, sources, store, users
+from . import explain, fontsel, manage, report_pdf, report_xlsx, rubric, severity, sources, store, users
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -992,8 +992,14 @@ async def file_edit(idx: int, request: Request, _: dict = Depends(admin)):
     name, data = _source(idx)
     if body.get("version") != sources.version(data):
         raise HTTPException(409, "ไฟล์เปลี่ยนไปแล้วตั้งแต่เปิดดู กรุณาเปิดใหม่")
+    return _commit_file_edit(idx, body.get("sheet") or "", body)
+
+
+def _commit_file_edit(idx: int, sheet: str, edits: dict) -> dict:
+    """Write the edit into file `idx`, read all the files again; on any problem the old data stays as it was."""
+    name, data = _source(idx)
     try:
-        new = sources.apply_edits(name, data, body.get("sheet") or "", body)
+        new = sources.apply_edits(name, data, sheet, edits)
     except sources.SourceError as e:
         raise HTTPException(422, str(e))
     files = list(S.sources)
@@ -1002,6 +1008,40 @@ async def file_edit(idx: int, request: Request, _: dict = Depends(admin)):
     out = _adopt(prob, issues, ", ".join(n for n, _ in files), start=False, files=report, findings=found,
                  raw=files, edited=set(S.edited) | {name})
     return {**out, "edited_file": name}
+
+
+# ---------------------------------------------------------------- master-data pages (teachers, groups, subjects, rooms ...)
+@app.get("/api/manage")
+async def manage_tables(_: dict = Depends(admin)):
+    if not S.sources:
+        return {"tables": [], "has_schedule": False}
+    return {"tables": manage.tables(list(S.sources)), "has_schedule": S.current_run() is not None, "conditions": len(S.conditions)}
+
+
+@app.get("/api/manage/rows")
+async def manage_rows(key: str, q: str = "", offset: int = 0, limit: int = 100, _: dict = Depends(admin)):
+    try:
+        return manage.rows(list(S.sources), key, q, max(0, offset), max(1, min(300, limit)))
+    except sources.SourceError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.post("/api/manage/save")
+async def manage_save(request: Request, _: dict = Depends(admin)):
+    """One add / edit / delete of a row of a master-data table (checked first), then the files are read again."""
+    body = await _json(request)
+    if _job_running():
+        raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จ (หรือกดยกเลิก) ก่อนแก้ข้อมูล")
+    files = list(S.sources)
+    try:
+        edits = manage.plan(files, body)
+    except manage.InUse as e:
+        raise HTTPException(409, f"ยังถูกใช้อยู่ใน {e.used} รายการ ถ้าลบ รายการเหล่านั้นจะชี้ไปหาสิ่งที่ไม่มีแล้ว", headers={"X-Error-Code": "in_use"})
+    except sources.SourceError as e:
+        raise HTTPException(422, str(e))
+    idx = next(t["idx"] for t in manage.tables(files) if t["key"] == str(body.get("key")))
+    sheet = next(t["sheet"] for t in manage.tables(files) if t["key"] == str(body.get("key")))
+    return _commit_file_edit(idx, sheet, edits)
 
 
 def _grid_settings() -> dict:

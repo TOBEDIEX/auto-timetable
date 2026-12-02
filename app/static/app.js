@@ -172,20 +172,21 @@ $("#sidebackdrop").addEventListener("click", closeSide);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSide(); });
 
 /* ---------- routing ---------- */
-const PAGES = { home: "หน้าแรก", overview: "นำเข้าข้อมูล", colleges: "วิทยาลัย", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน", admin: "ผู้ดูแลระบบ" };
+const PAGES = { home: "หน้าแรก", overview: "นำเข้าข้อมูล", manage: "จัดการข้อมูล", colleges: "วิทยาลัย", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน", admin: "ผู้ดูแลระบบ" };
 function route() {
   const h = location.hash.slice(1);
   const id = h.startsWith("manual") ? "manual" : (PAGES[h] ? h : "overview");   // "#manual-3" = a section of the manual
   if (id === "schedule" && !collegeId()) { location.hash = "#colleges"; return; }   // nothing to show until a college is opened
-  if ((id === "admin" || id === "overview") && !(me && me.role === "admin")) { location.hash = "#home"; return; }   // the upload and admin pages belong to the administrator
+  if ((id === "admin" || id === "overview" || id === "manage") && !(me && me.role === "admin")) { location.hash = "#home"; return; }   // the upload and admin pages belong to the administrator
   Object.keys(PAGES).forEach((p) => { $("#" + p).hidden = p !== id; });
   $$("#nav a").forEach((a) => (a.dataset.t === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   document.body.dataset.page = id; $("#pagetitle").textContent = PAGES[id]; $("#nav").classList.remove("open"); $("#burger").setAttribute("aria-expanded", "false");
   document.title = PAGES[id] + " · ตารางสอนอัตโนมัติ";
-  $("#stepper").style.display = (id === "manual" || id === "admin") ? "none" : "";
+  $("#stepper").style.display = (id === "manual" || id === "admin" || id === "manage") ? "none" : "";
   closeSide(); admStop(); if (id === "admin") admOpen();
   if (me && me.role === "admin") syncStepLocks();   // the six steps belong to the working pages, not the manual
   paintMenu();
+  if (id === "manage") loadManage();
   if (id === "home") loadHome();
   else if (id !== "overview" && id !== "colleges" && id !== "schedule" && collegeId()) loadOverview();   // the college card in the menu is filled on every page (the schedule page refreshes it itself)
   if (id === "overview" || id === "colleges") loadOverview(); else if (id === "schedule") loadSchedule();
@@ -1166,7 +1167,7 @@ function lockWhy(n) {
 }
 function currentView() {
   const pg = document.body.dataset.page;
-  if (pg === "manual" || pg === "admin" || pg === "colleges" || pg === "home") return pg;
+  if (pg === "manual" || pg === "admin" || pg === "colleges" || pg === "home" || pg === "manage") return pg;
   if (pg === "overview") return "upload";
   const vis = (id) => { const e = $(id); return e && !e.hidden; };
   if (vis("#sec-prep-check")) return "check";
@@ -1189,7 +1190,7 @@ function paintMenu() {
 }
 async function openView(v) {
   closeSide();
-  if (v === "manual" || v === "admin" || v === "colleges" || v === "home") { const same = location.hash.slice(1) === v; location.hash = "#" + v; if (same) route(); return; }
+  if (v === "manual" || v === "admin" || v === "colleges" || v === "home" || v === "manage") { const same = location.hash.slice(1) === v; location.hash = "#" + v; if (same) route(); return; }
   const n = VIEW_STEP[v]; if (n === undefined) return;
   await syncStepLocks();
   if (stepLocked(n)) { toast(lockWhy(n), 6500); return; }

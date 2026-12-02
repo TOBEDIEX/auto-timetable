@@ -64,6 +64,7 @@
   <symbol id="i-college" viewBox="0 0 24 24"><path d="M3 21h18M5 21V9l7-5 7 5v12M9 21v-6h6v6M12 11h.01" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-checkc" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-4-9 3 3 5-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3-9 5 9 5 9-5-9-5ZM3 13l9 5 9-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24"><path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M10 5v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
@@ -128,6 +129,17 @@
         </ul>
       </div>
     </div>
+  </dialog>
+  <dialog id="mgdlg" aria-labelledby="mgd_title">
+    <form id="mgd_form" method="dialog" class="cdbox">
+      <div class="cdhead"><h3 id="mgd_title"></h3><button type="button" class="cdx" id="mgd_cancel" aria-label="ปิด">×</button></div>
+      <div class="cdbody">
+        <div id="mgd_fields" class="mgfields"></div>
+        <p class="mgwarn" id="mgd_warn" hidden>บันทึกแล้ว ตารางและเงื่อนไขที่ตั้งไว้เดิมจะถูกล้าง ต้องจัดตารางใหม่</p>
+        <p class="msg e" id="mgd_err" role="alert" hidden></p>
+        <div class="mgbtns"><button type="submit" class="btn primary" id="mgd_save">บันทึก</button><button type="button" class="btn out" onclick="document.getElementById('mgdlg').close()">ยกเลิก</button></div>
+      </div>
+    </form>
   </dialog>
   <dialog id="pdlg" aria-labelledby="pd_title">
     <div class="cdbox">
@@ -299,6 +311,7 @@
         <a href="#" data-v="check" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-checkc"/></svg><span class="ml">ตรวจสอบ</span></a>
         <a href="#" data-v="merge" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-layers"/></svg><span class="ml">รวมไฟล์</span></a>
       </div>
+      <a href="#" data-v="manage" class="admin-only"><svg class="mi" aria-hidden="true"><use href="#i-db"/></svg><span class="ml">จัดการข้อมูล</span></a>
       <a href="#" data-v="conditions" class="admin-only"><svg class="mi" aria-hidden="true"><use href="#i-sliders"/></svg><span class="ml">เงื่อนไข</span><span class="tabcount" id="menucond" hidden></span></a>
       <a href="#" data-v="generate" class="admin-only"><svg class="mi" aria-hidden="true"><use href="#i-play"/></svg><span class="ml">จัดตาราง</span></a>
       <a href="#" data-v="timetable"><svg class="mi" aria-hidden="true"><use href="#i-grid"/></svg><span class="ml">ตารางสอน</span></a>
@@ -341,6 +354,24 @@
       <section class="hothers" id="hothers" hidden aria-labelledby="ho_h">
         <div class="colhead"><h2 id="ho_h">วิทยาลัยอื่นในระบบ</h2><span class="muted" id="ho_count"></span></div>
         <div class="collist" id="ho_list"></div>
+      </section>
+    </section>
+
+    <!-- ============ จัดการข้อมูล ============ -->
+    <section id="manage" class="page" hidden>
+      <section class="panel">
+        <h2>จัดการข้อมูลวิทยาลัย</h2>
+        <p class="lead">แก้ชื่อครู เพิ่มกลุ่มเรียน ลบห้อง ฯลฯ ได้ที่นี่โดยไม่ต้องเปิดไฟล์ ข้อมูลเก็บกลับลงไฟล์ของวิทยาลัยและระบบอ่านใหม่ทั้งหมดทุกครั้งที่บันทึก</p>
+        <p class="homeempty" id="mg_empty" hidden>ยังไม่มีข้อมูลในวิทยาลัยนี้ ไปที่เมนู <a href="#overview">นำเข้าข้อมูล</a> ก่อน</p>
+        <div id="mg_body" hidden>
+          <div class="mgtabs" id="mg_tabs" role="tablist" aria-label="ตารางข้อมูล"></div>
+          <div class="mghead"><div><h3 id="mg_title"></h3><p class="muted" id="mg_hint"></p><small class="muted" id="mg_file"></small></div>
+            <div class="mgtools"><input type="search" id="mg_q" placeholder="ค้นหาในตารางนี้" aria-label="ค้นหาในตารางนี้" autocomplete="off"><button type="button" class="btn primary" id="mg_add">+ เพิ่ม</button></div></div>
+          <p class="mgwarn" id="mg_warn" hidden>มีตารางหรือเงื่อนไขที่ตั้งไว้แล้ว ถ้าบันทึกการแก้ไข ระบบจะล้างตารางและเงื่อนไขเดิม แล้วต้องกดจัดตารางใหม่</p>
+          <div class="tablewrap"><table id="mg_table"></table></div>
+          <p class="muted" id="mg_none" hidden></p>
+          <div class="mgpager"><span class="muted" id="mg_range"></span><span><button type="button" class="btn sm out" id="mg_prev">ก่อนหน้า</button> <button type="button" class="btn sm out" id="mg_next">ถัดไป</button></span></div>
+        </div>
       </section>
     </section>
 
@@ -845,5 +876,6 @@
 </div>
 <script src="/static/app.js"></script>
 <script src="/static/files.js"></script>
+<script src="/static/manage.js"></script>
 </body>
 </html>
