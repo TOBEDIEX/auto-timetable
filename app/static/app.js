@@ -200,7 +200,7 @@ function adoptCookie() {   // a new tab of the same browser continues with the c
   const m = document.cookie.match(/(?:^|; )tt_college=(\d+)/); if (m) setCollege(m[1]);
 }
 const ROLE_FULL = { admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" };
-const shownName = () => (me.role === "admin" && !me.can_change_password && me.username === "admin" ? "Retc" : who ? who.name : me.username);   // the built-in administrator is shown as the system's name; a teacher / student who picked a name is shown as that person
+const shownName = () => (me.role === "admin" && !me.can_change_password && me.username === "admin" ? "RETC" : who ? who.name : me.username);   // the built-in administrator is shown as the system's name; a teacher / student who picked a name is shown as that person
 function paintWho() {
   if (!me) return;
   const n = shownName();
@@ -275,6 +275,7 @@ let COLL = [];
 const thDate = (t) => new Date(t * 1000).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" });
 async function loadColleges() {
   try { COLL = (await api("/api/colleges")).colleges; } catch { COLL = []; }
+  LOGOS = {}; COLL.forEach((c) => { if (c.logo) LOGOS[c.name] = c.logo; });
   const bound = Number(collegeId()), cur = COLL.find((c) => c.id === bound);
   $("#cnames").innerHTML = COLL.map((c) => `<option value="${esc(c.name)}"></option>`).join("");
   const bar = $("#collegebar"); bar.hidden = !cur; if (cur) $("#cb_name").textContent = cur.name;
@@ -282,7 +283,9 @@ async function loadColleges() {
   renderColleges(bound);
 }
 const AV = ["blue", "green", "cyan", "orange", "violet", "pink"];   // the circle colour of a college (kept for its name)
+let LOGOS = {};   // college name -> the picture the system has for it (its uploaded logo, or one held for that name)
 function collegeAvatar(name) {
+  if (LOGOS[name]) return `<span class="cav cavimg" aria-hidden="true"><img src="${esc(LOGOS[name])}" alt="" loading="lazy"></span>`;
   const core = String(name || "").replace(/^(?:วิทยาลัย|โรงเรียน|สถาบัน|QA-F?\s*\d*)\s*/i, "").replace(/^[^A-Za-zก-๙0-9]+/, "") || String(name || "ว");
   const ch = (core.match(/[A-Za-z0-9ก-ฮ]/) || ["ว"])[0].toUpperCase();
   let h = 0; for (const c of String(name || "")) h = (h * 31 + c.codePointAt(0)) % 997;
@@ -910,7 +913,7 @@ const MD_LABEL = { college: "ชื่อสถานศึกษา", term: "�
 async function openMeta() {
   let d; try { d = await api("/api/report/meta"); } catch (e) { toast(e.message); return; }
   $("#md_fields").replaceChildren(...d.fields.map((k) => { const l = document.createElement("label"); l.textContent = MD_LABEL[k] || k; const i = document.createElement("input"); i.id = "md_" + k; i.maxLength = 120; i.value = d.meta[k] || ""; l.append(i); return l; }));
-  $("#md_logo_state").textContent = d.logo === "custom" ? "ใช้ตราที่อัปโหลดไว้" : d.logo === "default" ? "ใช้ตราเริ่มต้น (สำนักงานคณะกรรมการการอาชีวศึกษา)" : "ไม่มีตรา";
+  $("#md_logo_state").textContent = d.logo === "custom" ? "ใช้ตราที่อัปโหลดไว้" : d.logo === "matched" ? "ใช้ตราของวิทยาลัยที่ระบบมีอยู่แล้ว (จับคู่ตามชื่อ)" : d.logo === "default" ? "ใช้ตราเริ่มต้น (สำนักงานคณะกรรมการการอาชีวศึกษา)" : "ไม่มีตรา";
   $("#md_font").textContent = d.font === "Sarabun" ? "ฟอนต์ของ PDF: Sarabun (ฟอนต์สำรอง ไม่พบไฟล์ TH Sarabun)" : `ฟอนต์ของ PDF: ${d.font.replace(/\.ttf$/i, "")}`;
   $("#metadlg").showModal();
 }

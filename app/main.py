@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import admin as adm, archives, assistant, editing, filecheck, loader, merge, official, sample, security, views
-from . import explain, fontsel, manage, report_pdf, report_xlsx, rubric, severity, sources, store, users
+from . import college_logos, explain, fontsel, manage, report_pdf, report_xlsx, rubric, severity, sources, store, users
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -1249,8 +1249,24 @@ async def colleges_list(request: Request, _: dict = Depends(user)):
     """Every college that holds data, newest first; `active` marks the one this tab is bound to."""
     bound = _ws().college_id
     limit = users.visible_ids(_)
-    return {"colleges": [{**c, "active": c["id"] == bound, "running": bool(c["id"] in WORKSPACES and any(j["status"] == "running" for j in WORKSPACES[c["id"]].jobs.values()))}
+    return {"colleges": [{**c, "active": c["id"] == bound, "running": bool(c["id"] in WORKSPACES and any(j["status"] == "running" for j in WORKSPACES[c["id"]].jobs.values())),
+                          "logo": _college_logo_url(c)}
                          for c in store.list_colleges() if limit is None or c["id"] in limit], "active": bound}
+
+
+def _college_logo_url(c: dict) -> str:
+    """The picture shown beside a college's name: the logo its administrator uploaded, else the one the system holds for that name, else none."""
+    own = store.get_logo(c["id"])
+    return f"/api/colleges/{c['id']}/logo?v={hashlib.md5(own).hexdigest()[:8]}" if own else college_logos.url_for(c["name"])
+
+
+@app.get("/api/colleges/{cid}/logo")
+async def college_logo(cid: int, u: dict = Depends(user)):
+    limit = users.visible_ids(u)
+    data = store.get_logo(cid) if (limit is None or cid in limit) else None
+    if not data:
+        raise HTTPException(404)
+    return Response(data, media_type="image/png" if data.startswith(b"\x89PNG") else "image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
 
 @app.get("/api/colleges/check")
@@ -1724,12 +1740,19 @@ def _logo_path() -> Optional[str]:
                 old.unlink(missing_ok=True)
             p.write_bytes(data)
         return str(p)
+    known = college_logos.find(S.college_name or "") if S.college_id is not None else None   # the logo the system holds for this college's name
+    if known:
+        return str(known)
     return str(DEFAULT_LOGO) if DEFAULT_LOGO.exists() else None
 
 
 def _logo_kind() -> str:
     cid = S.college_id
-    return "custom" if (cid is not None and store.get_logo(cid)) else ("default" if DEFAULT_LOGO.exists() else "none")
+    if cid is not None and store.get_logo(cid):
+        return "custom"
+    if cid is not None and college_logos.find(S.college_name or ""):
+        return "matched"
+    return "default" if DEFAULT_LOGO.exists() else "none"
 
 META_FIELDS = ("college", "term", "year", "table_no", "date_from", "date_to",
                "sign1_name", "sign1_title", "sign2_name", "sign2_title", "sign3_name", "sign3_title", "sign4_name", "sign4_title")
