@@ -10,6 +10,7 @@ import json
 from collections import Counter, defaultdict
 
 from . import loader, official, severity
+from .model import piece_lengths
 
 ROLE_TH = {"teachers": "ข้อมูลครู", "rooms": "ข้อมูลห้อง", "groups": "ข้อมูลกลุ่มเรียน",
            "courses": "รายวิชา / แผนการเรียน", "students": "รายชื่อนักเรียน"}
@@ -353,8 +354,7 @@ def _teacher_packing_max(prob, tid, courses, limit=1.0):
     for c in courses:
         g = prob.groups.get(c.group_id)
         block = max(1, c.block)
-        n_full, rest = divmod(c.periods, block)
-        lengths = [block] * n_full + ([rest] if rest else [])
+        lengths = piece_lengths(c.periods, c.block)
         for i, ln in enumerate(lengths):
             xs = []
             for d in range(cfg.days):
@@ -407,8 +407,7 @@ def _max_sessions(prob, t) -> int:
     n = 0
     for c in prob.courses.values():
         if (c.teacher_id == t.id and not (c.candidates and c.auto_teacher)) or t.id in (c.candidates or []):
-            block = max(1, c.block)
-            n += c.periods // block + (1 if c.periods % block else 0)
+            n += len(piece_lengths(c.periods, c.block))
     return n
 
 

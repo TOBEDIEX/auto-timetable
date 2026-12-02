@@ -179,6 +179,19 @@ class Placement:
         return [(self.day, self.start + i) for i in range(self.length)]
 
 
+def piece_lengths(periods: int, block: int) -> list[int]:
+    """The sessions a subject is taught in: whole blocks, and the rest. A rest of ONE period is never left alone (a one-period session beside
+    a long block looks like a mistake and often lands on a different day): 4+1 becomes 3+2, 3+1 becomes 2+2, 6 with blocks of 5 becomes 3+3."""
+    block = max(1, int(block or 1))
+    n_full, rest = divmod(int(periods), block)
+    out = [block] * n_full + ([rest] if rest else [])
+    if rest == 1 and n_full >= 1 and block >= 3:
+        total = block + 1
+        a = (total + 1) // 2
+        out = [block] * (n_full - 1) + [a, total - a]
+    return out
+
+
 @dataclass
 class Problem:
     config: Config = field(default_factory=Config)
@@ -196,10 +209,7 @@ class Problem:
     def units(self) -> list[Unit]:
         out: list[Unit] = []
         for c in self.courses.values():
-            block = max(1, c.block)
-            n_full, rest = divmod(c.periods, block)
-            lengths = [block] * n_full + ([rest] if rest else [])
-            for i, ln in enumerate(lengths):
+            for i, ln in enumerate(piece_lengths(c.periods, c.block)):
                 out.append(Unit(len(out), c.id, i, ln))
         return out
 

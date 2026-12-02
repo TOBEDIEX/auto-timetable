@@ -62,7 +62,7 @@ def test_importer_turns_it_on_and_lists_the_long_subjects():
     assert prob.source_format == "official" and prob.config.lunch_join is True
     assert prob.config.sources["lunch"] == "นโยบายของระบบ"
     pairs = lunch_pairs(prob)
-    assert {prob.courses[c].periods for c in pairs} == {5, 6} and lunch_bounds(prob.config) == [(3, 5)]
+    assert {prob.courses[c].periods for c in pairs} == {6} and lunch_bounds(prob.config) == [(3, 5)]
     assert any("คร่อมพักเที่ยง" in str(i) for i in issues)   # the block note tells the person what will happen
 
 

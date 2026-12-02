@@ -88,7 +88,7 @@ def test_a_repeated_identical_row_is_not_a_repair_but_a_different_one_is():
 # ---------------------------------------------------------------- the three values come from the files
 def test_documented_defaults_when_the_files_say_nothing():
     prob, issues = _load(BASE)
-    assert (prob.config.break_after, prob.config.group_max_per_day, prob.config.max_block) == ([5], 10, 4)
+    assert (prob.config.break_after, prob.config.group_max_per_day, prob.config.max_block) == ([5], 10, 5)
     assert _counted(issues) == []
 
 
@@ -157,7 +157,7 @@ def test_subject_block_column_and_teacher_daily_cap_column():
     ([["เพดานคาบต่อวัน", "0"]], "setting_invalid", ("group_max_per_day", 10)),
     ([["เพดานคาบต่อวัน", "abc"]], "setting_invalid", ("group_max_per_day", 10)),
     ([["คาบพัก", "99"]], "setting_invalid", ("break_after", [5])),
-    ([["คาบติดกันสูงสุด", "-2"]], "setting_invalid", ("max_block", 4)),
+    ([["คาบติดกันสูงสุด", "-2"]], "setting_invalid", ("max_block", 5)),
 ])
 def test_an_invalid_setting_is_said_exactly_once_and_falls_back(pairs, kind, fallback):
     prob, issues = _load(_with(BASE, "", add=_settings(*pairs)))

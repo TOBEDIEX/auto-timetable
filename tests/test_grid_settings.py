@@ -26,7 +26,7 @@ def _client(files=None):
 def test_prep_shows_the_values_and_where_each_came_from():
     c = _client()
     s = c.get("/api/prep").json()["settings"]
-    assert s["editable"] and s["break"] == [5] and s["cap"] == 10 and s["block"] == 4 and s["longest_run"] == 7
+    assert s["editable"] and s["break"] == [5] and s["cap"] == 10 and s["block"] == 5 and s["longest_run"] == 7
     assert s["sources"] == {"break": "ค่าตามเอกสาร", "cap": "ค่าตามเอกสาร", "block": "นโยบายของระบบ", "split": "นโยบายของระบบ", "lunch": "นโยบายของระบบ"} and s["split"] is False and s["lunch"] is True
 
 
@@ -48,7 +48,7 @@ def test_changing_them_writes_a_settings_file_and_reads_everything_again():
     # null = back to the document's default
     r = c.put("/api/settings", json={"break": "default", "cap": "default", "block": "default"})
     s = r.json()["settings"]
-    assert (s["break"], s["cap"], s["block"]) == ([5], 10, 4) and s["sources"]["break"] == "ค่าตามเอกสาร"
+    assert (s["break"], s["cap"], s["block"]) == ([5], 10, 5) and s["sources"]["break"] == "ค่าตามเอกสาร"
 
 
 def test_a_break_can_be_said_to_be_absent():

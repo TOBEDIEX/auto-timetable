@@ -12,7 +12,7 @@ from collections import defaultdict
 
 from ortools.sat.python import cp_model
 
-from .model import Problem
+from .model import Problem, piece_lengths
 
 
 # Wishes at the assignment level. Above 400 x (courses that must change teacher) so the wish can win over staying put, below
@@ -59,13 +59,9 @@ def _caps(prob: Problem, t):
 
 
 def _lengths(c) -> dict:
-    block = max(1, c.block)
-    full, rest = divmod(c.periods, block)
     out = defaultdict(int)
-    if full:
-        out[block] += full
-    if rest:
-        out[rest] += 1
+    for ln in piece_lengths(c.periods, c.block):
+        out[ln] += 1
     return out
 
 

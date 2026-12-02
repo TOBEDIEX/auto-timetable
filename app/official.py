@@ -30,6 +30,7 @@ from .model import Config, Course, Group, Placement, Problem, Room, Teacher
 # (config.csv), a break column in timeslot.csv or a block column in subject.csv overrides each of them.
 GROUP_MAX_PER_DAY = 10
 BREAK_PERIOD = 5  # 1-based, "คาบที่ 5 ของทุกวันเป็นคาบพัก"
+LONG_BLOCK = 5  # when the day has an unbroken run this long (a 5-period afternoon), a 5-period subject may be taught in ONE session
 DEFAULT_BLOCK = 4  # a scheduling policy (not in the document): up to 4 consecutive periods per session; measured to finish earliest
 LUNCH = (12 * 60, 13 * 60)  # the document's lunch hour: what the documented break period must sit on
 
@@ -297,7 +298,7 @@ def _resolve_settings(files, cfg, rows, h, slots, fn, note) -> None:
     for p in range(cfg.periods):
         cur = 0 if cfg.is_break(p) else cur + 1
         longest = max(longest, cur)
-    cfg.max_block, blk_where = DEFAULT_BLOCK, "นโยบายของระบบ"
+    cfg.max_block, blk_where = max(DEFAULT_BLOCK, min(longest, LONG_BLOCK)), "นโยบายของระบบ"   # a day with a 5-period run: a 5-period subject stays in one piece
     if raw_blk is not None:
         v = _to_int(raw_blk)
         if v is None or v < 1:
@@ -575,6 +576,16 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
                                           pin=subj_pin.get(s), joint=("J:" + s) if s in subj_joint else "")
         prob.courses[f"{g}|{s}"].theory, prob.courses[f"{g}|{s}"].practice, prob.courses[f"{g}|{s}"].credit = subj_hrs.get(s, (None, None, None))
         prob.courses[f"{g}|{s}"].block_free = s not in subj_blk
+    if cfg.max_block > DEFAULT_BLOCK:   # only so many days have a run this long: a class can hold that many long sessions a week; the others are cut shorter
+        slots_long = cfg.days * sum(1 for r in _runs(cfg) if r > DEFAULT_BLOCK)
+        by_group: dict = defaultdict(list)
+        for c in prob.courses.values():
+            if c.block_free and c.block > DEFAULT_BLOCK:
+                by_group[c.group_id].append(c)
+        for cs in by_group.values():
+            cs.sort(key=lambda c: (-c.periods, c.id))
+            for c in cs[slots_long:]:
+                c.block = DEFAULT_BLOCK
     if not subj_rt and not any(r.type != "ทั่วไป" for r in prob.rooms.values()):
         note("unspecified_room_kind", "วิชา: ไม่ได้ระบุชนิดห้องที่ต้องใช้ → ใช้ห้องไหนก็ได้ · ผลต่อตาราง: แยกห้องคอมพิวเตอร์/ทฤษฎี/สนามไม่ได้", fn)
     if not any(g.advisors for g in prob.groups.values()):
@@ -596,7 +607,7 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
         note("block_invalid", (f"คาบติดกันที่ไม่ใช่จำนวนเต็มบวก {len(bad_blk)} วิชา ({'; '.join(bad_blk[:3])}) ใช้นโยบายของระบบแทน " if bad_blk else "")
              + (f"วิชา {', '.join(too_long[:3])} ขอติดกันยาวกว่าช่วงต่อเนื่องที่ยาวที่สุด ({longest} คาบ) จึงแบ่งเป็นช่วงสั้นลง" if too_long else ""), fn, "fix")
     note("block", f"ความยาวช่วงเรียน: " + (f"อ่านจากคอลัมน์ในไฟล์ {len(subj_blk)} วิชา · ที่เหลือ " if subj_blk else "") +
-         f"ติดกันครั้งละไม่เกิน {cfg.max_block} คาบ (เช่น {cfg.max_block + 1} คาบ เป็น {cfg.max_block} + 1"
+         f"ติดกันครั้งละไม่เกิน {cfg.max_block} คาบ (วิชาที่ยาวกว่านั้นแบ่งเป็นช่วงที่ไม่เหลือคาบเดี่ยว เช่น {cfg.max_block + 1} คาบ เป็น {(cfg.max_block + 2) // 2} + {(cfg.max_block + 1) // 2}"
          + (" ในวันเดียวกัน ท้ายเช้า + ต้นบ่าย คร่อมพักเที่ยง" if cfg.lunch_join else "") + f") · ที่มา: {blk_where}"
          + (" (ใส่ไฟล์ตั้งค่า หรือคอลัมน์ “คาบติดกัน” ใน subject.csv เพื่อกำหนดเอง)" if blk_where == "นโยบายของระบบ" and not subj_blk else ""), fn)
     if no_teacher:

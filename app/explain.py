@@ -14,7 +14,7 @@ import difflib
 import re
 
 from . import rules_th
-from .model import DAY_NAMES, Problem
+from .model import DAY_NAMES, Problem, piece_lengths
 
 FILLER = r"(?:ให้|ได้|ที่|ของ|แก|เขา|หน่อย|ด้วย|นะ|ครับ|ค่ะ|คะ|จะ|ก็|และ|แต่|กับ|ใน|คือ|ว่า|อยาก|ช่วย|ขอ|ๆ|ที|เลย|สัก|นิด|ก่อน|ตอน|วัน|ช่วง|เวลา)"
 STOP = ("ไม่ว่าง", "ว่าง", "ไม่สะดวก", "ไม่มา", "ลา", "สอน", "ปิด", "ห้าม", "เป็น", "ให้", "ไม่", "ติด", "ไป", "มา", "จะ", "ขอ", "อยู่")
@@ -197,7 +197,7 @@ def _known(prob: Problem, a: dict) -> list[str]:
         for i in (a.get("teachers") or [])[:3]:
             tt = prob.teachers.get(i)
             if tt is not None:
-                blocks = sum(c.periods // max(1, c.block) + (1 if c.periods % max(1, c.block) else 0) for c in prob.courses.values() if c.teacher_id == tt.id or tt.id in (c.candidates or []))
+                blocks = sum(len(piece_lengths(c.periods, c.block)) for c in prob.courses.values() if c.teacher_id == tt.id or tt.id in (c.candidates or []))
                 out.append(f"ครู{rules_th._title_free(tt.name)} สอนได้สูงสุด {blocks} ช่วงเรียน/สัปดาห์ (หนึ่งช่วงต่อหนึ่งวัน) ต้องมี ≥ {cfg.days} ช่วงถึงจะสอนทุกวันได้")
     elif kind == "subject_advisor_only":
         for cid, ids in list((a.get("plan") or {}).items())[:3]:

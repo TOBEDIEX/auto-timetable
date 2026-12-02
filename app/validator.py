@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from .loader import Issue
-from .model import Problem
+from .model import Problem, piece_lengths
 
 
 def validate(prob: Problem) -> list[Issue]:
@@ -27,7 +27,7 @@ def validate(prob: Problem) -> list[Issue]:
         elif c.periods % c.block != 0:
             issues.append(Issue("warn", "courses.csv", c.row,
                                 f"วิชา {c.id}: {c.periods} คาบ หารด้วยบล็อก {c.block} ไม่ลงตัว",
-                                "ระบบจะแบ่งเป็นบล็อกเต็ม + บล็อกเศษ"))
+                                "ระบบจะแบ่งเป็น " + " + ".join(str(n) for n in piece_lengths(c.periods, c.block)) + " คาบ (ไม่เหลือคาบเดี่ยว)"))
     for s in prob.students.values():
         if s.group_id not in prob.groups:
             issues.append(Issue("warn", "students.csv", s.row, f"นักเรียน {s.id}: ไม่พบกลุ่ม '{s.group_id}'", "แก้รหัสกลุ่ม"))
