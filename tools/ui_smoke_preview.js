@@ -24,7 +24,7 @@ const { chromium } = require('playwright'); const fs = require('fs'); const cp =
   ok('four factors explained', (await p.$$('#rulesbox .factors tr')).length === 5);
   await p.click('#go'); await p.waitForSelector('#grid td.cls', { timeout: 90000 });
   // the preview
-  await p.click('#exportmenu summary'); await p.click('#xpdf');
+  await p.click('#toexport'); await p.waitForSelector('#sec-export:not([hidden])'); await p.waitForTimeout(500); await p.click('#xpdf');
   await p.waitForSelector('#pvdlg[open]'); await p.waitForSelector('#pv_dl:not([hidden])', { timeout: 30000 });
   const pdf = await p.evaluate(async () => { const u = document.getElementById('pv_dl').href, r = await fetch(u), b = new Uint8Array(await (await r.blob()).arrayBuffer()); return [u.slice(0, 5), String.fromCharCode(...b.slice(0, 4)), b.length, document.getElementById('pv_frame').getAttribute('src').slice(0, 5)]; });
   ok('preview is a blob PDF (%PDF)', pdf[0] === 'blob:' && pdf[1] === '%PDF' && pdf[2] > 2000);
@@ -32,7 +32,7 @@ const { chromium } = require('playwright'); const fs = require('fs'); const cp =
   const dl = await Promise.all([p.waitForEvent('download'), p.click('#pv_dl')]);
   console.log('   file name:', dl[0].suggestedFilename(), '| attr:', await p.$eval('#pv_dl', (e) => e.getAttribute('download'))); ok('download only on the button: file name', /^timetable_(group|teacher|room).*\.pdf$/.test(dl[0].suggestedFilename()));
   await p.click('#pv_close'); ok('close hides the window', !(await p.$eval('#pvdlg', (e) => e.open)));
-  await p.click('#exportmenu summary'); await p.click('#xpdfall'); await p.waitForSelector('#pv_dl:not([hidden])', { timeout: 30000 }); ok('"all" preview works too', true);
+  await p.click('#xpdfall'); await p.waitForSelector('#pv_dl:not([hidden])', { timeout: 30000 }); ok('"all" preview works too', true);
   await p.click('#pv_close');
   console.log('errors:', errs); await b.close();
 })();
