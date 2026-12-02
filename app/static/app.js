@@ -14,7 +14,7 @@ function collegeId() { try { return sessionStorage.getItem("tt_college") || ""; 
 function setCollege(id) { try { if (id) { sessionStorage.setItem("tt_college", String(id)); localStorage.setItem("tt_last_college", String(id)); } else sessionStorage.removeItem("tt_college"); } catch { /* no storage: the cookie is used */ } fixExportLinks(); }
 function fixExportLinks() {   // a link is not an api() call, so it carries the college in the address
   const id = collegeId();
-  $$('#sec-export a[href^="/api/export"]').forEach((a) => { const u = new URL(a.getAttribute("href"), location.origin); u.searchParams.delete("college"); if (id) u.searchParams.set("college", id); a.setAttribute("href", u.pathname + u.search); });
+  $$('#exportmenu a[href^="/api/export"]').forEach((a) => { const u = new URL(a.getAttribute("href"), location.origin); u.searchParams.delete("college"); if (id) u.searchParams.set("college", id); a.setAttribute("href", u.pathname + u.search); });
 }
 const UNBOUND_OK = /^\/api\/(login|logout|loginhint|me|colleges|rules|template|guide|admin|signup)/;   // calls that are not about one college's data
 function forgetCollege() { setCollege(""); try { document.cookie = "tt_college=; Path=/; Max-Age=0"; } catch { /* ignore */ } }
@@ -744,14 +744,13 @@ async function previewPdf(href, name) {
     $("#pv_note").textContent = `ขนาดไฟล์ ${blob.size >= 1048576 ? (blob.size / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(blob.size / 1024)) + " KB"} · ถ้าไม่เห็นตัวอย่าง (บางเบราว์เซอร์/มือถือไม่แสดง PDF ในหน้านี้) กด “เปิดในแท็บใหม่” หรือ “ดาวน์โหลด PDF”`;
   } catch (e) { $("#pv_note").textContent = e.message; toast(e.message, 6000); }
 }
-[["#xpdf", () => ($("#xent").selectedOptions[0] || {}).textContent || "ที่เลือก"], ["#xpdfall", () => "ทั้งหมด"]].forEach(([sel, nm]) => $(sel).addEventListener("click", (e) => {
-  e.preventDefault(); previewPdf($(sel).getAttribute("href"), nm());
+[["#xpdf", () => ($("#ent").selectedOptions[0] || {}).textContent || "ที่เปิดอยู่"], ["#xpdfall", () => "ทั้งหมด"]].forEach(([sel, nm]) => $(sel).addEventListener("click", (e) => {
+  e.preventDefault(); const m = $("#exportmenu"); if (m) m.open = false; previewPdf($(sel).getAttribute("href"), nm());
 }));
 $$("#subnav button").forEach((b) => b.addEventListener("click", () => {
   $$("#subnav button").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
-  ["grid", "report", "find", "export", "settings"].forEach((s) => { const el = $("#sec-" + s); if (el) el.hidden = s !== b.dataset.s; });
-  if (b.dataset.s === "export") paintExport();
-  if (window.hasSchedule === true) setStepper(b.dataset.s === "settings" ? 4 : b.dataset.s === "export" ? 6 : 5);   // the conditions tab is step 4, the others are viewing
+  ["grid", "report", "find", "settings"].forEach((s) => { const el = $("#sec-" + s); if (el) el.hidden = s !== b.dataset.s; });
+  if (window.hasSchedule === true) setStepper(b.dataset.s === "settings" ? 4 : 5);   // the conditions tab is step 4, the others are viewing
   paintMenu();
 }));
 
@@ -775,26 +774,12 @@ async function loadGrid() {
     ? (who.kind === "teacher" ? `ตารางของครู ${who.name}` : who.kind === "student" ? `ตารางของ ${who.name} (กลุ่ม ${name})` : `ตารางของกลุ่ม ${name}`)
     : `ตารางสอน${{ group: "กลุ่มเรียน", teacher: "ครู", room: "ห้อง" }[view]} ${name}`;
   renderGrid(g, $("#grid"), view, false);  // the system schedules by itself: no hand editing
-}
-/* the export tab: its own choice of view and item (the timetable tab keeps its own), the files, and the printed form's term */
-let xview = "group", xentId = "", exInit = false;
-async function paintExport() {
-  if (!exInit) { exInit = true; xview = view; xentId = entId; }
-  $$("#xvm button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.v === xview)));
-  try {
-    const list = await api(`/api/entities?view=${xview}`);
-    $("#xent").innerHTML = list.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("");
-    xentId = list.find((e) => e.id === xentId) ? xentId : list.length ? list[0].id : ""; $("#xent").value = xentId;
-  } catch { /* nothing to list */ }
-  const q = encodeURIComponent(xentId);
-  $("#xpdf").href = `/api/export/pdf?view=${xview}&id=${q}`; $("#xpdfall").href = `/api/export/pdf?view=${xview}`;
-  $("#xxlsx").href = `/api/export/xlsx?style=form&view=${xview}&id=${q}`; $("#xxlsxall").href = `/api/export/xlsx?style=form&view=${xview}`;
+  $("#xpdf").href = `/api/export/pdf?view=${view}&id=${encodeURIComponent(entId)}`;
+  $("#xpdfall").href = `/api/export/pdf?view=${view}`;
+  $("#xxlsx").href = `/api/export/xlsx?style=form&view=${view}&id=${encodeURIComponent(entId)}`;
+  $("#xxlsxall").href = `/api/export/xlsx?style=form&view=${view}`;
   fixExportLinks();
-  try { const m = (await api("/api/report/meta")).meta; $("#ex_term").textContent = `ภาคเรียนที่ ${m.term || "2"} ปีการศึกษา ${m.year || "2569"}${m.college ? " · " + m.college : ""} (ค่านี้พิมพ์บนหัวตาราง แก้ได้ที่ “ตั้งค่าหัวกระดาษ”)`; } catch { /* ignore */ }
 }
-$$("#xvm button").forEach((b) => b.addEventListener("click", () => { xview = b.dataset.v; xentId = ""; paintExport(); }));
-$("#xent").addEventListener("change", (e) => { xentId = e.target.value; paintExport(); });
-$("#toexport").addEventListener("click", () => openView("export"));
 /* "complete" means every period was placed AND no input row was skipped on reading (the verifier's coverage check agrees) */
 function completeness(rep) {
   const m = rep.metrics, cov = rep.verification.checks.find((c) => c.key === "coverage"), skipped = m.skipped_rows || 0;
@@ -847,7 +832,7 @@ async function loadScheduleInner() {
   await loadWho(); applyWhoView();
   await loadEntities(); await loadGrid(); doSearch();
   if (wasSetup) goTab("grid");
-  setStepper($("#sec-export").hidden ? 5 : 6);   // looking at a finished timetable
+  setStepper($("#exportmenu").open ? 6 : 5);   // looking at a finished timetable
 }
 $$("#vm button").forEach((b) => b.addEventListener("click", async () => {
   view = b.dataset.v; $$("#vm button").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false")); entId = ""; await loadEntities(); await loadGrid();
@@ -889,7 +874,7 @@ async function openMeta() {
   $("#md_font").textContent = d.font === "Sarabun" ? "ฟอนต์ของ PDF: Sarabun (ฟอนต์สำรอง ไม่พบไฟล์ TH Sarabun)" : `ฟอนต์ของ PDF: ${d.font.replace(/\.ttf$/i, "")}`;
   $("#metadlg").showModal();
 }
-$("#metabtn").addEventListener("click", (e) => { e.preventDefault(); openMeta(); });
+$("#metabtn").addEventListener("click", (e) => { e.preventDefault(); $("#exportmenu").open = false; openMeta(); });
 $("#md_close").addEventListener("click", () => $("#metadlg").close());
 $("#md_save").addEventListener("click", async () => {
   const body = {}; $$("#md_fields input").forEach((i) => { body[i.id.slice(3)] = i.value; });
@@ -1145,7 +1130,8 @@ function applyStep(n) {   // on the schedule page
   if (n === 2 || n === 3) { showPrep(n); loadPrep(); return; }
   if (n === 4) { applySview(); if (hasS) { hidePrep(); goTab("settings"); setStepper(4); } else showPrep(4); return; }
   if (!hasS) return;
-  hidePrep(); goTab(n === 6 ? "export" : "grid"); setStepper(n === 6 ? 6 : 5);
+  hidePrep(); $("#exportmenu").open = false; goTab("grid"); setStepper(5);
+  if (n === 6) { $("#exportmenu").open = true; $("#exportmenu").scrollIntoView({ behavior: "smooth", block: "center" }); }
 }
 function goStep(n) {
   if (n === 1) { location.hash = "#overview"; return; }
@@ -1175,7 +1161,7 @@ function currentView() {
   if (vis("#sec-settings")) { const sv = $("#sec-settings").dataset.sview; return (sv === "all" ? wantSview : sv) === "gen" ? "generate" : "conditions"; }
   if (vis("#sec-report")) return "report";
   if (vis("#sec-find")) return "find";
-  return vis("#sec-export") ? "export" : "timetable";
+  return $("#exportmenu") && $("#exportmenu").open ? "export" : "timetable";
 }
 function paintMenu() {
   const menu = $("#menu"); if (!menu) return;
@@ -1384,6 +1370,7 @@ $$("#sec-prep-check [data-next], #sec-prep-merge [data-next]").forEach((b) => b.
 }));
 $$("#sec-prep-merge [data-back]").forEach((b) => b.addEventListener("click", () => showPrep(2)));
 $("#prep_back4").addEventListener("click", () => showPrep(3));
+$("#exportmenu").addEventListener("toggle", (e) => { if (window.hasSchedule !== false) setStepper(e.target.open ? 6 : 5); });
 
 /* ---------- before the first timetable: only the "conditions" step is shown, with a clear start button ---------- */
 function setSetupMode(on) {

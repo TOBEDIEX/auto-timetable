@@ -38,7 +38,7 @@ const { chromium, devices } = require('playwright');
   await click(3); console.log('  3 ->', await on());
   await click(4); console.log('  4 -> on', await on(), 'settings visible', await p.isVisible('#sec-settings'), 'check hidden', !(await p.isVisible('#sec-prep-check')));
   await click(5); console.log('  5 -> on', await on(), 'grid visible', await p.isVisible('#sec-grid'));
-  await click(6); console.log('  6 -> on', await on(), 'export page', await p.isVisible('#sec-export'), 'grid hidden', !(await p.isVisible('#sec-grid')));
+  await click(6); console.log('  6 -> on', await on(), 'export open', await p.evaluate(() => document.querySelector('#exportmenu').open));
   await click(1); console.log('  1 -> hash', await p.evaluate(() => location.hash), 'on', await on());
   await click(5); console.log('  5 from overview -> hash', await p.evaluate(() => location.hash), 'on', await on());
   await p.screenshot({ path: out + '-final.png' });

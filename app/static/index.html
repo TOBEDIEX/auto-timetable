@@ -468,7 +468,6 @@
           <button role="tab" data-s="grid" aria-selected="true">ตารางสอน</button>
           <button role="tab" data-s="report" aria-selected="false">สรุปผล</button>
           <button role="tab" data-s="find" aria-selected="false">ค้นหา</button>
-          <button role="tab" data-s="export" aria-selected="false">ส่งออก / พิมพ์</button>
           <button role="tab" data-s="settings" aria-selected="false" class="admin-only">แก้เงื่อนไข<span class="tabcount" id="condcount" hidden></span></button>
         </div>
 
@@ -508,8 +507,20 @@
             <select id="ent" aria-label="เลือกรายการ"></select>
             <label class="chk"><input type="checkbox" id="allperiods"> แสดงคาบถึง 20:00</label>
             <span class="spacer"></span>
-            <button id="printbtn" type="button" class="btn"><svg width="17" height="17"><use href="#i-print"/></svg>พิมพ์หน้านี้</button>
-            <button id="toexport" type="button" class="btn primary">ส่งออก / พิมพ์ ›</button>
+            <details class="menu" id="exportmenu">
+              <summary class="btn primary">ส่งออกและพิมพ์</summary>
+              <div class="menu-pop">
+                <a id="xpdf" href="#">ดูตัวอย่าง PDF ของตารางที่เปิดอยู่ ก่อนโหลด</a>
+                <a id="xpdfall" href="#">ดูตัวอย่าง PDF ทั้งหมด ก่อนโหลด</a>
+                <button id="metabtn" type="button" class="admin-only">ตั้งค่าหัวกระดาษของตารางพิมพ์ (ชื่อวิทยาลัย ภาคเรียน ผู้ลงนาม)</button>
+                <a id="xxlsx" href="#">Excel ฟอร์มวิทยาลัย ของที่เปิดอยู่</a>
+                <a id="xxlsxall" href="#">Excel ฟอร์มวิทยาลัย ทั้งหมด (1 ชีตต่อ 1 รายการ)</a>
+                <a href="/api/export/xlsx">Excel (ตารางรวมทุกรายการ)</a>
+                <a href="/api/export/csv">CSV</a>
+                <a id="xofficial" href="/api/export/official" hidden title="ไฟล์ output.csv ตามรูปแบบของกรรมการ">output.csv (รูปแบบกรรมการ)</a>
+                <button id="printbtn" type="button"><svg width="17" height="17"><use href="#i-print"/></svg>พิมพ์หน้านี้</button>
+              </div>
+            </details>
           </div>
           <div class="board">
             <div class="board-head" id="gridhead"></div>
@@ -530,41 +541,6 @@
             <section class="panel"><h3>อัตราการใช้ห้อง</h3><div id="roomutil"></div></section>
           </div>
           <section class="panel"><h3>ภาระของครูแต่ละคน</h3><div class="tablewrap" id="teachload" style="max-height:420px;overflow:auto"></div></section>
-        </div>
-
-        <div id="sec-export" hidden>
-          <section class="panel">
-            <h3>ส่งออก / พิมพ์ตาราง</h3>
-            <p class="lead" id="ex_term"></p>
-            <div class="exgrid">
-              <div class="excard">
-                <h4>ตารางเดียว</h4>
-                <p class="muted">เลือกมุมมองและรายการ แล้วดูตัวอย่างก่อนโหลด</p>
-                <div class="seg" id="xvm" role="group" aria-label="มุมมองที่จะส่งออก">
-                  <button type="button" data-v="group" aria-pressed="true">กลุ่มเรียน</button>
-                  <button type="button" data-v="teacher" aria-pressed="false">ครู</button>
-                  <button type="button" data-v="room" aria-pressed="false">ห้อง</button>
-                </div>
-                <select id="xent" aria-label="เลือกรายการที่จะส่งออก"></select>
-                <div class="exbtns"><a class="btn primary" id="xpdf" href="#">ดูตัวอย่าง PDF</a><a class="btn" id="xxlsx" href="#">Excel ฟอร์มวิทยาลัย</a></div>
-              </div>
-              <div class="excard">
-                <h4>ทั้งหมดของมุมมองนี้</h4>
-                <p class="muted">ทุกกลุ่ม / ทุกครู / ทุกห้อง ตามมุมมองที่เลือกไว้ทางซ้าย</p>
-                <div class="exbtns"><a class="btn primary" id="xpdfall" href="#">ดูตัวอย่าง PDF ทั้งหมด</a><a class="btn" id="xxlsxall" href="#">Excel ฟอร์ม (1 ชีตต่อ 1 รายการ)</a></div>
-              </div>
-              <div class="excard">
-                <h4>ไฟล์ข้อมูล</h4>
-                <p class="muted">สำหรับนำไปใช้ต่อ</p>
-                <div class="exbtns"><a class="btn" href="/api/export/xlsx">Excel ตารางรวมทุกรายการ</a><a class="btn" href="/api/export/csv">CSV</a><a class="btn" id="xofficial" href="/api/export/official" hidden title="ไฟล์ output.csv ตามรูปแบบของกรรมการ">output.csv (รูปแบบกรรมการ)</a></div>
-              </div>
-              <div class="excard admin-only">
-                <h4>หัวกระดาษ</h4>
-                <p class="muted">ชื่อวิทยาลัย ภาคเรียน ผู้ลงนามที่พิมพ์บนตาราง</p>
-                <div class="exbtns"><button id="metabtn" type="button" class="btn">ตั้งค่าหัวกระดาษ</button></div>
-              </div>
-            </div>
-          </section>
         </div>
 
         <div id="sec-find" hidden>
