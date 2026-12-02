@@ -10,7 +10,7 @@ const { chromium, devices } = require('playwright');
   const newPage = async (ctxOpts) => { const ctx = await b.newContext(ctxOpts); const p = await ctx.newPage(); p.on('pageerror', e => errs.push(e.message)); p.on('dialog', d => d.accept()); return p; };
   const login = async (p, user, pw) => {
     await p.goto(base + '/'); await p.fill('#lu', user); await p.fill('#lp', pw); await p.click('#loginform button');
-    await p.waitForSelector('#app:not([hidden])'); await p.evaluate(() => localStorage.setItem('tt_guide_off', '1'));
+    await p.waitForSelector('#app:not([hidden])'); await p.waitForTimeout(1800); await p.evaluate(() => localStorage.setItem('tt_guide_off', '1'));
     await p.reload(); await p.waitForSelector('#app:not([hidden])'); await p.waitForTimeout(700);
   };
   const cur = p => p.$$eval('#menu a[aria-current="page"]', e => e.map(x => x.dataset.v).join(','));
@@ -76,7 +76,7 @@ const { chromium, devices } = require('playwright');
     ok('old address ' + h + ' still works', (await shown(p, sec)) && (want === null || (await cur(p)) === want));
   }
   await p.goto(base + '/'); await p.reload(); await p.waitForTimeout(1800);
-  ok('address with no hash opens the timetable (the work is there)', (await cur(p)) === 'timetable' && (await shown(p, '#sec-grid')), await cur(p));
+  ok('address with no hash opens the home page of the open college', (await p.evaluate(() => document.body.dataset.page)) === 'home' && (await shown(p, '#hcollege')) && (await cur(p)) === 'home', await cur(p));
 
   // ---- a teacher sees no admin item
   const acc = await p.evaluate(() => fetch('/api/loginhint').then(r => r.json()).catch(() => ({})));
@@ -85,7 +85,7 @@ const { chromium, devices } = require('playwright');
     const q = await newPage({ viewport: { width: 1300, height: 900 } });
     await login(q, 'teacher', t);
     const vis = await q.$$eval('#menu a[data-v]', e => e.filter(x => x.offsetParent !== null).map(x => x.dataset.v).join(','));
-    ok('teacher menu', vis === 'colleges,timetable,find,report,export,manual', vis);
+    ok('teacher menu', vis === 'home,colleges,timetable,find,report,export,manual', vis);
     ok('teacher has the colleges menu and no admin page', vis.includes('colleges') && !vis.includes('admin'));
     await q.goto(base + '/#overview'); await q.reload(); await q.waitForTimeout(1200);
     ok('the upload address sends a teacher to the colleges page', (await q.evaluate(() => location.hash)) === '#colleges' || (await cur(q)) === 'colleges' || (await cur(q)) === 'timetable');
@@ -95,7 +95,7 @@ const { chromium, devices } = require('playwright');
   // ---- phone: the menu is a drawer
   const m = await newPage({ ...devices['Pixel 7'] });
   await login(m, 'admin', 'admin1234');
-  ok('colleges exist but none is open: the colleges page opens', (await m.evaluate(() => document.body.dataset.page)) === 'colleges');
+  ok('colleges exist but none is open here: the home page of the college opened last opens', (await m.evaluate(() => document.body.dataset.page)) === 'home');
   ok('phone: menu starts closed, burger visible', (await m.isVisible('#burger')) && !(await m.evaluate(() => document.body.classList.contains('sideopen'))));
   const off = await m.evaluate(() => document.querySelector('#side').getBoundingClientRect().right <= 2);
   ok('phone: the menu is off screen while closed', off);

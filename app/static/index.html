@@ -16,10 +16,10 @@
   <section class="entry-art" aria-hidden="true">
     <div class="art-grid" id="artgrid"></div>
     <p class="art-count" id="artcount">กำลังเริ่มจัดตาราง…</p>
-    <p class="art-line">ห้องเรียน ครู และกลุ่มเรียน<br>ไม่ชนกัน ตั้งแต่ครั้งแรก</p>
+    <div class="art-brand"><img src="/static/img/retc-logo.png" width="132" height="132" alt=""><p class="art-line">จัดตารางเรียน<br><small>โดย วิทยาลัยเทคนิคร้อยเอ็ด</small></p></div>
   </section>
   <form id="loginform" class="entry-form">
-    <div class="brand lg"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><use href="#i-mark"/></svg><span>ตารางสอน<small>อัตโนมัติ</small></span></div>
+    <div class="brand lg"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><use href="#i-mark"/></svg><span>Retc Auto Table<small>ระบบจัดตารางเรียนอัตโนมัติ</small></span></div>
     <p class="about">ระบบจัดตารางเรียนตารางสอนอัตโนมัติสำหรับวิทยาลัย นำเข้าข้อมูลกลุ่มเรียน รายวิชา ครู และห้อง แล้วระบบจัดตารางที่ไม่ชนกันให้ ตรวจสอบและแก้ไขได้ ส่งออกเป็น PDF / Excel</p>
     <ul class="aboutlist">
       <li><b>ผู้ดูแลระบบ</b> นำเข้าข้อมูล จัดตาราง จัดการผู้ใช้</li>
@@ -60,6 +60,22 @@
 <!-- ชุดไอคอน -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-mark" viewBox="0 0 32 32"><rect x="2" y="2" width="12" height="12" rx="3" fill="var(--brand)"/><rect x="18" y="2" width="12" height="12" rx="3" fill="var(--h2)"/><rect x="2" y="18" width="12" height="12" rx="3" fill="var(--h4)"/><rect x="18" y="18" width="12" height="12" rx="3" fill="var(--ink)"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-college" viewBox="0 0 24 24"><path d="M3 21h18M5 21V9l7-5 7 5v12M9 21v-6h6v6M12 11h.01" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-checkc" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-4-9 3 3 5-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3-9 5 9 5 9-5-9-5ZM3 13l9 5 9-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M10 5v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M5 20V10m7 10V4m7 16v-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v4.5l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 9a7 7 0 0 1 14 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-door" viewBox="0 0 24 24"><path d="M6 21V4h12v17M4 21h16M14 12h.01" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><path d="M9 12a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6 9a6 6 0 0 1 12 0m1-9a3 3 0 1 0 0-6m2 15a5 5 0 0 0-3-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 16V5m0 0-4.5 4.5M12 5l4.5 4.5M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z" fill="currentColor"/></symbol>
@@ -99,6 +115,20 @@
       <label class="gskip"><input type="checkbox" id="gskip"> ไม่แสดงคู่มือนี้อีกเมื่อเข้าสู่ระบบ (เปิดดูได้จากปุ่ม ? ด้านบน)</label>
     </div>
   </dialog>
+  <dialog id="cdlg" aria-labelledby="cd_title">
+    <div class="cdbox">
+      <div class="cdhead"><h3 id="cd_title">รายละเอียดรายวิชา</h3><button type="button" class="cdx" id="cd_close" aria-label="ปิด">×</button></div>
+      <div class="cdbody">
+        <p class="cdcode" id="cd_code"></p><p class="cdname" id="cd_name"></p>
+        <ul class="cdlist">
+          <li><svg aria-hidden="true"><use href="#i-clock"/></svg><span id="cd_time"></span></li>
+          <li><svg aria-hidden="true"><use href="#i-user"/></svg><span id="cd_teacher"></span></li>
+          <li><svg aria-hidden="true"><use href="#i-door"/></svg><span id="cd_room"></span></li>
+          <li><svg aria-hidden="true"><use href="#i-users"/></svg><span id="cd_group"></span></li>
+        </ul>
+      </div>
+    </div>
+  </dialog>
   <dialog id="pvdlg" aria-labelledby="pv_title">
     <div class="pvbox2">
       <div class="pvhead2">
@@ -121,6 +151,7 @@
         <button class="btn sm out" id="fd_close" type="button" aria-label="ปิด">✕ ปิด</button>
       </div>
       <p class="fdhint" id="fd_hint"></p>
+      <p class="fddups" id="fd_dups" role="status" hidden></p>
       <div class="fdscroll" id="fd_scroll"><table id="fd_table"></table></div>
       <div class="fdfoot">
         <button class="btn sm out" id="fd_prev" type="button">◀ ก่อนหน้า</button>
@@ -250,21 +281,22 @@
     </section>
     <p class="sideempty muted">ยังไม่ได้นำเข้าข้อมูล เริ่มที่ นำเข้าข้อมูล › อัปโหลด</p>
     <nav id="menu" aria-label="เมนู">
-      <a href="#" data-v="colleges">วิทยาลัย</a>
+      <a href="#" data-v="home"><svg class="mi" aria-hidden="true"><use href="#i-home"/></svg><span class="ml">หน้าแรก</span></a>
+      <a href="#" data-v="colleges"><svg class="mi" aria-hidden="true"><use href="#i-college"/></svg><span class="ml">วิทยาลัย</span></a>
       <div class="mgroup admin-only"><div class="mhead">นำเข้าข้อมูล</div>
-        <a href="#" data-v="upload" class="sub">อัปโหลด</a>
-        <a href="#" data-v="check" class="sub">ตรวจสอบ</a>
-        <a href="#" data-v="merge" class="sub">รวมไฟล์</a>
+        <a href="#" data-v="upload" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-up"/></svg><span class="ml">อัปโหลด</span></a>
+        <a href="#" data-v="check" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-checkc"/></svg><span class="ml">ตรวจสอบ</span></a>
+        <a href="#" data-v="merge" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-layers"/></svg><span class="ml">รวมไฟล์</span></a>
       </div>
-      <a href="#" data-v="conditions" class="admin-only">เงื่อนไข<span class="tabcount" id="menucond" hidden></span></a>
-      <a href="#" data-v="generate" class="admin-only">จัดตาราง</a>
-      <a href="#" data-v="timetable">ตารางสอน</a>
-      <a href="#" data-v="find">ค้นหา</a>
-      <a href="#" data-v="report">สรุปผล</a>
-      <a href="#" data-v="export">ส่งออก / พิมพ์</a>
+      <a href="#" data-v="conditions" class="admin-only"><svg class="mi" aria-hidden="true"><use href="#i-sliders"/></svg><span class="ml">เงื่อนไข</span><span class="tabcount" id="menucond" hidden></span></a>
+      <a href="#" data-v="generate" class="admin-only"><svg class="mi" aria-hidden="true"><use href="#i-play"/></svg><span class="ml">จัดตาราง</span></a>
+      <a href="#" data-v="timetable"><svg class="mi" aria-hidden="true"><use href="#i-grid"/></svg><span class="ml">ตารางสอน</span></a>
+      <a href="#" data-v="find"><svg class="mi" aria-hidden="true"><use href="#i-search"/></svg><span class="ml">ค้นหา</span></a>
+      <a href="#" data-v="report"><svg class="mi" aria-hidden="true"><use href="#i-chart"/></svg><span class="ml">สรุปผล</span></a>
+      <a href="#" data-v="export"><svg class="mi" aria-hidden="true"><use href="#i-down"/></svg><span class="ml">ส่งออก / พิมพ์</span></a>
       <div class="msep"></div>
-      <a href="#" data-v="manual">คู่มือการใช้งาน</a>
-      <a href="#" data-v="admin" class="admin-only">ผู้ดูแลระบบ<span class="tabcount" id="menupending" hidden></span></a>
+      <a href="#" data-v="manual"><svg class="mi" aria-hidden="true"><use href="#i-book"/></svg><span class="ml">คู่มือการใช้งาน</span></a>
+      <a href="#" data-v="admin" class="admin-only"><svg class="mi" aria-hidden="true"><use href="#i-shield"/></svg><span class="ml">ผู้ดูแลระบบ</span><span class="tabcount" id="menupending" hidden></span></a>
     </nav>
   </aside>
   <div class="sidebackdrop" id="sidebackdrop"></div>
@@ -273,6 +305,22 @@
     <ol class="stepper admin-only" id="stepper" aria-label="ขั้นตอนการใช้งาน (คลิกย้อนกลับได้ ไปข้างหน้าได้เมื่อมีผลลัพธ์แล้ว)">
       <li data-n="1"><button type="button" aria-label="ขั้นที่ 1 อัปโหลด"><i>1</i><span>อัปโหลด</span></button></li><li data-n="2"><button type="button" aria-label="ขั้นที่ 2 ตรวจสอบ"><i>2</i><span>ตรวจสอบ</span></button></li><li data-n="3"><button type="button" aria-label="ขั้นที่ 3 รวมไฟล์"><i>3</i><span>รวมไฟล์</span></button></li><li data-n="4"><button type="button" aria-label="ขั้นที่ 4 ใส่เงื่อนไข"><i>4</i><span>ใส่เงื่อนไข</span></button></li><li data-n="5"><button type="button" aria-label="ขั้นที่ 5 ดูตาราง"><i>5</i><span>ดูตาราง</span></button></li><li data-n="6"><button type="button" aria-label="ขั้นที่ 6 ส่งออก"><i>6</i><span>ส่งออก</span></button></li>
     </ol>
+    <!-- ============ หน้าแรก ============ -->
+    <section id="home" class="page" hidden>
+      <div class="welcome"><img class="wlogo" src="/static/img/retc-logo.png" width="72" height="72" alt=""><div><h1 id="home_h">ยินดีต้อนรับเข้าสู่ระบบ Retc Auto Table</h1><p class="muted" id="home_sub"></p></div></div>
+      <section class="hcollege" id="hcollege" hidden aria-labelledby="hc_name">
+        <p class="eyebrow2">วิทยาลัยที่เปิดล่าสุด</p>
+        <div class="hchead"><span id="hc_av"></span><div><h2 id="hc_name"></h2><div class="cmeta"><span id="hc_status"></span><small class="muted" id="hc_upd"></small></div></div></div>
+        <div class="hstats" id="hc_stats"></div>
+        <div class="hact" id="hc_actions"></div>
+      </section>
+      <p class="homeempty" id="home_empty" hidden></p>
+      <section class="hothers" id="hothers" hidden aria-labelledby="ho_h">
+        <div class="colhead"><h2 id="ho_h">วิทยาลัยอื่นในระบบ</h2><span class="muted" id="ho_count"></span></div>
+        <div class="collist" id="ho_list"></div>
+      </section>
+    </section>
+
     <!-- ============ วิทยาลัย ============ -->
     <section id="colleges" class="page" hidden>
       <section class="colleges" id="colbox" aria-labelledby="colh">
@@ -296,7 +344,7 @@
             <label class="drop" id="drop" for="files" tabindex="0">
               <svg width="28" height="28" aria-hidden="true"><use href="#i-up"/></svg>
               <b>วางไฟล์ที่นี่ หรือคลิกเลือกไฟล์</b>
-              <span>CSV · Excel · ZIP เลือกได้หลายไฟล์</span>
+              <span>CSV · Excel · JSON · ZIP เลือกได้หลายไฟล์</span>
             </label>
             <input id="files" type="file" multiple accept=".csv,.xlsx,.xlsm,.json,.tsv,.txt,.zip,.rar,.7z,.tar,.gz,.tgz" hidden>
             <div class="staged" id="staged" hidden aria-live="polite">
@@ -306,7 +354,7 @@
               <div class="row"><button class="btn primary" type="button" id="stage_go">เริ่มอ่านไฟล์</button><button class="btn out" type="button" id="stage_more">เพิ่มไฟล์</button><button class="btn out" type="button" id="stage_clear">ล้างรายการ</button></div>
             </div>
             <p class="hero-sample"><span>ไม่มีไฟล์ ลองข้อมูลตัวอย่าง</span><button class="chip" data-sample="small" type="button">เล็ก</button><button class="chip" data-sample="medium" type="button">กลาง</button><button class="chip" data-sample="large" type="button">ใหญ่</button></p>
-            <p class="hero-template"><span>แม่แบบไฟล์ (ดูรูปแบบแล้วแก้เป็นข้อมูลของคุณ)</span><a class="chip" href="/api/template/official" download>ชุด 7 ไฟล์ CSV (ZIP)</a><a class="chip" href="/api/template/xlsx" download>Excel</a><a class="chip" href="/api/template/csv" download>CSV แบบตารางเดียว (ZIP)</a></p>
+            <p class="hero-template"><span>แม่แบบไฟล์ (ดูรูปแบบแล้วแก้เป็นข้อมูลของคุณ)</span><a class="chip" href="/api/template/official" download>ชุด 7 ไฟล์ CSV (ZIP)</a><a class="chip" href="/api/template/xlsx" download>Excel</a><a class="chip" href="/api/template/csv" download>CSV แบบตารางเดียว (ZIP)</a><a class="chip" href="/api/template/json" download>JSON</a></p>
             <details class="more" id="moreopt">
               <summary>ตัวเลือกเพิ่มเติม</summary>
               <fieldset class="opt">
@@ -443,7 +491,7 @@
 
         <div id="sec-find" hidden>
           <div class="two">
-            <section class="panel"><h3>ค้นหารายการสอน</h3>
+            <section class="panel"><h3>ค้นหา</h3>
               <input id="q" type="search" placeholder="พิมพ์ชื่อวิชา ครู ห้อง หรือวัน" aria-label="ค้นหา">
               <div class="tablewrap" id="qres" style="margin-top:12px;max-height:420px;overflow:auto"></div></section>
             <section class="panel"><h3>ดูตารางด้วยรหัสนักเรียน</h3>

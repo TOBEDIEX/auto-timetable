@@ -1578,10 +1578,13 @@ META_FIELDS = ("college", "term", "year", "table_no", "date_from", "date_to",
                "sign1_name", "sign1_title", "sign2_name", "sign2_title", "sign3_name", "sign3_title", "sign4_name", "sign4_title")
 
 
+FIXED_TERM = {"term": "2", "year": "2569"}   # until the files or the administrator say otherwise, the printed forms are for semester 2 of 2569
+
+
 def _report_meta() -> dict:
     """Header of the printed form: what the files' settings table said, then what the admin typed."""
     named = {"college": S.college_name} if S.college_name and not store.is_auto_name(S.college_name) else {}   # the college's name is the form's default
-    return {**named, **(S.problem.meta if S.problem else {}), **S.report_meta}
+    return {**FIXED_TERM, **named, **(S.problem.meta if S.problem else {}), **S.report_meta}
 
 
 @app.get("/api/report/meta")

@@ -191,3 +191,13 @@ def test_blank_id_rows_are_listed_by_row_number():
     assert _upload(c, list(fs.items())).status_code == 200
     e = next(x for x in c.get("/api/prep").json()["files"] if x["file"] == "student_group.csv")
     assert any("ไม่มีรหัสหรือชื่อ" in n and f"แถว {n0 + 1}, {n0 + 2}" in n for n in e["notes"]), e["notes"]
+
+
+def test_the_full_view_of_a_file_reports_every_repeated_code_with_its_rows():
+    from app import sources
+    grid = [["room_id", "room_name"], ["R1", "a"], ["R2", "b"], ["R1", "c"], ["R3", "d"], ["R2", "e"], ["R1", "f"], ["R4", "g"], ["R5", "h"], ["R6", "i"], ["R7", "j"],
+            ["R8", "k"], ["R9", "l"], ["R10", "m"], ["R11", "n"], ["R12", "o"], ["R13", "p"], ["R14", "q"], ["R15", "r"], ["R16", "s"], ["R17", "t"], ["R18", "u"], ["R19", "v"]]
+    assert sources.duplicate_codes(grid) == [{"code": "R1", "rows": [2, 4, 7]}, {"code": "R2", "rows": [3, 6]}]   # row numbers as the full view shows them
+    pairs = [["group_id", "subject_id"]] + [["G1", f"S{i}"] for i in range(9)] + [["G2", f"S{i}"] for i in range(9)]
+    assert sources.duplicate_codes(pairs) == []                 # a table with a row per pair repeats its first column on purpose
+    assert sources.duplicate_codes([["id"], ["A"], ["B"]]) == []

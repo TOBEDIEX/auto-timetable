@@ -29,7 +29,7 @@ async function fdLoad() {
   try {
     const p = await api(`/api/files/${FD.idx}/table?sheet=${encodeURIComponent(FD.sheet)}&offset=${FD.offset}&limit=${FD.pageSize}`);
     Object.assign(FD, { name: p.name, sheet: p.sheet, sheets: p.sheets, version: p.version, total: p.total, cols: p.cols, headerRow: p.header_row,
-                        rows: p.rows, editable: p.editable && p.name.toLowerCase().match(/\.(csv|tsv|txt|xlsx|xlsm)$/) !== null });
+                        rows: p.rows, dups: p.dup_groups || [], editable: p.editable && p.name.toLowerCase().match(/\.(csv|tsv|txt|xlsx|xlsm)$/) !== null });
     return true;
   } catch (e) { toast(e.message, 6000); return false; }
 }
@@ -47,13 +47,19 @@ function fdRender() {
   $("#fd_hint").textContent = editing
     ? "คลิกช่องใดก็ได้เพื่อแก้ไข รวมถึงหัวตาราง (แถวสีเข้ม) เมื่อเสร็จแล้วคลิก “บันทึก” ระบบจะอ่านไฟล์ทั้งหมดใหม่"
     : FD.editable ? "ดูข้อมูลทุกแถว คลิก “แก้ไขข้อมูล” หากต้องการแก้ไข" : "ไฟล์นี้ดูได้อย่างเดียว";
+  const dupOf = new Map();   // row number -> the other rows with the same code
+  FD.dups.forEach((g) => g.rows.forEach((n) => dupOf.set(n - 1, g.rows.filter((x) => x !== n))));
+  const note = $("#fd_dups");
+  note.hidden = !FD.dups.length;
+  note.textContent = FD.dups.length ? `พบรหัสซ้ำ ${FD.dups.length} รหัส: ` + FD.dups.slice(0, 6).map((g) => `รหัส ${g.code} อยู่ที่แถว ${g.rows.join(" และ ")}`).join(" · ") + (FD.dups.length > 6 ? ` · และอีก ${FD.dups.length - 6} รหัส (แถวที่ซ้ำทุกแถวมีป้ายสีเหลือง)` : " (แถวที่ซ้ำมีป้ายสีเหลืองกำกับ)") : "";
   const head = fdEl("tr", {}, [fdEl("th", { text: "#", className: "rn" })]);
   for (let c = 0; c < FD.cols; c++) head.append(fdEl("th", { text: c + 1, className: "ci" }));
   if (editing) head.append(fdEl("th", { text: "", className: "ac" }));
   const body = [];
   FD.rows.forEach((row, i) => {
     const r = FD.offset + i, isHead = r === FD.headerRow, gone = FD.del.has(r);
-    const tr = fdEl("tr", { className: (isHead ? "hd " : "") + (gone ? "gone " : "") + (r === FD.focus ? "focus" : "") }, [fdEl("td", { text: r + 1, className: "rn" })]);
+    const twin = dupOf.get(r);
+    const tr = fdEl("tr", { className: (isHead ? "hd " : "") + (gone ? "gone " : "") + (twin ? "dup " : "") + (r === FD.focus ? "focus" : "") }, [fdEl("td", { className: "rn" }, [document.createTextNode(String(r + 1)), ...(twin ? [fdEl("small", { className: "dupb", text: "ซ้ำกับแถว " + twin.map((x) => x).join(", ") })] : [])])]);
     row.forEach((v, c) => tr.append(fdCell(r, c, FD.set.has(fdKey(r, c)) ? FD.set.get(fdKey(r, c)) : v, v, editing && !gone)));
     if (editing) tr.append(fdEl("td", { className: "ac" }, isHead ? [] : [fdEl("button", { type: "button", className: "rowbtn", text: gone ? "คืน" : "ลบ",
       title: gone ? "ยกเลิกการลบแถวนี้" : "ลบแถวนี้", onclick: () => { gone ? FD.del.delete(r) : FD.del.add(r); fdRender(); } })]));

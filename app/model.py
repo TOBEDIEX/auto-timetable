@@ -223,6 +223,7 @@ class Problem:
             "courses": len(self.courses),   # registrations: one per (group, subject) row
             "subjects": len({c.code or c.subject for c in self.courses.values()}),   # distinct subjects
             "students": len(self.students),
+            "head_count": sum(g.size for g in self.groups.values()),   # the students of all classes, whether or not a list of students was given
             "periods_total": sum(c.periods for c in self.courses.values()),
             "days": self.config.days,
             "periods_per_day": self.config.periods,

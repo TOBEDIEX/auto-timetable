@@ -120,7 +120,7 @@ def test_api_header_settings_and_both_styles():
             break
         time.sleep(0.5)
     r = c.put("/api/report/meta", json={"college": "วิทยาลัยทดสอบ", "term": "1", "bogus": "x", "sign1_name": "นายหนึ่ง"})
-    assert r.status_code == 200 and r.json()["meta"] == {"college": "วิทยาลัยทดสอบ", "term": "1", "sign1_name": "นายหนึ่ง"}
+    assert r.status_code == 200 and r.json()["meta"] == {"college": "วิทยาลัยทดสอบ", "term": "1", "year": "2569", "sign1_name": "นายหนึ่ง"}   # the year is the fixed default (semester 2 of 2569) until someone says otherwise
     assert c.get("/api/report/meta").json()["meta"]["college"] == "วิทยาลัยทดสอบ"
     form = c.get("/api/export/pdf?view=teacher")
     simple = c.get("/api/export/pdf?view=teacher&style=simple")

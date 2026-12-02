@@ -9,7 +9,8 @@ const { chromium } = require('playwright'); const fs = require('fs'); const cp =
     const p = await (await b.newContext({ viewport: vp, deviceScaleFactor: 1 })).newPage();
     p.on('pageerror', e => errs.push(e.message)); p.on('dialog', d => d.accept());
     await p.goto(base + '/'); await p.fill('#lu', 'admin'); await p.fill('#lp', process.env.TT_PASS || 'admin1234'); await p.click('#loginform button');
-    await p.waitForSelector('#app:not([hidden])'); await p.evaluate(() => localStorage.setItem('tt_guide_off', '1')); await p.reload(); await p.waitForSelector('#app:not([hidden])');
+    await p.waitForSelector('#app:not([hidden])'); await p.waitForTimeout(1800);   // a browser with nothing open is taken to the college opened last (the page reloads once)
+    await p.evaluate(() => localStorage.setItem('tt_guide_off', '1')); await p.reload(); await p.waitForSelector('#app:not([hidden])');
     const dir = '/tmp/ui_opt_files'; cp.execSync(`rm -rf ${dir} && mkdir -p ${dir} && cd ${dir} && ${process.env.TT_PY || 'python3'} -c "import sys; sys.path.insert(0,'${process.cwd()}'); from app import official; [open(n,'wb').write(d) for n,d in official.sample_files()]"`);
     await p.evaluate(() => { location.hash = '#overview'; }); await p.waitForTimeout(500); await p.fill('#cname', 'smoke-' + require('path').basename(__filename, '.js') + '-' + Math.random().toString(36).slice(2, 8)); await p.setInputFiles('#files', fs.readdirSync(dir).map(f => dir + '/' + f));
     await p.waitForSelector('#sec-prep-check:not([hidden])', { timeout: 30000 });

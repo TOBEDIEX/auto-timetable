@@ -11,7 +11,7 @@ function toast(msg, ms = 3800) {
 /* The college this tab works on. It is kept per tab (sessionStorage) and sent with every request, because the session cookie is shared by
    all the tabs: without it a second tab that opened another college would redirect this tab's "apply" and "generate" to that college. */
 function collegeId() { try { return sessionStorage.getItem("tt_college") || ""; } catch { return ""; } }
-function setCollege(id) { try { if (id) sessionStorage.setItem("tt_college", String(id)); else sessionStorage.removeItem("tt_college"); } catch { /* no storage: the cookie is used */ } fixExportLinks(); }
+function setCollege(id) { try { if (id) { sessionStorage.setItem("tt_college", String(id)); localStorage.setItem("tt_last_college", String(id)); } else sessionStorage.removeItem("tt_college"); } catch { /* no storage: the cookie is used */ } fixExportLinks(); }
 function fixExportLinks() {   // a link is not an api() call, so it carries the college in the address
   const id = collegeId();
   $$('#exportmenu a[href^="/api/export"]').forEach((a) => { const u = new URL(a.getAttribute("href"), location.origin); u.searchParams.delete("college"); if (id) u.searchParams.set("college", id); a.setAttribute("href", u.pathname + u.search); });
@@ -172,7 +172,7 @@ $("#sidebackdrop").addEventListener("click", closeSide);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSide(); });
 
 /* ---------- routing ---------- */
-const PAGES = { overview: "นำเข้าข้อมูล", colleges: "วิทยาลัย", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน", admin: "ผู้ดูแลระบบ" };
+const PAGES = { home: "หน้าแรก", overview: "นำเข้าข้อมูล", colleges: "วิทยาลัย", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน", admin: "ผู้ดูแลระบบ" };
 function route() {
   const h = location.hash.slice(1);
   const id = h.startsWith("manual") ? "manual" : (PAGES[h] ? h : "overview");   // "#manual-3" = a section of the manual
@@ -186,7 +186,8 @@ function route() {
   closeSide(); admStop(); if (id === "admin") admOpen();
   if (me && me.role === "admin") syncStepLocks();   // the six steps belong to the working pages, not the manual
   paintMenu();
-  if (id !== "overview" && id !== "colleges" && id !== "schedule" && collegeId()) loadOverview();   // the college card in the menu is filled on every page (the schedule page refreshes it itself)
+  if (id === "home") loadHome();
+  else if (id !== "overview" && id !== "colleges" && id !== "schedule" && collegeId()) loadOverview();   // the college card in the menu is filled on every page (the schedule page refreshes it itself)
   if (id === "overview" || id === "colleges") loadOverview(); else if (id === "schedule") loadSchedule();
   else if (h.startsWith("manual-")) { const el = document.getElementById(h); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }
   else window.scrollTo(0, 0);
@@ -204,7 +205,9 @@ async function boot() {
     await showLogin(); const er = $("#lerr"); er.textContent = me.maintenance; er.hidden = false; return;
   }
   $("#login").hidden = true; $("#app").hidden = false;
-  $("#whoname").textContent = me.username; $("#avatar").textContent = me.username.slice(0, 1).toUpperCase();
+  const shown = me.role === "admin" && !me.can_change_password && me.username === "admin" ? "Retc" : me.username;   // the built-in administrator is shown as the system's name
+  $("#whoname").textContent = shown; $("#avatar").textContent = shown.slice(0, 1).toUpperCase();
+  const tt = $('#menu a[data-v="timetable"] .ml'); if (tt) tt.textContent = me.role === "admin" ? "ตารางทั้งหมด" : "ตารางสอน";
   $("#whorole").textContent = { admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" }[me.role] || me.role;
   $$(".admin-only").forEach((e) => { e.hidden = me.role !== "admin"; });
   $("#chgpw").hidden = !me.can_change_password;
@@ -360,10 +363,12 @@ async function resolveCollege(allowAppend = true) {
   return null;
 }
 
+let lastOverview = { loaded: false };
 async function loadOverview() {
   await loadColleges();
   let o = { loaded: false };
   if (collegeId()) { try { o = await api("/api/overview"); } catch { return; } }
+  lastOverview = o;
   const cur = $("#current");
   cur.hidden = !o.loaded; $("#fixcard").hidden = true;
   if (!o.loaded) {
@@ -622,7 +627,24 @@ function cellBlock(c, vw) {
   const a = vw === "group" ? c.teacher : c.group, b = vw === "room" ? c.teacher : c.room;
   return `<div class="blk"><span class="bcode">${esc(c.code)}</span><span class="bname">${esc(c.subject)}</span><span class="bmeta">${esc(a)}</span><span class="bmeta">${esc(b)}</span></div>`;
 }
+/* a click on a class opens its details (code, name, time, teacher, room, group) */
+function showClassInfo(g, td) {
+  const d = +td.dataset.d, p = +td.dataset.p, c = g.cells[d] && g.cells[d][p]; if (!c) return;
+  const a = (g.times[p] || "").split("-")[0], b = (g.times[p + c.length - 1] || "").split("-")[1];
+  $("#cd_code").textContent = c.code || c.course_id; $("#cd_name").textContent = c.subject || "";
+  $("#cd_time").textContent = `${a} - ${b} (${g.days[d]}) · ${c.length} คาบ`;
+  $("#cd_teacher").textContent = c.teacher || "–"; $("#cd_room").textContent = c.room || "–"; $("#cd_group").textContent = c.group || "–";
+  $("#cdlg").showModal();
+}
+$("#cd_close").addEventListener("click", () => $("#cdlg").close());
+$("#cdlg").addEventListener("click", (e) => { if (e.target === $("#cdlg")) $("#cdlg").close(); });
+function wireClassInfo(target) {
+  if (target._info) return; target._info = true;
+  target.addEventListener("click", (e) => { const td = e.target.closest("td.cls"); if (td && target._g) showClassInfo(target._g, td); });
+  target.addEventListener("keydown", (e) => { if (e.key !== "Enter" && e.key !== " ") return; const td = e.target.closest("td.cls"); if (td && target._g) { e.preventDefault(); showClassInfo(target._g, td); } });
+}
 function renderGrid(g, target, vw, editable = false) {
+  target._g = g; wireClassInfo(target);
   const brk = new Set(g.breaks || []);
   const una = new Set((g.unavailable || []).map((x) => x.join(",")));
   // Empty late periods only make every column narrower: show up to the last used period (at least 16:00),
@@ -643,7 +665,7 @@ function renderGrid(g, target, vw, editable = false) {
       const c = g.cells[d][p];
       if (brk.has(p)) { h += `<td class="brk">พัก</td>`; p++; continue; }
       if (c) {
-        h += `<td class="cls ${hueOf(c.subject)}" colspan="${c.length}" title="${esc([c.code, c.subject, c.teacher, c.group, c.room].filter(Boolean).join(" · "))}" data-course="${esc(c.course_id)}" data-index="${c.index}" data-d="${d}" data-p="${p}"${editable ? ' draggable="true"' : ""}>${cellBlock(c, vw)}</td>`;
+        h += `<td class="cls ${hueOf(c.subject)}" colspan="${c.length}" title="${esc([c.code, c.subject, c.teacher, c.group, c.room].filter(Boolean).join(" · "))}" tabindex="0" role="button" data-course="${esc(c.course_id)}" data-index="${c.index}" data-d="${d}" data-p="${p}"${editable ? ' draggable="true"' : ""}>${cellBlock(c, vw)}</td>`;
         p += c.length;
       } else { const u = una.has(d + "," + p); h += `<td class="${u ? "na" : ""}" data-d="${d}" data-p="${p}">${u ? "ไม่ว่าง" : ""}</td>`; p++; }
     }
@@ -1106,7 +1128,7 @@ function lockWhy(n) {
 }
 function currentView() {
   const pg = document.body.dataset.page;
-  if (pg === "manual" || pg === "admin" || pg === "colleges") return pg;
+  if (pg === "manual" || pg === "admin" || pg === "colleges" || pg === "home") return pg;
   if (pg === "overview") return "upload";
   const vis = (id) => { const e = $(id); return e && !e.hidden; };
   if (vis("#sec-prep-check")) return "check";
@@ -1129,7 +1151,7 @@ function paintMenu() {
 }
 async function openView(v) {
   closeSide();
-  if (v === "manual" || v === "admin" || v === "colleges") { const same = location.hash.slice(1) === v; location.hash = "#" + v; if (same) route(); return; }
+  if (v === "manual" || v === "admin" || v === "colleges" || v === "home") { const same = location.hash.slice(1) === v; location.hash = "#" + v; if (same) route(); return; }
   const n = VIEW_STEP[v]; if (n === undefined) return;
   await syncStepLocks();
   if (stepLocked(n)) { toast(lockWhy(n), 6500); return; }
@@ -1143,24 +1165,61 @@ async function openView(v) {
   paintMenu();
 }
 $("#menu").addEventListener("click", (e) => { const a = e.target.closest("a[data-v]"); if (!a) return; e.preventDefault(); openView(a.dataset.v); });
-async function landing() {   // the page to open when the address names none: where the work is
+async function landing() {   // the page to open when the address names none: the home page of the college that was opened last
   const hash = location.hash.slice(1);
-  if (hash && !(hash === "colleges" && !collegeId())) return;   // an address that names a page; only "#colleges" with nothing open is still undecided (it is where a person with nothing open was sent just now)
-  if (!collegeId()) {   // nothing open yet: the only college there is (teacher / student), the list to choose from, or the upload page when there is none
+  if (hash && !(hash === "colleges" && !collegeId())) return;   // an address that names a page; only "#colleges" with nothing open is still undecided
+  const admin = me && me.role === "admin";
+  if (!collegeId()) {   // nothing open in this browser yet: the college opened last, else the one changed last; none at all: the upload page for the administrator
     let l = []; try { l = (await api("/api/colleges")).colleges; } catch { return; }
-    if (me && me.role !== "admin" && l.length === 1) await openCollege(l[0].id);
-    else if (l.length) location.hash = "#colleges";
-    return;
+    if (!l.length) { location.hash = admin ? "#overview" : "#home"; return; }
+    let last = ""; try { last = localStorage.getItem("tt_last_college") || ""; } catch { /* no storage */ }
+    const pick = l.find((c) => String(c.id) === last) || [...l].sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+    await openCollege(pick.id); return;   // the page is read again for that college
   }
-  if (!collegeId()) return;
-  let o; try { o = await api("/api/overview"); } catch { return; }
-  if (!o.loaded) return;
-  if (o.has_schedule) await openView("timetable"); else if (me && me.role === "admin") await openView("generate");
+  location.hash = "#home";
+}
+/* ---------- home: the college opened last, with its numbers; the other colleges below ---------- */
+const hnum = (n) => (n === undefined || n === null || n === 0 ? "–" : Number(n).toLocaleString());
+function collegeStatusPill(c) {
+  const s = c.summary || {};
+  return c.running ? '<span class="pill warn">กำลังจัดตาราง</span>' : s.tier === "fatal" ? '<span class="pill bad">ข้อมูลมีปัญหา</span>' : s.has_schedule ? '<span class="pill ok">มีตารางแล้ว</span>' : '<span class="pill">ยังไม่จัดตาราง</span>';
+}
+async function loadHome() {
+  await loadOverview();   // fills COLL, the menu card and lastOverview
+  const admin = me && me.role === "admin", bound = Number(collegeId()), cur = COLL.find((c) => c.id === bound), o = lastOverview;
+  const shown = me.role === "admin" && !me.can_change_password && me.username === "admin" ? "Retc" : me.username;
+  $("#home_sub").textContent = `สวัสดี ${shown} · ${{ admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" }[me.role] || me.role}`;
+  const empty = $("#home_empty"); empty.hidden = !!COLL.length;
+  empty.innerHTML = COLL.length ? "" : admin ? 'ยังไม่มีวิทยาลัยในระบบ เริ่มที่ <a href="#overview">นำเข้าข้อมูล</a>' : "ยังไม่มีวิทยาลัยที่คุณเปิดดูได้ ติดต่อผู้ดูแลระบบเพื่อขอสิทธิ์";
+  const box = $("#hcollege"); box.hidden = !cur;
+  if (cur) {
+    const s = o.loaded ? o.summary : cur.summary || {}, has = o.loaded ? o.has_schedule : (cur.summary || {}).has_schedule;
+    $("#hc_av").innerHTML = collegeAvatar(cur.name); $("#hc_name").textContent = cur.name;
+    $("#hc_status").innerHTML = collegeStatusPill({ ...cur, summary: { ...(cur.summary || {}), has_schedule: has } });
+    $("#hc_upd").textContent = "ข้อมูลล่าสุด " + thDate(cur.updated);
+    const tile = (ic, n, label) => `<div class="hstat"><svg aria-hidden="true"><use href="#i-${ic}"/></svg><b>${hnum(n)}</b><span>${label}</span></div>`;
+    $("#hc_stats").innerHTML = tile("users", s.head_count ?? s.students, "นักศึกษา") + tile("user", s.teachers, "บุคลากรครู") + tile("door", s.rooms, "ห้องเรียน") + tile("book", s.subjects ?? s.courses, "รายวิชา")
+      + tile("college", s.groups, "กลุ่มเรียน") + tile("clock", s.periods_total, "คาบเรียนต่อสัปดาห์");
+    const btn = (href, txt, primary) => `<a class="btn${primary ? " primary" : ""}" href="${href}"${href.startsWith("view:") ? ` data-hv="${href.slice(5)}"` : ""}>${txt}</a>`;
+    $("#hc_actions").innerHTML = has ? btn("view:timetable", admin ? "เปิดตารางทั้งหมด" : "เปิดตารางสอน", true) + (admin ? btn("#overview", "เพิ่มข้อมูล") : "")
+      : admin ? (o.loaded ? btn("view:generate", "จัดตาราง", true) : "") + btn("#overview", o.loaded ? "เพิ่มข้อมูล" : "นำเข้าข้อมูล", !o.loaded) : '<span class="muted">ผู้ดูแลระบบยังไม่ได้จัดตาราง</span>';
+  }
+  const others = COLL.filter((c) => c.id !== bound);
+  $("#hothers").hidden = !others.length; $("#ho_count").textContent = others.length ? `${others.length} แห่ง` : "";
+  $("#ho_list").innerHTML = others.map((c) => {
+    const s = c.summary || {};
+    return `<article class="ccard" data-cid="${c.id}"><div class="chead">${collegeAvatar(c.name)}<h3>${esc(c.name)}</h3></div><div class="cmeta">${collegeStatusPill(c)}</div>
+      <p class="cstat">${s.groups ?? 0} กลุ่ม · ${s.subjects ?? s.courses ?? 0} วิชา · ${s.teachers ?? 0} ครู · ${s.rooms ?? 0} ห้อง</p>
+      <div class="cact"><button class="btn primary sm" type="button" data-hopen="${c.id}">เปิด</button><small>${esc(thDate(c.updated))}</small></div></article>`;
+  }).join("");
+  $$("#ho_list [data-hopen]").forEach((b) => b.addEventListener("click", () => openCollege(Number(b.dataset.hopen))));
+  $$("#hc_actions [data-hv]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openView(a.dataset.hv); }));
 }
 async function afterFileEdit() {   // the files were read again: old conditions and timetable are gone
   setupStep = 2; await loadConditions(); await loadSchedule(); await syncStepLocks();
 }
 const FILE_ICON = { ok: "✓", warn: "!", error: "✕" };
+const stOf = (f) => (f.status === "ok" && f.notes && f.notes.length ? "warn" : f.status);   // a file the system had to fix or skip something in is marked with "!", even though the system dealt with it
 async function loadPrep() {
   let d; try { d = await api("/api/prep"); } catch { return; }
   const bad = d.files.filter((f) => f.status === "error").length, warn = d.files.filter((f) => f.status === "warn" || f.notes.length).length;
@@ -1172,7 +1231,7 @@ async function loadPrep() {
     const pv = f.preview && f.preview.rows.length
       ? `<div class="pvbox" hidden><div class="tablewrap"><table><tr>${f.preview.headers.map((x) => `<th>${esc(x)}</th>`).join("")}</tr>${f.preview.rows.map((r) => `<tr>${r.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</table></div><small class="muted">แสดง ${f.preview.rows.length} แถวแรก คลิก “ดูทั้งหมด” เพื่อดูทุกแถว</small></div>` : "";
     const btns = has ? `<div class="fileacts">${pv ? FILE_BTN(f, "pv") : ""}${f.editable ? FILE_BTN(f, "all") : ""}${f.editable ? FILE_BTN(f, "edit") : ""}${f.edited ? '<span class="pill ok">แก้ไขแล้ว</span>' : ""}</div>` : "";
-    return `<div class="filerow"><span class="st ${f.status}" aria-label="${f.status}">${FILE_ICON[f.status]}</span><div><b>${esc(f.file)}</b><small>${esc(f.kind)}</small></div><div>${f.notes.map((n, i) => `<small class="note">${esc(n)}${has && f.note_rows && f.note_rows[i] ? ` <button class="linkbtn" type="button" data-act="goto" data-idx="${f.idx}" data-sheet="${esc(f.sheet || "")}" data-row="${f.note_rows[i]}" data-ed="${f.editable ? 1 : 0}">ไปที่แถว ${f.note_rows[i]} ›</button>` : ""}</small>`).join("") || '<small>ปกติ</small>'}</div><span class="n">${f.rows.toLocaleString()} แถว</span>${btns || pv ? `<div class="pvwrap">${btns}${pv}</div>` : ""}</div>`;
+    return `<div class="filerow"><span class="st ${stOf(f)}" aria-label="${stOf(f)}">${FILE_ICON[stOf(f)]}</span><div><b>${esc(f.file)}</b><small>${esc(f.kind)}</small></div><div>${f.notes.map((n, i) => `<small class="note">${esc(n)}${has && f.note_rows && f.note_rows[i] ? ` <button class="linkbtn" type="button" data-act="goto" data-idx="${f.idx}" data-sheet="${esc(f.sheet || "")}" data-row="${f.note_rows[i]}" data-ed="${f.editable ? 1 : 0}">${/ซ้ำ/.test(n) ? `ดูแถวที่ซ้ำในตาราง (เริ่มที่แถว ${f.note_rows[i]})` : `ไปที่แถว ${f.note_rows[i]}`} ›</button>` : ""}</small>`).join("") || '<small>ปกติ</small>'}</div><span class="n">${f.rows.toLocaleString()} แถว</span>${btns || pv ? `<div class="pvwrap">${btns}${pv}</div>` : ""}</div>`;
   };
   const odd = (f) => f.status !== "ok" || f.notes.length, flagged = d.files.filter(odd), fine = d.files.filter((f) => !odd(f));
   $("#chk_files").innerHTML = flagged.map(rowHtml).join("")   // only what needs a look is open; the rest is one folded line

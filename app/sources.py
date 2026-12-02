@@ -91,6 +91,25 @@ def header_row(grid: list[list[str]]) -> int:
     return loader.find_header_row(t, grid) if t else 0
 
 
+def duplicate_codes(grid: list, limit: int = 60) -> list:
+    """[{"code", "rows": [3, 10]}]: codes (first column) that appear in more than one data row, with the row numbers as the full view shows them.
+    A table whose first column is not a code (a row per pair: group + subject) repeats it all the time, so a table where most rows repeat is not reported."""
+    head = header_row(grid)
+    seen: dict = {}
+    n = 0
+    for i, r in enumerate(grid):
+        if i <= head or not r:
+            continue
+        code = _cell(r[0]).strip()
+        if code:
+            seen.setdefault(code, []).append(i + 1)
+            n += 1
+    dup = [(c, rows) for c, rows in seen.items() if len(rows) > 1]
+    if not dup or sum(len(r) for _c, r in dup) > 0.3 * max(1, n):
+        return []
+    return [{"code": c, "rows": rows[:12]} for c, rows in dup[:limit]]
+
+
 def page(name: str, data: bytes, sheet: str, offset: int, limit: int) -> dict:
     grid = read_grid(name, data, sheet)
     total = len(grid)
@@ -100,7 +119,7 @@ def page(name: str, data: bytes, sheet: str, offset: int, limit: int) -> dict:
     rows = [[_cell(c) for c in (r + [""] * cols)[:cols]] for r in grid[offset:offset + limit]]
     return {"name": name, "sheet": sheet, "sheets": sheets_of(name, data), "version": version(data), "total": total,
             "cols": cols, "offset": offset, "header_row": header_row(grid), "rows": rows,
-            "editable": total <= MAX_ROWS and cols <= MAX_COLS}
+            "editable": total <= MAX_ROWS and cols <= MAX_COLS, "dup_groups": duplicate_codes(grid)}
 
 
 # ---------------------------------------------------------------- editing
