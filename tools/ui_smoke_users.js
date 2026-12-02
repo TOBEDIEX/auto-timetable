@@ -35,7 +35,7 @@ const { chromium, devices } = require('playwright');
   // the new teacher
   const t = await page(); await login(t, 'somsri.t', temp); await ready(t);
   const vis = await t.$$eval('#menu a[data-v]', e => e.filter(x => x.offsetParent !== null).map(x => x.dataset.v).join(','));
-  ok('the teacher sees the viewing menu only', vis === 'colleges,timetable,find,report,export,manual', vis);
+  ok('the teacher sees the viewing menu only', vis === 'home,colleges,timetable,find,report,manual', vis);
   ok('the card in the menu is the allowed college', /วิทยาลัยหนึ่ง/.test(await t.textContent('#side .current')));
   ok('the college list holds only the allowed one', await t.evaluate(async () => (await (await fetch('/api/colleges')).json()).colleges.length) === 1);
   const forbidden = await t.evaluate(async () => { const l = await (await fetch('/api/colleges')).json(); return 0; });
