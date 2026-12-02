@@ -107,7 +107,16 @@ def duplicate_codes(grid: list, limit: int = 60) -> list:
     dup = [(c, rows) for c, rows in seen.items() if len(rows) > 1]
     if not dup or sum(len(r) for _c, r in dup) > 0.3 * max(1, n):
         return []
-    return [{"code": c, "rows": rows[:12]} for c, rows in dup[:limit]]
+    cut = lambda row: [_cell(c)[:80] for c in (list(row) + [""] * 12)[:12]]   # the rows themselves, so the page can lay them side by side
+    return [{"code": c, "rows": rows[:12], "cells": [cut(grid[n - 1]) for n in rows[:12]],
+             "same": all(_vals_of(grid[n - 1]) == _vals_of(grid[rows[0] - 1]) for n in rows[1:])} for c, rows in dup[:limit]]
+
+
+def _vals_of(row) -> list:
+    out = [_cell(c).strip() for c in row]
+    while out and not out[-1]:
+        out.pop()
+    return out
 
 
 def page(name: str, data: bytes, sheet: str, offset: int, limit: int) -> dict:
@@ -118,7 +127,7 @@ def page(name: str, data: bytes, sheet: str, offset: int, limit: int) -> dict:
     cols = min(MAX_COLS, max((len(r) for r in grid), default=0))
     rows = [[_cell(c) for c in (r + [""] * cols)[:cols]] for r in grid[offset:offset + limit]]
     return {"name": name, "sheet": sheet, "sheets": sheets_of(name, data), "version": version(data), "total": total,
-            "cols": cols, "offset": offset, "header_row": header_row(grid), "rows": rows,
+            "cols": cols, "offset": offset, "header_row": header_row(grid), "headers": [_cell(c) for c in (grid[header_row(grid)] if grid else [])][:12], "rows": rows,
             "editable": total <= MAX_ROWS and cols <= MAX_COLS, "dup_groups": duplicate_codes(grid)}
 
 

@@ -781,12 +781,18 @@ async function loadDash(el, view, id) {   // false when there is nothing to show
   if (!id || (view !== "teacher" && view !== "group")) return false;
   try { renderDash(el, await api(`/api/dashboard?view=${view}&id=${encodeURIComponent(id)}&day=${todayIdx()}`)); return true; } catch { return false; }
 }
+let dashSeq = 0;
 async function paintDashBox() {
-  const box = $("#dashbox"), name = ($("#ent").selectedOptions[0] || {}).textContent || "";
-  box.hidden = !(await loadDash($("#dash"), view, entId));
+  const box = $("#dashbox"), name = ($("#ent").selectedOptions[0] || {}).textContent || "", my = ++dashSeq;   // answers can arrive out of order: only the newest question counts
+  const shown = await loadDash($("#dash"), view, entId);
+  if (my !== dashSeq) return;
+  box.hidden = !shown;
   $("#dash_h").textContent = `ภาพรวม${view === "teacher" ? "ครู" : "กลุ่มเรียน"} ${name}`;
 }
-$("#dash_toggle").addEventListener("click", () => { const b = $("#dash"), open = b.hidden; b.hidden = !open; $("#dash_toggle").textContent = open ? "ซ่อน" : "แสดง"; $("#dash_toggle").setAttribute("aria-expanded", String(open)); });
+function foldToggle(btn, body) {   // the overviews start folded; the button opens and closes them
+  btn.addEventListener("click", () => { const open = body.hidden; body.hidden = !open; btn.textContent = open ? "ซ่อน" : "แสดง"; btn.setAttribute("aria-expanded", String(open)); });
+}
+foldToggle($("#dash_toggle"), $("#dash")); foldToggle($("#hd_toggle"), $("#hd_body"));
 let whoApplied = "";
 function applyWhoView() {   // a teacher / student who picked a name opens that person's own timetable first
   if (!who) return;
@@ -1351,14 +1357,14 @@ async function loadPrep() {
     const pv = f.preview && f.preview.rows.length
       ? `<div class="pvbox" hidden><div class="tablewrap"><table><tr>${f.preview.headers.map((x) => `<th>${esc(x)}</th>`).join("")}</tr>${f.preview.rows.map((r) => `<tr>${r.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</table></div><small class="muted">แสดง ${f.preview.rows.length} แถวแรก คลิก “ดูทั้งหมด” เพื่อดูทุกแถว</small></div>` : "";
     const btns = has ? `<div class="fileacts">${pv ? FILE_BTN(f, "pv") : ""}${f.editable ? FILE_BTN(f, "all") : ""}${f.editable ? FILE_BTN(f, "edit") : ""}${f.edited ? '<span class="pill ok">แก้ไขแล้ว</span>' : ""}</div>` : "";
-    return `<div class="filerow"><span class="st ${stOf(f)}" aria-label="${stOf(f)}">${FILE_ICON[stOf(f)]}</span><div><b>${esc(f.file)}</b><small>${esc(f.kind)}</small></div><div>${f.notes.map((n, i) => `<small class="note">${esc(n)}${has && f.note_rows && f.note_rows[i] ? ` <button class="linkbtn" type="button" data-act="goto" data-idx="${f.idx}" data-sheet="${esc(f.sheet || "")}" data-row="${f.note_rows[i]}" data-ed="${f.editable ? 1 : 0}">${/ซ้ำ/.test(n) ? `ดูแถวที่ซ้ำในตาราง (เริ่มที่แถว ${f.note_rows[i]})` : `ไปที่แถว ${f.note_rows[i]}`} ›</button>` : ""}</small>`).join("") || '<small>ปกติ</small>'}</div><span class="n">${f.rows.toLocaleString()} แถว</span>${btns || pv ? `<div class="pvwrap">${btns}${pv}</div>` : ""}</div>`;
+    return `<div class="filerow"><span class="st ${stOf(f)}" aria-label="${stOf(f)}">${FILE_ICON[stOf(f)]}</span><div><b>${esc(f.file)}</b><small>${esc(f.kind)}</small></div><div>${f.notes.map((n, i) => `<small class="note${/ซ้ำ/.test(n) ? " dupalert" : ""}">${/ซ้ำ/.test(n) ? '<b class="dahead">⚠ พบรหัสซ้ำ</b>' : ""}${esc(n)}${has && f.note_rows && f.note_rows[i] ? ` <button class="linkbtn" type="button" data-act="goto" data-idx="${f.idx}" data-sheet="${esc(f.sheet || "")}" data-row="${f.note_rows[i]}" data-ed="${f.editable ? 1 : 0}" data-dv="${/ซ้ำ/.test(n) ? 1 : 0}">${/ซ้ำ/.test(n) ? "เทียบแถวที่ซ้ำเป็นคู่ๆ" : `ไปที่แถว ${f.note_rows[i]}`} ›</button>` : ""}</small>`).join("") || '<small>ปกติ</small>'}</div><span class="n">${f.rows.toLocaleString()} แถว</span>${btns || pv ? `<div class="pvwrap">${btns}${pv}</div>` : ""}</div>`;
   };
   const odd = (f) => f.status !== "ok" || f.notes.length, flagged = d.files.filter(odd), fine = d.files.filter((f) => !odd(f));
   $("#chk_files").innerHTML = flagged.map(rowHtml).join("")   // only what needs a look is open; the rest is one folded line
     + (fine.length ? `<details class="filesok"${flagged.length ? "" : ""}><summary>ไฟล์ที่อ่านได้ปกติ ${fine.length} ไฟล์</summary>${fine.map(rowHtml).join("")}</details>` : "");
   $$("#chk_files [data-act]").forEach((b) => b.addEventListener("click", () => {
     if (b.dataset.act === "pv") { const box = b.closest(".pvwrap").querySelector(".pvbox"); box.hidden = !box.hidden; b.setAttribute("aria-expanded", String(!box.hidden)); return; }
-    if (b.dataset.act === "goto") { openFile(+b.dataset.idx, b.dataset.sheet, b.dataset.ed === "1", +b.dataset.row); return; }
+    if (b.dataset.act === "goto") { openFile(+b.dataset.idx, b.dataset.sheet, b.dataset.ed === "1", +b.dataset.row, b.dataset.dv === "1"); return; }
     openFile(+b.dataset.idx, b.dataset.sheet, b.dataset.act === "edit");
   }));
   const LV = { error: ["error", "✕", "จัดไม่ได้"], warn: ["warn", "!", "ระบบจัดการให้"], info: ["ok", "i", "ข้อมูล"], ok: ["ok", "✓", ""] };

@@ -197,7 +197,10 @@ def test_the_full_view_of_a_file_reports_every_repeated_code_with_its_rows():
     from app import sources
     grid = [["room_id", "room_name"], ["R1", "a"], ["R2", "b"], ["R1", "c"], ["R3", "d"], ["R2", "e"], ["R1", "f"], ["R4", "g"], ["R5", "h"], ["R6", "i"], ["R7", "j"],
             ["R8", "k"], ["R9", "l"], ["R10", "m"], ["R11", "n"], ["R12", "o"], ["R13", "p"], ["R14", "q"], ["R15", "r"], ["R16", "s"], ["R17", "t"], ["R18", "u"], ["R19", "v"]]
-    assert sources.duplicate_codes(grid) == [{"code": "R1", "rows": [2, 4, 7]}, {"code": "R2", "rows": [3, 6]}]   # row numbers as the full view shows them
+    got = sources.duplicate_codes(grid)
+    assert [(g["code"], g["rows"]) for g in got] == [("R1", [2, 4, 7]), ("R2", [3, 6])]   # row numbers as the full view shows them
+    assert got[0]["cells"] == [["R1", "a"] + [""] * 10, ["R1", "c"] + [""] * 10, ["R1", "f"] + [""] * 10] and got[0]["same"] is False   # the rows themselves, to lay them side by side
+    assert sources.duplicate_codes([["id", "n"], ["A", "x"], ["B", "y"], ["C", "z"], ["D", "w"], ["E", "v"], ["F", "u"], ["G", "t"], ["A", "x"]])[0]["same"] is True
     pairs = [["group_id", "subject_id"]] + [["G1", f"S{i}"] for i in range(9)] + [["G2", f"S{i}"] for i in range(9)]
     assert sources.duplicate_codes(pairs) == []                 # a table with a row per pair repeats its first column on purpose
     assert sources.duplicate_codes([["id"], ["A"], ["B"]]) == []

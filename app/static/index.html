@@ -19,7 +19,7 @@
     <div class="art-brand"><img src="/static/img/retc-logo.png" width="132" height="132" alt=""><p class="art-line">จัดตารางเรียน<br><small>โดย วิทยาลัยเทคนิคร้อยเอ็ด</small></p></div>
   </section>
   <form id="loginform" class="entry-form">
-    <div class="brand lg"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><use href="#i-mark"/></svg><span>Retc Auto Table<small>ระบบจัดตารางเรียนอัตโนมัติ</small></span></div>
+    <div class="brand lg"><img class="logo" src="/static/img/retc-logo.png" width="64" height="64" alt="ตราวิทยาลัยเทคนิคร้อยเอ็ด"><span>Retc Auto Table<small>ระบบจัดตารางเรียนอัตโนมัติ</small></span></div>
     <p class="about">ระบบจัดตารางเรียนตารางสอนอัตโนมัติสำหรับวิทยาลัย นำเข้าข้อมูลกลุ่มเรียน รายวิชา ครู และห้อง แล้วระบบจัดตารางที่ไม่ชนกันให้ ตรวจสอบและแก้ไขได้ ส่งออกเป็น PDF / Excel</p>
     <ul class="aboutlist">
       <li><b>ผู้ดูแลระบบ</b> นำเข้าข้อมูล จัดตาราง จัดการผู้ใช้</li>
@@ -174,7 +174,8 @@
         <button class="btn sm out" id="fd_close" type="button" aria-label="ปิด">✕ ปิด</button>
       </div>
       <p class="fdhint" id="fd_hint"></p>
-      <p class="fddups" id="fd_dups" role="status" hidden></p>
+      <div class="fddups" id="fd_dups" role="status" hidden><span id="fd_dtext"></span><button class="btn sm primary" id="fd_dupview" type="button">เทียบแถวที่ซ้ำเป็นคู่ๆ</button></div>
+      <div class="fdscroll" id="fd_dupcmp" hidden></div>
       <div class="fdscroll" id="fd_scroll"><table id="fd_table"></table></div>
       <div class="fdfoot">
         <button class="btn sm out" id="fd_prev" type="button">◀ ก่อนหน้า</button>
@@ -343,7 +344,7 @@
         <div class="hmtxt"><p class="eyebrow2" id="hm_kind"></p><h2 id="hm_name"></h2><p class="muted" id="hm_sub"></p></div>
         <div class="hact"><a class="btn primary" href="#" id="hm_tt">ดูตารางของฉัน</a><button class="btn" type="button" id="hm_prof">โปรไฟล์</button></div>
       </section>
-      <section class="panel dash" id="hdash" hidden aria-labelledby="hd_h"><div class="dashhead"><h3 id="hd_h">ภาพรวมของฉัน</h3></div><div id="hd_body"></div></section>
+      <section class="panel dash" id="hdash" hidden aria-labelledby="hd_h"><div class="dashhead"><h3 id="hd_h">ภาพรวมของฉัน</h3><button class="btn sm out" id="hd_toggle" type="button" aria-expanded="false" aria-controls="hd_body">แสดง</button></div><div id="hd_body" hidden></div></section>
       <section class="hcollege" id="hcollege" hidden aria-labelledby="hc_name">
         <p class="eyebrow2">วิทยาลัยที่เปิดล่าสุด</p>
         <div class="hchead"><span id="hc_av"></span><div><h2 id="hc_name"></h2><div class="cmeta"><span id="hc_status"></span><small class="muted" id="hc_upd"></small></div></div></div>
@@ -522,7 +523,7 @@
               </div>
             </details>
           </div>
-          <section class="panel dash" id="dashbox" hidden><div class="dashhead"><h3 id="dash_h">ภาพรวม</h3><button class="btn sm out" id="dash_toggle" type="button" aria-expanded="true">ซ่อน</button></div><div id="dash"></div></section>
+          <section class="panel dash" id="dashbox" hidden><div class="dashhead"><h3 id="dash_h">ภาพรวม</h3><button class="btn sm out" id="dash_toggle" type="button" aria-expanded="false" aria-controls="dash">แสดง</button></div><div id="dash" hidden></div></section>
           <div class="board">
             <div class="board-head" id="gridhead"></div>
             <div class="tablewrap" id="grid"></div>

@@ -1037,3 +1037,16 @@ dialog#mgdlg::backdrop{background:rgba(0,0,0,.45)}
 .dtoday li b{grid-row:span 2;font-variant-numeric:tabular-nums}.dtoday li small{color:var(--ink2)}
 .dsubj summary{cursor:pointer;margin:10px 0 6px;font-weight:600}
 @media (max-width:700px){.dtwo{grid-template-columns:1fr}}
+
+.brand .logo{width:44px;height:44px;object-fit:contain;flex:none}.brand.lg .logo{width:64px;height:64px}
+@media (max-width:640px){.brand.lg .logo{width:52px;height:52px}}
+
+/* repeated codes: impossible to miss */
+.filerow small.note.dupalert{padding:10px 12px;border-radius:10px;background:var(--gold-soft);color:var(--gold-ink);border:2px solid var(--gold);font-size:15px;line-height:1.55}
+.filerow small.note.dupalert .dahead{font-size:16px;margin-bottom:2px;color:var(--gold-ink)}
+.filerow small.note.dupalert .linkbtn{display:inline-block;margin-top:6px;padding:6px 12px;border-radius:999px;background:var(--gold);color:#2a1d00;font-weight:700;text-decoration:none}
+.fddups{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;border:2px solid var(--gold);font-weight:600}.fddups span{flex:1 1 320px}
+#fd_table tr.dup td{background:var(--gold-soft)}#fd_table tr.dup td.rn{box-shadow:inset 5px 0 0 var(--gold);font-weight:700}
+.dupgrp{margin:0 0 18px}.dupgrp h4{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:0 0 6px;font-size:17px}
+.dupgrp td.diff,.dupgrp th.diff{background:var(--gold-soft);font-weight:700}.dupgrp td.rn{font-weight:700}
+#fd_dupcmp{padding:6px 2px}

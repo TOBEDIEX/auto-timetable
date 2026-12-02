@@ -15,11 +15,12 @@ const fdEl = (tag, props = {}, kids = []) => {
 const fdKey = (r, c) => r + "," + c;
 const fdChanges = () => FD.set.size + FD.del.size + FD.add.length;
 
-async function openFile(idx, sheet, edit, row) {
+async function openFile(idx, sheet, edit, row, dupview) {
   Object.assign(FD, { idx, sheet: sheet || "", editing: false, set: new Map(), del: new Set(), add: [], offset: row ? Math.floor((row - 1) / FD.pageSize) * FD.pageSize : 0, focus: row ? row - 1 : -1 });
   const ok = await fdLoad();
   if (!ok) return;
   if (edit && FD.editable) FD.editing = true;
+  FD.dupview = !!dupview && FD.dups.length > 0;
   $("#filedlg").showModal();
   fdRender();
   const hit = $("#fd_table tr.focus"); if (hit) hit.scrollIntoView({ block: "center" });
@@ -29,7 +30,7 @@ async function fdLoad() {
   try {
     const p = await api(`/api/files/${FD.idx}/table?sheet=${encodeURIComponent(FD.sheet)}&offset=${FD.offset}&limit=${FD.pageSize}`);
     Object.assign(FD, { name: p.name, sheet: p.sheet, sheets: p.sheets, version: p.version, total: p.total, cols: p.cols, headerRow: p.header_row,
-                        rows: p.rows, dups: p.dup_groups || [], editable: p.editable && p.name.toLowerCase().match(/\.(csv|tsv|txt|xlsx|xlsm)$/) !== null });
+                        rows: p.rows, headers: p.headers || [], dups: p.dup_groups || [], editable: p.editable && p.name.toLowerCase().match(/\.(csv|tsv|txt|xlsx|xlsm)$/) !== null });
     return true;
   } catch (e) { toast(e.message, 6000); return false; }
 }
@@ -51,7 +52,10 @@ function fdRender() {
   FD.dups.forEach((g) => g.rows.forEach((n) => dupOf.set(n - 1, g.rows.filter((x) => x !== n))));
   const note = $("#fd_dups");
   note.hidden = !FD.dups.length;
-  note.textContent = FD.dups.length ? `พบรหัสซ้ำ ${FD.dups.length} รหัส: ` + FD.dups.slice(0, 6).map((g) => `รหัส ${g.code} อยู่ที่แถว ${g.rows.join(" และ ")}`).join(" · ") + (FD.dups.length > 6 ? ` · และอีก ${FD.dups.length - 6} รหัส (แถวที่ซ้ำทุกแถวมีป้ายสีเหลือง)` : " (แถวที่ซ้ำมีป้ายสีเหลืองกำกับ)") : "";
+  $("#fd_dtext").textContent = FD.dups.length ? `⚠ พบรหัสซ้ำ ${FD.dups.length} รหัส: ` + FD.dups.slice(0, 6).map((g) => `${g.code} อยู่ที่แถว ${g.rows.join(" และ ")}`).join(" · ") + (FD.dups.length > 6 ? ` · และอีก ${FD.dups.length - 6} รหัส` : "") + " · แถวที่ซ้ำทุกแถวในตารางถูกทำสีไว้" : "";
+  $("#fd_dupview").textContent = FD.dupview ? "กลับไปดูทั้งตาราง" : "เทียบแถวที่ซ้ำเป็นคู่ๆ";
+  $("#fd_dupcmp").hidden = !FD.dupview; $("#fd_scroll").hidden = FD.dupview;
+  if (FD.dupview) fdDupCompare();
   const head = fdEl("tr", {}, [fdEl("th", { text: "#", className: "rn" })]);
   for (let c = 0; c < FD.cols; c++) head.append(fdEl("th", { text: c + 1, className: "ci" }));
   if (editing) head.append(fdEl("th", { text: "", className: "ac" }));
@@ -79,6 +83,27 @@ function fdRender() {
   $("#fd_save").hidden = !editing; $("#fd_discard").hidden = !editing;
   fdStatus();
 }
+
+/* every repeated code with all of its rows side by side, the cells that differ marked: no need to scroll to find the other row */
+function fdDupCompare() {
+  const box = $("#fd_dupcmp"), heads = FD.headers || [];
+  box.replaceChildren(...FD.dups.map((g) => {
+    const n = Math.max(...g.cells.map((r) => { let k = r.length; while (k > 0 && !r[k - 1]) k--; return k; }), 1);
+    const differs = (c) => !g.same && new Set(g.cells.map((r) => r[c])).size > 1;
+    const head = fdEl("tr", {}, [fdEl("th", { text: "แถวที่", className: "rn" }), ...Array.from({ length: n }, (_, c) => fdEl("th", { text: heads[c] || "ช่อง " + (c + 1), className: differs(c) ? "diff" : "" })), fdEl("th", { text: "" })]);
+    const rows = g.rows.map((rn, k) => fdEl("tr", {}, [fdEl("td", { text: String(rn), className: "rn" }), ...Array.from({ length: n }, (_, c) => fdEl("td", { text: g.cells[k][c] || "", className: differs(c) ? "diff" : "" })),
+      fdEl("td", { className: "ac" }, [fdEl("button", { type: "button", className: "rowbtn", text: "ไปที่แถว " + rn, onclick: () => fdJump(rn) })])]));
+    return fdEl("section", { className: "dupgrp" }, [
+      fdEl("h4", {}, [document.createTextNode(`รหัส ${g.code} ซ้ำกัน ${g.rows.length} แถว (แถว ${g.rows.join(", ")})`), fdEl("span", { className: g.same ? "pill ok" : "pill warn", text: g.same ? "ข้อมูลเหมือนกันทุกช่อง" : "ข้อมูลต่างกัน (ช่องที่ต่างทำสีไว้)" })]),
+      fdEl("div", { className: "tablewrap" }, [fdEl("table", {}, [fdEl("thead", {}, [head]), fdEl("tbody", {}, rows)])]),
+    ]);
+  }));
+}
+async function fdJump(rowNo) {   // leave the comparison and show the whole table at that row
+  FD.dupview = false; FD.focus = rowNo - 1; FD.offset = Math.floor((rowNo - 1) / FD.pageSize) * FD.pageSize;
+  if (await fdLoad()) { fdRender(); const hit = $("#fd_table tr.focus"); if (hit) hit.scrollIntoView({ block: "center" }); }
+}
+$("#fd_dupview").addEventListener("click", () => { FD.dupview = !FD.dupview; fdRender(); });
 
 function fdCell(r, c, value, original, editable) {
   const td = fdEl("td", { className: "v" });
