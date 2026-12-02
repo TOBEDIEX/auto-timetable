@@ -921,7 +921,18 @@ select option,select optgroup{background:var(--paper);color:var(--ink)}   /* ร
 /* login page: theme switch and a short "what is this" */
 .entry{position:relative}
 .entry-theme{position:absolute;top:18px;right:18px;z-index:3}
-.entry-form .about{margin:0 0 10px;font-size:15px;line-height:1.55;color:var(--muted,inherit);max-width:42ch}
+.entry-form .about{margin:0 0 10px;font-size:15px;line-height:1.55;color:var(--ink2);max-width:42ch}
 .entry-form .aboutlist{margin:0 0 18px;padding:0;list-style:none;font-size:14px;line-height:1.5;display:grid;gap:4px}
 .entry-form .aboutlist li::before{content:"•";margin-right:8px;opacity:.6}
 @media (max-width:1000px){.entry-theme{top:12px;right:12px}.entry-form .brand{margin-top:6px}}
+
+/* sign-up: a searchable list of vocational colleges */
+.combo{position:relative;min-width:0}
+.combo input{width:100%}
+.combolist{position:absolute;left:0;right:0;top:100%;z-index:20;max-height:min(46vh,280px);overflow:auto;margin:4px 0 0;padding:4px;list-style:none;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px rgba(8,30,60,.22)}
+.combolist li{padding:8px 10px;border-radius:8px;cursor:pointer;display:flex;justify-content:space-between;gap:10px;align-items:baseline;line-height:1.4}
+.combolist li small{color:var(--ink2);font-size:13px;white-space:nowrap}
+.combolist li[aria-selected="true"],.combolist li:hover{background:var(--brand-soft)}
+.combolist li.none,.combolist li.more{cursor:default;color:var(--ink2);font-size:14px}
+.combolist li.none:hover,.combolist li.more:hover{background:none}
+.affnote{margin:0 0 8px;padding:9px 12px;border-radius:10px;background:var(--brand-soft);color:var(--ink);font-size:15px;line-height:1.5}

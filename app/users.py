@@ -233,7 +233,12 @@ def _signup_rate(ip: str) -> None:
     _SIGNUPS[ip] = hits
 
 
-def signup(username: str, display_name: str, ref_id: str, role: str, college_id, password: str, builtin, ip: str, max_pending: int) -> dict:
+def _same_name(a: str, b: str) -> bool:
+    flat = lambda s: re.sub(r"\s+", "", str(s or "")).lower()
+    return bool(flat(a)) and flat(a) == flat(b)
+
+
+def signup(username: str, display_name: str, ref_id: str, role: str, affiliation, password: str, builtin, ip: str, max_pending: int) -> dict:
     """A pending account. It cannot sign in until the administrator approves it. Only a teacher or a student can ask; never an administrator."""
     if role not in SIGNUP_ROLES:
         raise UserError("สมัครได้เฉพาะบทบาท ครู หรือ นักเรียน/นักศึกษา")
@@ -245,17 +250,19 @@ def signup(username: str, display_name: str, ref_id: str, role: str, college_id,
     if role == "student" and not ref_id:
         raise UserError("นักศึกษาต้องกรอกรหัสนักศึกษา")
     valid_password(password)
-    try:
-        cid = int(college_id)
-    except (TypeError, ValueError):
-        raise UserError("กรุณาเลือกวิทยาลัยที่สังกัด")
-    if not any(c["id"] == cid for c in store.list_colleges()):
-        raise UserError("ไม่พบวิทยาลัยที่เลือก")
+    affiliation = re.sub(r"\s+", " ", str(affiliation or "")).strip()
+    if len(affiliation) < 3:
+        raise UserError("กรุณาเลือกหรือพิมพ์ชื่อวิทยาลัยที่สังกัด")
+    if len(affiliation) > 120:
+        raise UserError("ชื่อวิทยาลัยยาวเกินไป (ไม่เกิน 120 ตัวอักษร)")
+    # the college the person says they belong to is a name, not a right: the colleges they may open are chosen by the administrator
+    # on approval (a college of the same name that is already in the system is ticked for them)
+    linked = [c["id"] for c in store.list_colleges() if _same_name(c["name"], affiliation)]
     if store.user_pending_count() >= max(1, int(max_pending)):
         raise UserError("ตอนนี้มีคำขอสมัครรออนุมัติจำนวนมาก กรุณาติดต่อผู้ดูแลระบบโดยตรง")
     _signup_rate(ip or "-")
     try:
-        uid = store.user_add(username, display_name[:80], role, hash_password(password), "some", [cid], "signup", status="pending", ref_id=ref_id, requested_ip=(ip or "")[:64])
+        uid = store.user_add(username, display_name[:80], role, hash_password(password), "some", linked, "signup", status="pending", ref_id=ref_id, requested_ip=(ip or "")[:64], affiliation=affiliation)
     except store.StoreError as e:
         raise UserError(str(e))
     invalidate()

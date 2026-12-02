@@ -45,7 +45,8 @@
       <div class="sdrow"><label for="sg_role"><b>สมัครในฐานะ</b></label><select id="sg_role"><option value="student">นักเรียน / นักศึกษา</option><option value="teacher">ครู</option></select></div>
       <div class="sdrow"><label for="sg_disp"><b>ชื่อ-นามสกุลจริง</b></label><input id="sg_disp" type="text" maxlength="80" autocomplete="name"></div>
       <div class="sdrow"><label for="sg_ref"><b id="sg_reflabel">รหัสนักศึกษา</b></label><input id="sg_ref" type="text" maxlength="30" inputmode="text" autocomplete="off"></div>
-      <div class="sdrow"><label for="sg_college"><b>วิทยาลัยที่สังกัด</b></label><select id="sg_college"></select></div>
+      <div class="sdrow"><label for="sg_aff"><b>วิทยาลัยที่สังกัด</b><br><small>พิมพ์ชื่อหรือจังหวัดเพื่อค้นหา ไม่พบก็พิมพ์ชื่อเองได้</small></label>
+        <div class="combo"><input id="sg_aff" type="text" role="combobox" aria-expanded="false" aria-controls="sg_afflist" aria-autocomplete="list" autocomplete="off" maxlength="120" placeholder="เช่น เทคนิคร้อยเอ็ด หรือ ร้อยเอ็ด"><ul id="sg_afflist" class="combolist" role="listbox" aria-label="รายชื่อวิทยาลัย" hidden></ul></div></div>
       <div class="sdrow"><label for="sg_name"><b>ชื่อผู้ใช้</b><br><small>3–32 ตัว ตัวอักษร ตัวเลข จุด ขีดกลาง ไม่มีช่องว่าง</small></label><input id="sg_name" type="text" maxlength="32" autocomplete="username"></div>
       <div class="sdrow"><label for="sg_pw"><b>รหัสผ่าน</b><br><small>อย่างน้อย 8 ตัวอักษร</small></label><input id="sg_pw" type="password" autocomplete="new-password"></div>
       <div class="sdrow"><label for="sg_pw2"><b>พิมพ์รหัสผ่านอีกครั้ง</b></label><input id="sg_pw2" type="password" autocomplete="new-password"></div>
@@ -712,6 +713,7 @@
       <div class="sdrow"><label for="usr_disp"><b>ชื่อที่แสดง</b></label><input id="usr_disp" type="text" maxlength="80" placeholder="เช่น ครูสมศรี ใจดี"></div>
       <div class="sdrow"><label for="usr_role"><b>บทบาท</b></label><select id="usr_role"><option value="teacher">ครู (ดูตาราง)</option><option value="student">นักเรียน (ดูตาราง)</option><option value="admin">ผู้ดูแลระบบ (ทำได้ทุกอย่าง)</option></select></div>
       <div class="sdrow" id="usr_pwrow"><label for="usr_pw"><b>รหัสผ่าน</b><br><small>เว้นว่าง = ให้ระบบสุ่มให้ (ยาวอย่างน้อย 8 ตัว)</small></label><input id="usr_pw" type="text" autocomplete="off"></div>
+      <p class="affnote" id="usr_aff" hidden></p>
       <div class="sdrow" id="usr_scoperow"><label for="usr_scope"><b>วิทยาลัยที่เปิดได้</b></label><select id="usr_scope"><option value="all">ทุกวิทยาลัย</option><option value="some">เฉพาะที่เลือก</option></select></div>
       <div id="usr_colleges" class="usrcols" hidden></div>
       <p class="msg w" id="usr_err" hidden></p>

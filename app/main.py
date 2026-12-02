@@ -1748,7 +1748,7 @@ async def index():
 # ---------------------------------------------------------------- administrator: accounts
 def _user_view(r: dict) -> dict:
     return {**{k: r[k] for k in ("id", "username", "display_name", "role", "active", "scope", "colleges", "created", "created_by", "last_login", "last_ip",
-                                  "status", "ref_id", "requested", "must_change")},
+                                  "status", "ref_id", "requested", "must_change", "affiliation")},
             "role_th": users.ROLE_TH.get(r["role"], r["role"])}
 
 
@@ -1816,10 +1816,8 @@ async def me_password(request: Request, u: dict = Depends(user)):
 # ---------------------------------------------------------------- sign-up (asked for here, approved by the administrator)
 @app.get("/api/signup/info")
 async def signup_info():
-    """Public: is sign-up open, and which colleges may be chosen (names only)."""
-    if not adm.get("signup_open") or adm.get("maintenance"):
-        return {"open": False, "colleges": []}
-    return {"open": True, "colleges": [{"id": c["id"], "name": c["name"]} for c in store.list_colleges()]}
+    """Public: is sign-up open. (The list of colleges to pick from is the national list in /static/colleges_th.json; nothing about the colleges in the system is told.)"""
+    return {"open": bool(adm.get("signup_open")) and not adm.get("maintenance")}
 
 
 @app.post("/api/signup")
@@ -1831,7 +1829,7 @@ async def signup(request: Request):
     body = await _json(request)
     ip = request.client.host if request.client else "-"
     try:
-        row = users.signup(body.get("username"), body.get("display_name"), body.get("ref_id"), body.get("role"), body.get("college"),
+        row = users.signup(body.get("username"), body.get("display_name"), body.get("ref_id"), body.get("role"), body.get("affiliation"),
                            str(body.get("password", "")), USERS.keys(), ip, adm.get("signup_max_pending"))
     except users.UserError as e:
         raise HTTPException(422, str(e))

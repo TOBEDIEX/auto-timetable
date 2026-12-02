@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS users (
   ref_id TEXT NOT NULL DEFAULT '',
   must_change INTEGER NOT NULL DEFAULT 0,
   requested REAL,
-  requested_ip TEXT NOT NULL DEFAULT ''
+  requested_ip TEXT NOT NULL DEFAULT '',
+  affiliation TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS user_colleges (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -119,7 +120,7 @@ def init(path) -> None:
         _DB.executescript(SCHEMA)
         have = {r["name"] for r in _DB.execute("PRAGMA table_info(users)")}
         for col, ddl in (("status", "TEXT NOT NULL DEFAULT 'active'"), ("ref_id", "TEXT NOT NULL DEFAULT ''"), ("must_change", "INTEGER NOT NULL DEFAULT 0"),
-                         ("requested", "REAL"), ("requested_ip", "TEXT NOT NULL DEFAULT ''")):
+                         ("requested", "REAL"), ("requested_ip", "TEXT NOT NULL DEFAULT ''"), ("affiliation", "TEXT NOT NULL DEFAULT ''")):
             if col not in have:   # a database made before sign-up existed keeps every account as it was (all active)
                 _DB.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
 
@@ -401,14 +402,14 @@ def user_by_name(name: str, with_hash: bool = False) -> Optional[dict]:
 
 
 def user_add(username: str, display_name: str, role: str, pw_hash: str, scope: str, colleges: list, by: str,
-             status: str = "active", ref_id: str = "", requested_ip: str = "") -> int:
+             status: str = "active", ref_id: str = "", requested_ip: str = "", affiliation: str = "") -> int:
     with _Tx() as db:
         try:
             now = time.time()
-            cur = db.execute("INSERT INTO users(username, uname, display_name, role, pw_hash, active, scope, created, created_by, status, ref_id, requested, requested_ip) "
-                             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            cur = db.execute("INSERT INTO users(username, uname, display_name, role, pw_hash, active, scope, created, created_by, status, ref_id, requested, requested_ip, affiliation) "
+                             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                              (username, username.lower(), display_name, role, pw_hash, 1 if status == "active" else 0, scope, now, by, status, ref_id,
-                              now if status != "active" or by == "signup" else None, requested_ip))
+                              now if status != "active" or by == "signup" else None, requested_ip, affiliation))
         except sqlite3.IntegrityError:
             raise StoreError(f"มีชื่อผู้ใช้ {username} อยู่แล้ว")
         uid = cur.lastrowid
@@ -424,7 +425,7 @@ def _set_user_colleges(db, uid: int, ids: list) -> None:
 
 
 def user_update(uid: int, fields: dict, colleges: Optional[list] = None) -> None:
-    allowed = {"display_name", "role", "pw_hash", "active", "scope", "status", "ref_id", "must_change", "username"}
+    allowed = {"display_name", "role", "pw_hash", "active", "scope", "status", "ref_id", "must_change", "username", "affiliation"}
     sets = {k: (int(v) if k in ("active", "must_change") else v) for k, v in fields.items() if k in allowed}
     if "username" in sets:
         sets["uname"] = str(sets["username"]).lower()
