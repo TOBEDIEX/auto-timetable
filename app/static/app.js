@@ -1509,10 +1509,11 @@ function openUserDlg(u, approve) {
   $$("#usr_role option").forEach((o) => { o.hidden = !!approve && o.value === "admin"; o.disabled = !!approve && o.value === "admin"; });
   $("#usr_scope").value = u && u.scope === "some" ? "some" : "all";
   const have = new Set(u ? u.colleges : []);
+  if (approve && u && u.affiliation) usrData.colleges.forEach((c) => { if (flatTh(c.name) === flatTh(u.affiliation)) have.add(c.id); });   // a college of that name made after the person signed up is ticked too
   $("#usr_colleges").innerHTML = usrData.colleges.length ? usrData.colleges.map((c) => `<label><input type="checkbox" value="${c.id}" ${have.has(c.id) ? "checked" : ""}> ${esc(c.name)}</label>`).join("") : '<span class="muted">ยังไม่มีวิทยาลัยในระบบ</span>';
   $("#usr_err").hidden = true; $("#usr_save").dataset.id = u ? u.id : ""; $("#usr_save").dataset.approve = approve ? "1" : ""; $("#usr_save").textContent = approve ? "อนุมัติ" : "บันทึก";
   const an = $("#usr_aff"); an.hidden = !(u && u.affiliation);
-  if (u && u.affiliation) an.textContent = `สังกัดที่ผู้ใช้แจ้งไว้: ${u.affiliation}` + (approve && !u.colleges.length ? " · ยังไม่มีวิทยาลัยในระบบที่ชื่อตรงกัน เลือกวิทยาลัยที่ผู้ใช้เปิดได้ด้านล่าง" : "");
+  if (u && u.affiliation) an.textContent = `สังกัดที่ผู้ใช้แจ้งไว้: ${u.affiliation}` + (approve && !have.size ? " · ยังไม่มีวิทยาลัยในระบบที่ชื่อตรงกัน เลือกวิทยาลัยที่ผู้ใช้เปิดได้ด้านล่าง" : "");
   usrScopeSync(); $("#usrdlg").showModal(); (u ? $("#usr_disp") : $("#usr_name")).focus();
 }
 $("#usr_cancel").addEventListener("click", () => $("#usrdlg").close());

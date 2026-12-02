@@ -103,6 +103,12 @@ const { chromium, devices } = require('playwright');
   await a.click('#usr_save'); await a.waitForTimeout(500);
   ok('approving with no college chosen is refused with a reason', /อย่างน้อย 1 แห่ง/.test(await a.textContent('#usr_err')) && await a.evaluate(() => document.querySelector('#usrdlg').open));
   await a.click('#usr_cancel');
+  // a college of that name that is made after the request was sent is ticked for the person when the administrator opens the request
+  await a.evaluate(async () => { const files = ['teacher', 'room', 'student_group', 'subject', 'teach', 'register', 'timeslot']; await fetch('/api/auto/sample/small?start=false', { headers: { 'X-College-New': encodeURIComponent('วิทยาลัยเทคนิคร้อยเอ็ด') } }); });
+  await a.reload(); await a.waitForSelector('#app:not([hidden])'); await a.goto(base + '/#admin'); await a.reload(); await a.waitForSelector('#adm_cards .admcard'); await a.click('#admsub [data-a="users"]'); await a.waitForSelector('#usr_pending [data-ap]');
+  await a.click('#usr_pending [data-ap]'); await a.waitForSelector('#usrdlg[open]');
+  ok('a college made later with the same name is ticked, and the note no longer says there is none', (await a.$$eval('#usr_colleges label', l => l.filter(x => x.querySelector('input').checked).map(x => x.textContent.trim()))).join() === 'วิทยาลัยเทคนิคร้อยเอ็ด' && !/ยังไม่มีวิทยาลัยในระบบที่ชื่อตรงกัน/.test(await a.textContent('#usr_aff')));
+  await a.click('#usr_cancel');
   await a.click('#usr_pending [data-rj]'); await a.waitForTimeout(1200);
   ok('refused: it leaves the waiting list and is marked', (await a.isHidden('#usr_pending_box')) && /ไม่อนุมัติ/.test(await a.textContent('#usr_list')));
   await tryLogin(r, 'somying.t', 'longenough1');
