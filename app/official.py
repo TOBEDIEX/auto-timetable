@@ -219,7 +219,7 @@ def describe_missing(files: list[tuple[str, bytes]]) -> str:
             parts.append(f"พบไฟล์ {hit[0]} แต่หัวคอลัมน์ไม่ตรง: ต้องมี {', '.join(sorted(SIGNATURE[kind]))} (ไฟล์นี้มี {', '.join(have[:6]) or 'ไม่มีหัวคอลัมน์'}) แก้หัวคอลัมน์ในไฟล์ หรือกด แก้ไข ที่ขั้นตรวจสอบ")
         else:
             parts.append(f"ขาด {fn} ({FILE_LABEL[kind]})")
-    return "ชุดไฟล์กรรมการไม่ครบ: " + " · ".join(parts)
+    return "ชุดไฟล์ 7 ไฟล์ไม่ครบ: " + " · ".join(parts)
 
 
 def _runs(cfg):
@@ -315,7 +315,7 @@ def _resolve_settings(files, cfg, rows, h, slots, fn, note) -> None:
     cfg.lunch_join = raw_join is None or raw_join.strip().lower() not in ("0", "false", "no", "n", "ไม่", "ปิด", "ไม่ใช่", "off")
     join_where = f"ไฟล์ตั้งค่า {kv_name}" if raw_join is not None else "นโยบายของระบบ"
     if cfg.split_same_day:
-        note("split_same_day", "เปิดให้แบ่งวิชาเป็นช่วงเช้า/บ่ายในวันเดียวกันได้ (ตามไฟล์ตั้งค่า) ใบคะแนนข้อ 11 จะไม่นับเป็นฉีกคาบ", kv_name)
+        note("split_same_day", "เปิดให้แบ่งวิชาเป็นช่วงเช้า/บ่ายในวันเดียวกันได้ (ตามไฟล์ตั้งค่า) เงื่อนไขข้อ 11 จะไม่นับเป็นฉีกคาบ", kv_name)
     cfg.sources = {"break": where, "cap": cap_where, "block": blk_where, "split": split_where, "lunch": join_where}
     return blk_where
 

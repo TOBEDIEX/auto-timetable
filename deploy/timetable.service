@@ -1,0 +1,18 @@
+[Unit]
+Description=RETC Auto Table (timetable server)
+After=network.target
+
+[Service]
+User=@USER@
+WorkingDirectory=@DIR@
+Environment=HOST=@HOST@
+Environment=PORT=@PORT@
+Environment=TT_SKIP_PIP=1
+ExecStart=@DIR@/run.sh
+Restart=always
+RestartSec=3
+# the solver is CPU-heavy: let the server answer other people while it works
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

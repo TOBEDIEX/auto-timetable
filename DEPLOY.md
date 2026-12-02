@@ -61,6 +61,21 @@ git pull origin claude/initial-import
 ```
 ข้อมูลที่จัดไว้ทุกวิทยาลัยอยู่ในไฟล์ฐานข้อมูล `data/timetable.db` (ไม่อยู่ใน git) ไม่หายตอน pull สำรองข้อมูลได้โดยคัดลอกไฟล์นี้ (และ `timetable.db-wal` ถ้ามี) ตอนปิดระบบ
 
+## สำรองข้อมูลและให้เปิดเองหลังรีบูต (Ubuntu)
+ข้อมูลทุกวิทยาลัย บัญชี และการตั้งค่า อยู่ในไฟล์เดียว `data/timetable.db` สำรองทุกวันด้วย systemd timer:
+```bash
+# ดูก่อนว่าจะเขียนอะไร (ไม่เปลี่ยนอะไรในเครื่อง)
+sudo deploy/install-ubuntu.sh --dir /srv/auto-timetable --user timetable --backup-only --print
+# สำรองอย่างเดียว ปลอดภัยกับสิ่งที่รันอยู่แล้ว (ตี 2:30 ทุกวัน เก็บ 14 ไฟล์ล่าสุด + ไฟล์ล่าสุดของแต่ละสัปดาห์ 8 สัปดาห์)
+sudo deploy/install-ubuntu.sh --dir /srv/auto-timetable --user timetable --backup-only
+# สำเนาไปอีกดิสก์ด้วย   --to /mnt/usb/tt-backups
+# ให้บริการเปิดเองหลังรีบูต/ล้ม และปิดพอร์ต 8000 จากภายนอก (ใช้หน้า Caddy/nginx):  --service --ufw
+```
+- ลองสำรองทันที: `sudo -u timetable /srv/auto-timetable/.venv/bin/python /srv/auto-timetable/tools/backup.py` ไฟล์อยู่ที่ `backups/timetable-วันที่-เวลา.db.gz` (เปิดอ่านได้เฉพาะเจ้าของ) ตรวจไฟล์สำรอง: `python tools/backup.py --check ไฟล์.db.gz`
+- ใส่กลับ: `sudo systemctl stop timetable` → `python tools/backup.py --restore ไฟล์.db.gz` → `sudo systemctl start timetable` (ฐานข้อมูลที่ใช้อยู่ถูกเก็บเป็น `timetable.db.before-restore`) ควรลองใส่กลับบนเครื่องอื่นหนึ่งครั้งก่อนต้องใช้จริง
+- ไฟล์สำรอง**ไม่รวม** `.env` (รหัสลับ) เก็บแยกไว้ในที่ปลอดภัย และควรมีสำเนาไว้นอกเครื่องเซิร์ฟเวอร์ด้วย
+- `--service` ต้องหยุดตัวที่รันอยู่ก่อน (ไม่งั้นพอร์ตชน) และรัน `./run.sh` ด้วยมือหนึ่งครั้งก่อนเพื่อติดตั้งแพ็กเกจ ตั้ง `HOST=127.0.0.1` ไว้ให้ จึงเข้าได้ผ่าน Caddy/nginx เท่านั้น
+
 ## ตรวจว่าระบบทำงาน
 - `GET /healthz` ต้องตอบ `{"ok": true}`
 - ล็อกอินเป็น admin ต้อง**ไม่เห็นแถบแดง** "ระบบยังใช้ค่าเริ่มต้น..." (ถ้าเห็น แปลว่ายังใช้รหัสผ่านเริ่มต้น)

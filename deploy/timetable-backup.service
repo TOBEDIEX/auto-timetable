@@ -1,0 +1,8 @@
+[Unit]
+Description=RETC Auto Table: back up the database
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@DIR@
+ExecStart=@DIR@/.venv/bin/python @DIR@/tools/backup.py --keep 14 --weeks 8@TO@

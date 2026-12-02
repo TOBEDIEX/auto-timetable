@@ -18,4 +18,4 @@ fi
 [ -z "$CALLER_PORT" ] || PORT="$CALLER_PORT"
 export TT_REQUIRE_SECURE=1
 echo "เปิดที่ http://localhost:${PORT:-8000}  (หยุดด้วย Ctrl+C)"
-exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}"
+exec uvicorn app.main:app --host "${HOST:-0.0.0.0}" --port "${PORT:-8000}"   # HOST=127.0.0.1 when a front server (Caddy / nginx) on the same machine is the only way in

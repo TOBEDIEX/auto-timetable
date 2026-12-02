@@ -140,13 +140,13 @@ def merge_files(old: list, new: list, on_conflict: Optional[str] = None) -> dict
         raise MergeError("ตัวเลือกเมื่อข้อมูลไม่ตรงกันไม่ถูกต้อง")
     old_kinds = {k: n for n, d in old if (k := _kind(n, d)) not in ("other",)}
     if official.classify([(n, d) for n, d in old if n.lower().endswith(".csv")]) is None:
-        raise MergeError("ข้อมูลเดิมของวิทยาลัยนี้ไม่ได้ใช้ไฟล์ CSV รูปแบบ 7 ไฟล์ของโจทย์ จึงเพิ่มข้อมูลต่อไม่ได้ ให้เลือก “แทนที่”")
+        raise MergeError("ข้อมูลเดิมของวิทยาลัยนี้ไม่ได้ใช้ไฟล์ CSV รูปแบบ 7 ไฟล์มาตรฐาน จึงเพิ่มข้อมูลต่อไม่ได้ ให้เลือก “แทนที่”")
     by_name = {n.lower(): i for i, (n, _d) in enumerate(old)}
     out = list(old)
     report, conflicts, changed = [], [], False
     for name, data in new:
         if not name.lower().endswith((".csv", ".txt", ".tsv")):
-            raise MergeError(f"เพิ่มข้อมูลรองรับเฉพาะไฟล์ CSV รูปแบบ 7 ไฟล์ของโจทย์ (ไฟล์ {name} ใช้ไม่ได้ ถ้าต้องการใช้ไฟล์ชนิดนี้ให้เลือก “แทนที่”)")
+            raise MergeError(f"เพิ่มข้อมูลรองรับเฉพาะไฟล์ CSV รูปแบบ 7 ไฟล์มาตรฐาน (ไฟล์ {name} ใช้ไม่ได้ ถ้าต้องการใช้ไฟล์ชนิดนี้ให้เลือก “แทนที่”)")
         kind = _kind(name, data)
         target = old_kinds.get(kind) if kind != "other" else None
         i = by_name.get(target.lower()) if target else by_name.get(name.lower())
