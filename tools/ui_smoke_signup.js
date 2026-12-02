@@ -100,8 +100,6 @@ const { chromium, devices } = require('playwright');
   await a.reload(); await a.waitForSelector('#app:not([hidden])'); await a.goto(base + '/#admin'); await a.reload(); await a.waitForSelector('#adm_cards .admcard'); await a.click('#admsub [data-a="users"]'); await a.waitForSelector('#usr_pending [data-rj]');
   await a.click('#usr_pending [data-ap]'); await a.waitForSelector('#usrdlg[open]');
   ok('the approve dialog shows the college the person named, and says no college of the system matches', /วิทยาลัยเทคนิคร้อยเอ็ด/.test(await a.textContent('#usr_aff')) && /ยังไม่มีวิทยาลัยในระบบที่ชื่อตรงกัน/.test(await a.textContent('#usr_aff')));
-  await a.click('#usr_save'); await a.waitForTimeout(500);
-  ok('approving with no college chosen is refused with a reason', /อย่างน้อย 1 แห่ง/.test(await a.textContent('#usr_err')) && await a.evaluate(() => document.querySelector('#usrdlg').open));
   await a.click('#usr_cancel');
   // a college of that name that is made after the request was sent is ticked for the person when the administrator opens the request
   await a.evaluate(async () => { const files = ['teacher', 'room', 'student_group', 'subject', 'teach', 'register', 'timeslot']; await fetch('/api/auto/sample/small?start=false', { headers: { 'X-College-New': encodeURIComponent('วิทยาลัยเทคนิคร้อยเอ็ด') } }); });
@@ -111,6 +109,16 @@ const { chromium, devices } = require('playwright');
   await a.click('#usr_cancel');
   await a.click('#usr_pending [data-rj]'); await a.waitForTimeout(1200);
   ok('refused: it leaves the waiting list and is marked', (await a.isHidden('#usr_pending_box')) && /ไม่อนุมัติ/.test(await a.textContent('#usr_list')));
+  // approving with no college chosen is allowed: the person signs in and sees nothing until the administrator adds a college later
+  await r.evaluate(async () => { await fetch('/api/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'noaccess.s', display_name: 'ไม่มีสิทธิ์ ก่อน', ref_id: '6409999', role: 'student', affiliation: 'วิทยาลัยที่ไม่มีในระบบ', password: 'longenough1' }) }); });
+  await a.reload(); await a.waitForSelector('#app:not([hidden])'); await a.goto(base + '/#admin'); await a.reload(); await a.waitForSelector('#adm_cards .admcard'); await a.click('#admsub [data-a="users"]'); await a.waitForSelector('#usr_pending [data-ap]');
+  await a.click('#usr_pending [data-ap]'); await a.waitForSelector('#usrdlg[open]'); await a.click('#usr_save'); await a.waitForTimeout(1200);
+  ok('approved with no college chosen: it works and the list says nothing is open yet', !(await a.evaluate(() => document.querySelector('#usrdlg').open)) && /noaccess\.s/.test(await a.textContent('#usr_list')) && /ยังไม่ได้เลือกวิทยาลัย/.test(await a.textContent('#usr_list')));
+  const na = await page(); await tryLogin(na, 'noaccess.s', 'longenough1'); await na.waitForSelector('#app:not([hidden])');
+  ok('that person signs in and sees no college', await na.evaluate(async () => (await (await fetch('/api/colleges')).json()).colleges.length) === 0);
+  await a.fill('#usr_q', 'noaccess'); await a.waitForTimeout(300); await a.click('#usr_list [data-e]'); await a.waitForSelector('#usrdlg[open]'); await a.selectOption('#usr_scope', 'all'); await a.click('#usr_save'); await a.waitForTimeout(1200);
+  ok('the administrator adds access later: all colleges', await na.evaluate(async () => (await (await fetch('/api/colleges')).json()).colleges.length) >= 1);
+  await a.fill('#usr_q', '');
   await tryLogin(r, 'somying.t', 'longenough1');
   ok('a refused person is told so', /ไม่ได้รับการอนุมัติ/.test(await r.textContent('#lerr')));
 

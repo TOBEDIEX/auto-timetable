@@ -1522,12 +1522,11 @@ $("#usr_save").addEventListener("click", async () => {
   const body = { display_name: $("#usr_disp").value, role, scope: role === "admin" ? "all" : $("#usr_scope").value, colleges: $$("#usr_colleges input:checked").map((x) => +x.value) };
   body.username = $("#usr_name").value; body.ref_id = $("#usr_refin").value;
   if (!id) body.password = $("#usr_pw").value;
-  if ($("#usr_save").dataset.approve && body.scope === "some" && !body.colleges.length) { $("#usr_err").textContent = "เลือกวิทยาลัยที่ผู้ใช้เปิดได้อย่างน้อย 1 แห่ง หรือเลือก “ทุกวิทยาลัย” ไม่เช่นนั้นผู้ใช้จะไม่เห็นตารางใดเลย"; $("#usr_err").hidden = false; return; }
   $("#usr_save").disabled = true;
   try {
     const appr = !!$("#usr_save").dataset.approve;
     const r = await api(appr ? `/api/admin/users/${id}/approve` : id ? `/api/admin/users/${id}` : "/api/admin/users", { method: id && !appr ? "PUT" : "POST", json: body });
-    $("#usrdlg").close(); toast(appr ? "อนุมัติแล้ว ผู้สมัครเข้าระบบได้ทันที" : id ? "บันทึกแล้ว" : "สร้างบัญชีแล้ว", 3500);
+    $("#usrdlg").close(); toast(appr ? (role !== "admin" && body.scope === "some" && !body.colleges.length ? "อนุมัติแล้ว ผู้ใช้เข้าระบบได้ แต่จะยังไม่เห็นวิทยาลัยใดจนกว่าจะเพิ่มสิทธิ์ (ผู้ดูแลแก้ไขได้ทีหลังที่ปุ่ม แก้ไข)" : "อนุมัติแล้ว ผู้สมัครเข้าระบบได้ทันที") : id ? "บันทึกแล้ว" : "สร้างบัญชีแล้ว", 3500);
     if (r.temp_password) showTemp(r.user.username, r.temp_password);
     admLoadUsers();
   } catch (e) { $("#usr_err").textContent = e.message; $("#usr_err").hidden = false; } finally { $("#usr_save").disabled = false; }
