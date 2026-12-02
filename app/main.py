@@ -1548,6 +1548,17 @@ async def timetable(view: str = "group", id: str = "", _: dict = Depends(user)):
     return views.grid(S.problem, r.placements, view, id)
 
 
+@app.get("/api/dashboard")
+async def dashboard(view: str = "group", id: str = "", day: int = -1, _: dict = Depends(user)):
+    """One teacher's or one group's week in numbers (the home page of a teacher / student, and the panel above the timetable)."""
+    r = _need_run()
+    if view not in ("group", "teacher"):
+        raise HTTPException(400, "ภาพรวมมีเฉพาะกลุ่มเรียนและครู")
+    if id not in {e["id"] for e in views.entities(S.problem, view)}:
+        raise HTTPException(404, "ไม่พบรายการนี้")
+    return views.dashboard(S.problem, r.placements, view, id, day)
+
+
 @app.get("/api/search")
 async def search(q: str = "", _: dict = Depends(user)):
     r = _need_run()

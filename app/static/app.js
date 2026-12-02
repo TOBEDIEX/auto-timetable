@@ -754,6 +754,39 @@ $$("#subnav button").forEach((b) => b.addEventListener("click", () => {
   paintMenu();
 }));
 
+/* ---------- the week of one teacher / one group in numbers (home page of a teacher / student, and above the timetable) ---------- */
+const todayIdx = () => (new Date().getDay() + 6) % 7;   // the data's day 0 is Monday
+function dashTile(ic, n, label, sub) { return `<div class="hstat"><svg aria-hidden="true"><use href="#i-${ic}"/></svg><b>${esc(String(n))}</b><span>${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ""}</span></div>`; }
+function renderDash(el, d) {
+  const t = d.view === "teacher", lim = d.limits || {};
+  const capNote = t && lim.max_per_week ? `ไม่เกิน ${lim.max_per_week} ต่อสัปดาห์` : t && lim.min_per_week ? `อย่างน้อย ${lim.min_per_week} ต่อสัปดาห์` : "";
+  const tiles = [
+    dashTile("grid", d.periods_week, t ? "คาบสอนต่อสัปดาห์" : "คาบเรียนต่อสัปดาห์", d.demand > d.periods_week ? `ตามหลักสูตร ${d.demand} (ยังวางไม่ครบ)` : capNote),
+    dashTile("clock", d.days_used, t ? "วันที่สอน" : "วันที่เรียน", d.busiest ? `หนักสุดวัน${d.busiest}` : ""),
+    dashTile(t ? "college" : "user", t ? d.groups : d.teachers, t ? "กลุ่มที่สอน" : "ครูผู้สอน"),
+    dashTile("door", d.rooms_used, "ห้องที่ใช้"),
+    dashTile("book", d.subjects.length, t ? "วิชาที่สอน" : "วิชาที่เรียน"),
+    dashTile("clock", d.idle, "คาบว่างระหว่างวัน", d.first ? `เวลา ${d.first}–${d.last}` : ""),
+  ].join("");
+  const max = Math.max(1, ...d.per_day);
+  const bars = d.days.map((n, i) => `<div class="dbar${i === todayIdx() ? " now" : ""}"><span class="dn">${d.per_day[i]}</span><i style="height:${Math.round(d.per_day[i] / max * 100)}%"></i><span class="dd">${esc(n.replace(/^วัน/, ""))}</span></div>`).join("");
+  const today = d.today_name ? (d.today.length ? `<ul class="dtoday">${d.today.map((c) => `<li><b>${esc(c.time)}</b><span>${esc(c.code)} ${esc(c.subject)}</span><small>${esc(c.other)} · ${esc(c.room)}</small></li>`).join("")}</ul>` : `<p class="muted">วัน${esc(d.today_name.replace(/^วัน/, ""))}นี้ไม่มีคาบ</p>`) : '<p class="muted">วันนี้ไม่ใช่วันเรียน</p>';
+  const adv = !t && d.advisors && d.advisors.length ? `<p class="muted">ครูที่ปรึกษา: ${esc(d.advisors.join(", "))}${d.size ? ` · นักเรียน ${d.size} คน` : ""}</p>` : "";
+  el.innerHTML = `${adv}<div class="hstats">${tiles}</div>
+    <div class="dtwo"><div><h4>คาบต่อวัน</h4><div class="dbars" role="img" aria-label="จำนวนคาบแต่ละวัน: ${esc(d.days.map((n, i) => n + " " + d.per_day[i]).join(", "))}">${bars}</div></div>
+    <div><h4>วันนี้ (${esc(d.today_name || "–")})</h4>${today}</div></div>
+    <details class="dsubj"><summary>${t ? "วิชาที่สอน" : "วิชาที่เรียน"} ${d.subjects.length} วิชา</summary><div class="tablewrap"><table><tr><th>รหัส</th><th>วิชา</th><th>${t ? "กลุ่ม" : "ครู"}</th><th>คาบ</th><th>ห้อง</th></tr>${d.subjects.map((x) => `<tr><td class="mono">${esc(x.code)}</td><td>${esc(x.subject)}</td><td>${esc(x.other)}</td><td class="mono">${x.placed}${x.placed < x.periods ? "/" + x.periods : ""}</td><td>${esc(x.rooms.join(", "))}</td></tr>`).join("")}</table></div></details>`;
+}
+async function loadDash(el, view, id) {   // false when there is nothing to show (no timetable yet, a room, ...)
+  if (!id || (view !== "teacher" && view !== "group")) return false;
+  try { renderDash(el, await api(`/api/dashboard?view=${view}&id=${encodeURIComponent(id)}&day=${todayIdx()}`)); return true; } catch { return false; }
+}
+async function paintDashBox() {
+  const box = $("#dashbox"), name = ($("#ent").selectedOptions[0] || {}).textContent || "";
+  box.hidden = !(await loadDash($("#dash"), view, entId));
+  $("#dash_h").textContent = `ภาพรวม${view === "teacher" ? "ครู" : "กลุ่มเรียน"} ${name}`;
+}
+$("#dash_toggle").addEventListener("click", () => { const b = $("#dash"), open = b.hidden; b.hidden = !open; $("#dash_toggle").textContent = open ? "ซ่อน" : "แสดง"; $("#dash_toggle").setAttribute("aria-expanded", String(open)); });
 let whoApplied = "";
 function applyWhoView() {   // a teacher / student who picked a name opens that person's own timetable first
   if (!who) return;
@@ -774,6 +807,7 @@ async function loadGrid() {
     ? (who.kind === "teacher" ? `ตารางของครู ${who.name}` : who.kind === "student" ? `ตารางของ ${who.name} (กลุ่ม ${name})` : `ตารางของกลุ่ม ${name}`)
     : `ตารางสอน${{ group: "กลุ่มเรียน", teacher: "ครู", room: "ห้อง" }[view]} ${name}`;
   renderGrid(g, $("#grid"), view, false);  // the system schedules by itself: no hand editing
+  paintDashBox();
   $("#xpdf").href = `/api/export/pdf?view=${view}&id=${encodeURIComponent(entId)}`;
   $("#xpdfall").href = `/api/export/pdf?view=${view}`;
   $("#xxlsx").href = `/api/export/xlsx?style=form&view=${view}&id=${encodeURIComponent(entId)}`;
@@ -1246,13 +1280,14 @@ let pickAll = [], pickSel = null;
 const personText = (p) => (p.kind === "group" ? "กลุ่ม " : "") + p.name;
 async function paintPick(admin) {
   const pk = $("#hpick"), me_ = $("#hme");
-  pk.hidden = true; me_.hidden = true;
+  pk.hidden = true; me_.hidden = true; $("#hdash").hidden = true;
   if (admin || !collegeId()) return;
   if (who) {
     me_.hidden = false; $("#hm_av").textContent = who.name.slice(0, 1).toUpperCase();
     $("#hm_kind").textContent = who.kind === "teacher" ? "คุณคือครู" : "คุณคือนักเรียน"; $("#hm_name").textContent = who.name;
     $("#hm_sub").textContent = who.kind === "student" ? "กลุ่ม " + (who.note || "") : who.kind === "group" ? "" : who.note || "";
     $("#hm_tt").textContent = who.kind === "teacher" ? "ดูตารางสอนของฉัน" : "ดูตารางเรียนของฉัน";
+    $("#hdash").hidden = !(await loadDash($("#hd_body"), who.kind === "teacher" ? "teacher" : "group", who.kind === "teacher" ? who.id : who.group_id || who.id));
     return;
   }
   let r; try { r = await api("/api/people"); } catch { return; }

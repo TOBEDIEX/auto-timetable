@@ -29,6 +29,11 @@ def _college():
     r = a.post("/api/auto/import", files=files, data={"start": "true"}, headers={"X-College-New": quote("วิทยาลัยเลือกชื่อ")})
     assert r.status_code == 200, r.text
     _H["X-College"] = r.headers["x-college"]
+    import time
+    for _ in range(120):   # the first timetable is made in the background
+        if a.get("/api/status", headers=_H).json().get("has_schedule"):
+            break
+        time.sleep(0.5)
     return dict(_H)
 
 
@@ -65,3 +70,20 @@ def test_student_picks_and_admin_does_not():
     assert a.get("/api/people", headers=h).status_code == 403
     assert a.post("/api/identity", json={"id": "x"}, headers=h).status_code == 403
     assert a.get("/api/identity", headers=h).json()["applies"] is False
+
+
+def test_dashboard_numbers_match_the_timetable():
+    h = _college()
+    t = _login("teacher", "teacher1234")
+    ppl = t.get("/api/people", headers=h).json()["items"]
+    for who in ppl[:3]:
+        d = t.get("/api/dashboard", params={"view": "teacher", "id": who["id"], "day": 1}, headers=h).json()
+        grid = t.get("/api/timetable", params={"view": "teacher", "id": who["id"]}, headers=h).json()
+        cells = sum(c["length"] for row in grid["cells"] for c in row if c)
+        assert d["periods_week"] == cells == sum(d["per_day"])
+        assert d["days_used"] == sum(1 for n in d["per_day"] if n) and d["demand"] >= d["periods_week"]
+        assert all(x["subject"] for x in d["subjects"]) and d["groups"] >= 1
+    g = t.get("/api/dashboard", params={"view": "group", "id": t.get("/api/entities?view=group", headers=h).json()[0]["id"]}, headers=h).json()
+    assert g["teachers"] >= 1 and g["periods_week"] > 0 and g["today"] == []
+    assert t.get("/api/dashboard", params={"view": "room", "id": "x"}, headers=h).status_code == 400
+    assert t.get("/api/dashboard", params={"view": "teacher", "id": "nope"}, headers=h).status_code == 404

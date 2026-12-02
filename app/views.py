@@ -206,3 +206,64 @@ def to_pdf(prob, placements, view: str = "group", ent_id: str | None = None) -> 
         story.append(Paragraph("ไม่พบข้อมูล", h))
     doc.build(story)
     return buf.getvalue()
+
+
+def dashboard(prob: Problem, placements: list, view: str, ent_id: str, today: int = -1) -> dict:
+    """The numbers behind one teacher's or one group's week: periods per day, the idle gaps, who / where / how many periods per subject, today's classes.
+    Only what the timetable and the data say; nothing is estimated."""
+    cfg = prob.config
+    mine = [pl for pl in placements if _entity_of(prob, pl, view) == ent_id]
+    per_day = [0] * cfg.days
+    occupied = [set() for _ in range(cfg.days)]
+    for pl in mine:
+        for d, p in pl.slots():
+            if d < cfg.days:
+                per_day[d] += 1
+                occupied[d].add(p)
+    idle = 0
+    first = last = None
+    for d in range(cfg.days):
+        if not occupied[d]:
+            continue
+        lo, hi = min(occupied[d]), max(occupied[d])
+        idle += sum(1 for p in range(lo, hi + 1) if p not in occupied[d] and not cfg.is_break(p))
+        first = lo if first is None else min(first, lo)
+        last = hi if last is None else max(last, hi)
+    by_course: dict = {}
+    for pl in mine:
+        by_course.setdefault(pl.course_id, []).append(pl)
+    subjects = []
+    for c in prob.courses.values():
+        if (view == "teacher" and c.teacher_id != ent_id) or (view == "group" and c.group_id != ent_id):
+            continue
+        pls = by_course.get(c.id, [])
+        rooms = sorted({prob.rooms[x.room_id].name for x in pls if x.room_id in prob.rooms})
+        subjects.append({"code": c.code or c.id, "subject": c.subject, "periods": c.periods, "placed": sum(x.length for x in pls),
+                         "other": prob.teachers[c.teacher_id].name if view == "group" and c.teacher_id in prob.teachers
+                         else (prob.groups[c.group_id].name if c.group_id in prob.groups else ""), "rooms": rooms})
+    classes_today = []
+    if 0 <= today < cfg.days:
+        for pl in sorted((x for x in mine if x.day == today), key=lambda x: x.start):
+            c = prob.courses[pl.course_id]
+            classes_today.append({"code": c.code or c.id, "subject": c.subject, "time": f"{cfg.time_of(pl.start)}-{cfg.time_of(pl.start + pl.length)}", "periods": pl.length,
+                                  "room": prob.rooms[pl.room_id].name if pl.room_id in prob.rooms else "",
+                                  "other": prob.teachers[c.teacher_id].name if view == "group" else prob.groups[c.group_id].name})
+    out = {"view": view, "id": ent_id, "days": [DAY_NAMES[d] for d in range(cfg.days)], "per_day": per_day, "periods_week": sum(per_day),
+           "demand": sum(s["periods"] for s in subjects), "days_used": sum(1 for n in per_day if n), "idle": idle,
+           "first": cfg.time_of(first) if first is not None else "", "last": cfg.time_of(last + 1) if last is not None else "",
+           "subjects": subjects, "today": classes_today, "today_name": DAY_NAMES[today] if 0 <= today < cfg.days else "",
+           "busiest": DAY_NAMES[per_day.index(max(per_day))] if any(per_day) else ""}
+    if view == "teacher":
+        t = prob.teachers.get(ent_id)
+        out["groups"] = len({c.group_id for c in prob.courses.values() if c.teacher_id == ent_id})
+        out["rooms_used"] = len({pl.room_id for pl in mine})
+        if t:
+            out["limits"] = {"max_per_week": t.max_per_week, "min_per_week": t.min_per_week, "max_per_day": t.max_per_day}
+    else:
+        g = prob.groups.get(ent_id)
+        out["teachers"] = len({c.teacher_id for c in prob.courses.values() if c.group_id == ent_id})
+        out["rooms_used"] = len({pl.room_id for pl in mine})
+        if g:
+            out["size"] = g.size
+            out["advisors"] = [prob.teachers[a].name for a in g.advisors if a in prob.teachers] or ([g.advisor_text] if g.advisor_text else [])
+    return out
