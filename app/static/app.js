@@ -97,13 +97,55 @@ async function showLogin() {
   dl.hidden = !rows.length;
   try { const si = await api("/api/signup/info"); sgInfo = si; $("#signuplink").hidden = !si.open; } catch { $("#signuplink").hidden = true; }
 }
-let sgInfo = { open: false, colleges: [] };
+let sgInfo = { open: false };
+/* the college a person belongs to: type to search the national list of vocational colleges; a name that is not in it can still be typed */
+let THC = null;
+const flatTh = (s) => String(s || "").toLowerCase().replace(/\s+/g, "");
+async function loadThColleges() {
+  if (THC) return THC;
+  try { const d = await (await fetch("/static/colleges_th.json")).json(); THC = d.items.map(([name, province, kind, district]) => ({ name, province, kind, district, fname: flatTh(name), fall: flatTh(name + province + district) })); }
+  catch { THC = []; }
+  return THC;
+}
+function thMatches(q) {
+  const k = flatTh(q); if (!k || !THC) return [];
+  const hit = [];
+  for (const c of THC) { if (!c.fall.includes(k)) continue; hit.push([c.fname.startsWith(k) ? 0 : c.fname.includes(k) ? 1 : 2, c]); }
+  return hit.sort((a, b) => a[0] - b[0] || a[1].name.localeCompare(b[1].name, "th")).map((x) => x[1]);
+}
+let affItems = [], affActive = -1;
+function affClose() { $("#sg_afflist").hidden = true; $("#sg_aff").setAttribute("aria-expanded", "false"); $("#sg_aff").removeAttribute("aria-activedescendant"); affActive = -1; }
+function affPaint() {
+  const box = $("#sg_afflist"), q = $("#sg_aff").value.trim(); if (!q) return affClose();
+  const all = thMatches(q); affItems = all.slice(0, 40);
+  box.innerHTML = affItems.length
+    ? affItems.map((c, i) => `<li role="option" id="aff${i}" data-i="${i}"><span>${esc(c.name)}</span><small>${esc([c.province, c.kind === "เอกชน" ? "เอกชน" : ""].filter(Boolean).join(" · "))}</small></li>`).join("") + (all.length > 40 ? `<li class="more" aria-disabled="true">พบ ${all.length} แห่ง แสดง 40 แห่งแรก พิมพ์เพิ่มเพื่อกรอง</li>` : "")
+    : '<li class="none" aria-disabled="true">ไม่พบในรายชื่อ ใช้ชื่อที่พิมพ์ไว้ได้เลย</li>';
+  box.hidden = false; $("#sg_aff").setAttribute("aria-expanded", "true"); affActive = -1;
+}
+function affSelect(i) { const c = affItems[i]; if (!c) return; $("#sg_aff").value = c.name; affClose(); }
+function affMove(d) {
+  if ($("#sg_afflist").hidden) affPaint(); if (!affItems.length) return;
+  affActive = (affActive + d + affItems.length) % affItems.length;
+  $$("#sg_afflist li[role=option]").forEach((li, i) => li.setAttribute("aria-selected", i === affActive ? "true" : "false"));
+  const li = $("#aff" + affActive); $("#sg_aff").setAttribute("aria-activedescendant", "aff" + affActive); if (li) li.scrollIntoView({ block: "nearest" });
+}
+$("#sg_aff").addEventListener("input", affPaint);
+$("#sg_aff").addEventListener("focus", () => { if ($("#sg_aff").value.trim()) affPaint(); });
+$("#sg_aff").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") { e.preventDefault(); affMove(1); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); affMove(-1); }
+  else if (e.key === "Enter" && affActive >= 0 && !$("#sg_afflist").hidden) { e.preventDefault(); affSelect(affActive); }
+  else if (e.key === "Escape" && !$("#sg_afflist").hidden) { e.preventDefault(); e.stopPropagation(); affClose(); }
+});
+$("#sg_afflist").addEventListener("mousedown", (e) => { const li = e.target.closest("li[data-i]"); if (li) { e.preventDefault(); affSelect(+li.dataset.i); } });
+$("#sg_aff").addEventListener("blur", () => setTimeout(affClose, 120));
 function sgRoleSync() { const st = $("#sg_role").value === "student"; $("#sg_reflabel").textContent = st ? "รหัสนักศึกษา" : "เลขประจำตัวครู (ถ้ามี)"; }
 $("#sg_role").addEventListener("change", sgRoleSync);
 $("#signupbtn").addEventListener("click", () => {
   ["#sg_disp", "#sg_ref", "#sg_name", "#sg_pw", "#sg_pw2"].forEach((x) => ($(x).value = ""));
   $("#sg_role").value = "student"; sgRoleSync();
-  $("#sg_college").innerHTML = sgInfo.colleges.length ? sgInfo.colleges.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("") : '<option value="">ยังไม่มีวิทยาลัยในระบบ</option>';
+  $("#sg_aff").value = ""; affClose(); loadThColleges();
   $("#sg_err").hidden = true; $("#sg_done").hidden = true; $("#sg_fields").hidden = false; $("#sg_save").hidden = false; $("#sg_cancel").textContent = "ปิด";
   $("#sgdlg").showModal(); $("#sg_disp").focus();
 });
@@ -114,7 +156,7 @@ $("#sg_save").addEventListener("click", async () => {
   if ($("#sg_pw").value !== $("#sg_pw2").value) return fail("รหัสผ่านที่พิมพ์สองครั้งไม่ตรงกัน");
   $("#sg_save").disabled = true;
   try {
-    const r = await api("/api/signup", { json: { role: $("#sg_role").value, display_name: $("#sg_disp").value, ref_id: $("#sg_ref").value, college: $("#sg_college").value, username: $("#sg_name").value, password: $("#sg_pw").value } });
+    const r = await api("/api/signup", { json: { role: $("#sg_role").value, display_name: $("#sg_disp").value, ref_id: $("#sg_ref").value, affiliation: $("#sg_aff").value, username: $("#sg_name").value, password: $("#sg_pw").value } });
     $("#sg_fields").hidden = true; $("#sg_save").hidden = true; $("#sg_done").textContent = r.message + " (ชื่อผู้ใช้ของคุณคือ " + r.username + ")"; $("#sg_done").hidden = false; $("#sg_cancel").textContent = "ตกลง";
   } catch (e) { fail(e.message); } finally { $("#sg_save").disabled = false; }
 });
@@ -1428,8 +1470,8 @@ function usrRender() {
   const waiting = d.users.filter((u) => u.status === "pending");
   paintPending(waiting.length);
   $("#usr_pending_box").hidden = !waiting.length;
-  $("#usr_pending").innerHTML = waiting.length ? `<table class="usrtab"><thead><tr><th>ชื่อ-นามสกุล</th><th>รหัสประจำตัว</th><th>สมัครเป็น</th><th>วิทยาลัยที่เลือก</th><th>สมัครเมื่อ</th><th></th></tr></thead><tbody>${waiting.map((u) =>
-    `<tr data-id="${u.id}"><td><b>${esc(u.display_name)}</b><small>ชื่อผู้ใช้ ${esc(u.username)}</small></td><td>${esc(u.ref_id) || '<span class="muted">–</span>'}</td><td>${esc(u.role_th)}</td><td>${cols(u)}</td><td>${admFmtTime(u.requested)}</td>
+  $("#usr_pending").innerHTML = waiting.length ? `<table class="usrtab"><thead><tr><th>ชื่อ-นามสกุล</th><th>รหัสประจำตัว</th><th>สมัครเป็น</th><th>สังกัดที่แจ้ง</th><th>สมัครเมื่อ</th><th></th></tr></thead><tbody>${waiting.map((u) =>
+    `<tr data-id="${u.id}"><td><b>${esc(u.display_name)}</b><small>ชื่อผู้ใช้ ${esc(u.username)}</small></td><td>${esc(u.ref_id) || '<span class="muted">–</span>'}</td><td>${esc(u.role_th)}</td><td>${esc(u.affiliation) || '<span class="muted">–</span>'}${u.colleges.length ? `<small>ตรงกับในระบบ: ${u.colleges.map((i) => esc(names[i] || "#" + i)).join(", ")}</small>` : ""}</td><td>${admFmtTime(u.requested)}</td>
      <td><div class="acts"><button class="btn primary" type="button" data-ap="${u.id}">อนุมัติ</button><button class="btn" type="button" data-rj="${u.id}">ปฏิเสธ</button></div></td></tr>`).join("")}</tbody></table>` : "";
   const q = $("#usr_q").value.trim().toLowerCase(), st = $("#usr_status").value;
   const rows = d.users.filter((u) => u.status !== "pending").filter((u) => !st || (st === "active" ? u.status === "active" && u.active : st === "off" ? u.status === "active" && !u.active : u.status === "rejected"))
@@ -1438,7 +1480,7 @@ function usrRender() {
   $("#usr_list").innerHTML = rows.length
     ? `<table class="usrtab"><thead><tr><th>ผู้ใช้</th><th>บทบาท</th><th>วิทยาลัยที่เปิดได้</th><th>สถานะ</th><th>เข้าล่าสุด</th><th></th></tr></thead><tbody>${rows.map((u) => {
         const self = u.id === d.me, [stx, stc] = usrStatusLabel(u);
-        return `<tr class="${u.active ? "" : "off"}" data-id="${u.id}"><td><b>${esc(u.username)}</b>${u.display_name ? `<small>${esc(u.display_name)}${u.ref_id ? " · " + esc(u.ref_id) : ""}</small>` : ""}${self ? '<small>(บัญชีของคุณ)</small>' : ""}</td>
+        return `<tr class="${u.active ? "" : "off"}" data-id="${u.id}"><td><b>${esc(u.username)}</b>${u.display_name ? `<small>${esc(u.display_name)}${u.ref_id ? " · " + esc(u.ref_id) : ""}</small>` : ""}${u.affiliation ? `<small>${esc(u.affiliation)}</small>` : ""}${self ? '<small>(บัญชีของคุณ)</small>' : ""}</td>
           <td>${esc(u.role_th)}</td><td>${cols(u)}</td><td><span class="pill ${stc}">${stx}</span>${u.must_change ? '<small>ต้องตั้งรหัสใหม่ตอนเข้าครั้งหน้า</small>' : ""}</td>
           <td>${u.last_login ? admFmtTime(u.last_login) : "<span class='muted'>ยังไม่เคย</span>"}</td>
           <td><div class="acts"><button class="btn" type="button" data-e="${u.id}">แก้ไข</button><button class="btn" type="button" data-r="${u.id}">รีเซ็ตรหัส</button>
@@ -1469,6 +1511,8 @@ function openUserDlg(u, approve) {
   const have = new Set(u ? u.colleges : []);
   $("#usr_colleges").innerHTML = usrData.colleges.length ? usrData.colleges.map((c) => `<label><input type="checkbox" value="${c.id}" ${have.has(c.id) ? "checked" : ""}> ${esc(c.name)}</label>`).join("") : '<span class="muted">ยังไม่มีวิทยาลัยในระบบ</span>';
   $("#usr_err").hidden = true; $("#usr_save").dataset.id = u ? u.id : ""; $("#usr_save").dataset.approve = approve ? "1" : ""; $("#usr_save").textContent = approve ? "อนุมัติ" : "บันทึก";
+  const an = $("#usr_aff"); an.hidden = !(u && u.affiliation);
+  if (u && u.affiliation) an.textContent = `สังกัดที่ผู้ใช้แจ้งไว้: ${u.affiliation}` + (approve && !u.colleges.length ? " · ยังไม่มีวิทยาลัยในระบบที่ชื่อตรงกัน เลือกวิทยาลัยที่ผู้ใช้เปิดได้ด้านล่าง" : "");
   usrScopeSync(); $("#usrdlg").showModal(); (u ? $("#usr_disp") : $("#usr_name")).focus();
 }
 $("#usr_cancel").addEventListener("click", () => $("#usrdlg").close());
@@ -1477,6 +1521,7 @@ $("#usr_save").addEventListener("click", async () => {
   const body = { display_name: $("#usr_disp").value, role, scope: role === "admin" ? "all" : $("#usr_scope").value, colleges: $$("#usr_colleges input:checked").map((x) => +x.value) };
   body.username = $("#usr_name").value; body.ref_id = $("#usr_refin").value;
   if (!id) body.password = $("#usr_pw").value;
+  if ($("#usr_save").dataset.approve && body.scope === "some" && !body.colleges.length) { $("#usr_err").textContent = "เลือกวิทยาลัยที่ผู้ใช้เปิดได้อย่างน้อย 1 แห่ง หรือเลือก “ทุกวิทยาลัย” ไม่เช่นนั้นผู้ใช้จะไม่เห็นตารางใดเลย"; $("#usr_err").hidden = false; return; }
   $("#usr_save").disabled = true;
   try {
     const appr = !!$("#usr_save").dataset.approve;

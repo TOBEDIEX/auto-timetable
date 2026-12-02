@@ -54,15 +54,20 @@ def _name(prefix="s"):
     return f"{prefix}{uuid.uuid4().hex[:8]}"
 
 
+_NAMES: dict = {}   # college id -> its name: a sign-up names the college the person belongs to, as text
+
+
 def _college(a, name):
     files = [("files", (n, d, "text/csv")) for n, d in official.sample_files()]
     r = a.post("/api/auto/import", files=files, data={"start": "false"}, headers={"X-College-New": quote(name)})
     assert r.status_code == 200, r.text
-    return int(r.headers["x-college"])
+    cid = int(r.headers["x-college"])
+    _NAMES[cid] = name
+    return cid
 
 
 def _form(cid, **kw):
-    return {"username": _name(), "display_name": "สมศรี ใจดี", "ref_id": "6401234", "role": "student", "college": cid, "password": "longenough1", **kw}
+    return {"username": _name(), "display_name": "สมศรี ใจดี", "ref_id": "6401234", "role": "student", "affiliation": _NAMES.get(cid, "วิทยาลัยเทคนิคร้อยเอ็ด"), "password": "longenough1", **kw}
 
 
 def _pending(a, **kw):
@@ -79,16 +84,44 @@ def test_sign_up_is_closed_until_the_administrator_opens_it():
     a = _admin()
     cid = _college(a, _name("วิทยาลัย-"))
     c = _client()
-    assert c.get("/api/signup/info").json() == {"open": False, "colleges": []}
+    assert c.get("/api/signup/info").json() == {"open": False}
     r = c.post("/api/signup", json=_form(cid))
     assert r.status_code == 403 and "ไม่เปิดรับสมัคร" in r.json()["detail"]
     _open(a)
     info = c.get("/api/signup/info").json()
-    assert info["open"] is True and cid in [x["id"] for x in info["colleges"]]
-    assert set(info["colleges"][0]) == {"id", "name"}             # names only, nothing else about a college
+    assert info == {"open": True}                                       # nothing about the colleges in the system is told to a stranger
 
 
 # ---------------------------------------------------------------- asking
+def test_the_college_is_a_name_and_a_name_that_is_not_in_the_system_waits_for_the_administrator():
+    a = _admin()
+    _open(a)
+    cid = _college(a, _name("วิทยาลัย-"))
+    # a name from the national list, with spaces and letter case differing from the college in the system: linked
+    body, row, _ = _pending(a, college=cid, affiliation=" " + _NAMES[cid].upper().replace("-", " - ") + " ")
+    assert row["affiliation"] == " ".join((" " + _NAMES[cid].upper().replace("-", " - ") + " ").split())
+    # a college that is not in the system: nothing is opened for the person until the administrator chooses
+    body2, row2, _ = _pending(a, affiliation="วิทยาลัยเทคนิคร้อยเอ็ด")
+    assert row2["affiliation"] == "วิทยาลัยเทคนิคร้อยเอ็ด" and row2["scope"] == "some" and row2["colleges"] == []
+    r = a.post(f"/api/admin/users/{row2['id']}/approve", json={"scope": "some", "colleges": [cid]})
+    assert r.status_code == 200 and r.json()["user"]["colleges"] == [cid] and r.json()["user"]["affiliation"] == "วิทยาลัยเทคนิคร้อยเอ็ด"
+    c, r = _login(body2["username"], body2["password"])
+    assert r.status_code == 200
+    assert [x["id"] for x in c.get("/api/colleges").json()["colleges"]] == [cid]
+
+
+def test_the_national_list_of_colleges_is_served_and_searchable_by_name_and_province():
+    import json
+    d = json.loads((__import__("pathlib").Path(__file__).resolve().parent.parent / "app" / "static" / "colleges_th.json").read_text(encoding="utf-8"))
+    items = d["items"]
+    names = [i[0] for i in items]
+    assert len(items) >= 400 and len(set(names)) == len(names)
+    assert all(len(i) == 4 and i[0].strip() for i in items)
+    assert "วิทยาลัยเทคนิคร้อยเอ็ด" in names
+    assert any(i[1] == "ร้อยเอ็ด" and "เทคนิค" in i[0] for i in items)
+    assert _client().get("/static/colleges_th.json").status_code == 200   # the sign-up form loads it before anybody has signed in
+
+
 def test_a_request_waits_and_cannot_sign_in():
     a = _admin()
     _open(a)
@@ -112,7 +145,7 @@ def test_refused_requests():
     assert post(display_name="ก").status_code == 422                   # a real name, so the administrator can look it up
     assert post(ref_id="").status_code == 422                           # a student needs a student number
     assert post(role="teacher", ref_id="").status_code == 200          # a teacher may leave it empty
-    assert post(college=None).status_code == 422 and post(college=999999).status_code == 422
+    assert post(affiliation="").status_code == 422 and post(affiliation="ก").status_code == 422 and post(affiliation="ก" * 121).status_code == 422
     n = _name()
     assert post(username=n).status_code == 200
     assert post(username=n.upper()).status_code == 422                 # the name is taken (any letter case)
