@@ -2,7 +2,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-let me = null, view = "group", entId = "", curJob = null, pollTimer = null, sel = null;
+let me = null, who = null, view = "group", entId = "", curJob = null, pollTimer = null, sel = null;
 
 function toast(msg, ms = 3800) {
   const t = $("#toast"); t.textContent = msg; t.hidden = false;
@@ -177,7 +177,7 @@ function route() {
   const h = location.hash.slice(1);
   const id = h.startsWith("manual") ? "manual" : (PAGES[h] ? h : "overview");   // "#manual-3" = a section of the manual
   if (id === "schedule" && !collegeId()) { location.hash = "#colleges"; return; }   // nothing to show until a college is opened
-  if ((id === "admin" || id === "overview") && !(me && me.role === "admin")) { location.hash = "#colleges"; return; }   // the upload and admin pages belong to the administrator
+  if ((id === "admin" || id === "overview") && !(me && me.role === "admin")) { location.hash = "#home"; return; }   // the upload and admin pages belong to the administrator
   Object.keys(PAGES).forEach((p) => { $("#" + p).hidden = p !== id; });
   $$("#nav a").forEach((a) => (a.dataset.t === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   document.body.dataset.page = id; $("#pagetitle").textContent = PAGES[id]; $("#nav").classList.remove("open"); $("#burger").setAttribute("aria-expanded", "false");
@@ -198,6 +198,21 @@ function adoptCookie() {   // a new tab of the same browser continues with the c
   if (collegeId()) return;
   const m = document.cookie.match(/(?:^|; )tt_college=(\d+)/); if (m) setCollege(m[1]);
 }
+const ROLE_FULL = { admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" };
+const shownName = () => (me.role === "admin" && !me.can_change_password && me.username === "admin" ? "Retc" : who ? who.name : me.username);   // the built-in administrator is shown as the system's name; a teacher / student who picked a name is shown as that person
+function paintWho() {
+  if (!me) return;
+  const n = shownName();
+  $("#whoname").textContent = n; $("#avatar").textContent = n.slice(0, 1).toUpperCase();
+  $("#whorole").textContent = who ? (who.kind === "teacher" ? "ครู" : who.kind === "student" ? "นักเรียน · " + (who.note || "") : "นักเรียน") : ROLE_FULL[me.role] || me.role;
+  $("#whobtn").disabled = !who;
+  const tt = $('#menu a[data-v="timetable"] .ml'); if (tt) tt.textContent = me.role === "admin" ? "ตารางทั้งหมด" : who ? "ตารางของฉัน" : "ตารางสอน";
+}
+async function loadWho() {   // the name this login picked in the college that is open (teacher / student accounts only)
+  who = null;
+  if (me && me.role !== "admin" && collegeId()) { try { const r = await api("/api/identity"); who = r.chosen || null; } catch { /* nothing open */ } }
+  paintWho();
+}
 async function boot() {
   try { me = await api("/api/me"); } catch { return showLogin(); }
   if (me.maintenance) {   // the administrator closed the system for a while: say it on the login page
@@ -205,10 +220,7 @@ async function boot() {
     await showLogin(); const er = $("#lerr"); er.textContent = me.maintenance; er.hidden = false; return;
   }
   $("#login").hidden = true; $("#app").hidden = false;
-  const shown = me.role === "admin" && !me.can_change_password && me.username === "admin" ? "Retc" : me.username;   // the built-in administrator is shown as the system's name
-  $("#whoname").textContent = shown; $("#avatar").textContent = shown.slice(0, 1).toUpperCase();
-  const tt = $('#menu a[data-v="timetable"] .ml'); if (tt) tt.textContent = me.role === "admin" ? "ตารางทั้งหมด" : "ตารางสอน";
-  $("#whorole").textContent = { admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" }[me.role] || me.role;
+  paintWho();
   $$(".admin-only").forEach((e) => { e.hidden = me.role !== "admin"; });
   $("#chgpw").hidden = !me.can_change_password;
   paintPending(me.pending_signups || 0);
@@ -223,6 +235,7 @@ async function boot() {
     w.append(msg, x); w.title = "ยังเป็นค่าเริ่มต้น: " + me.insecure.join(", "); w.hidden = false;
   }
   adoptCookie();
+  await loadWho();
   loadRules(); if (collegeId()) { loadLlm(); loadConditions(); }
   route();
   await landing();
@@ -740,6 +753,14 @@ $$("#subnav button").forEach((b) => b.addEventListener("click", () => {
   paintMenu();
 }));
 
+let whoApplied = "";
+function applyWhoView() {   // a teacher / student who picked a name opens that person's own timetable first
+  if (!who) return;
+  const key = collegeId() + ":" + who.id; if (whoApplied === key) return; whoApplied = key;
+  view = who.kind === "teacher" ? "teacher" : "group"; entId = who.kind === "teacher" ? who.id : who.group_id || who.id;
+  $$("#vm button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.v === view)));
+}
+const isMine = () => !!who && ((who.kind === "teacher" && view === "teacher" && entId === who.id) || (who.kind !== "teacher" && view === "group" && entId === (who.group_id || who.id)));
 async function loadEntities() {
   const list = await api(`/api/entities?view=${view}`);
   $("#ent").innerHTML = list.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("");
@@ -748,7 +769,9 @@ async function loadEntities() {
 async function loadGrid() {
   const g = await api(`/api/timetable?view=${view}&id=${encodeURIComponent(entId)}`);
   const name = ($("#ent").selectedOptions[0] || {}).textContent || "";
-  $("#gridhead").textContent = `ตารางสอน${{ group: "กลุ่มเรียน", teacher: "ครู", room: "ห้อง" }[view]} ${name}`;
+  $("#gridhead").textContent = isMine()
+    ? (who.kind === "teacher" ? `ตารางของครู ${who.name}` : who.kind === "student" ? `ตารางของ ${who.name} (กลุ่ม ${name})` : `ตารางของกลุ่ม ${name}`)
+    : `ตารางสอน${{ group: "กลุ่มเรียน", teacher: "ครู", room: "ห้อง" }[view]} ${name}`;
   renderGrid(g, $("#grid"), view, false);  // the system schedules by itself: no hand editing
   $("#xpdf").href = `/api/export/pdf?view=${view}&id=${encodeURIComponent(entId)}`;
   $("#xpdfall").href = `/api/export/pdf?view=${view}`;
@@ -805,6 +828,7 @@ async function loadScheduleInner() {
     m.teachers.slice(0, 200).map((t) => `<tr><td>${esc(t.name)}</td><td class="mono">${t.periods}</td><td class="mono">${t.days}</td><td class="mono">${t.avg_per_day}</td></tr>`).join("") + "</table>";
   renderCompare(rep.comparison);
   renderTests(rep); renderRubric(rep.rubric);
+  await loadWho(); applyWhoView();
   await loadEntities(); await loadGrid(); doSearch();
   if (wasSetup) goTab("grid");
   setStepper($("#exportmenu").open ? 6 : 5);   // looking at a finished timetable
@@ -1167,7 +1191,7 @@ async function openView(v) {
 $("#menu").addEventListener("click", (e) => { const a = e.target.closest("a[data-v]"); if (!a) return; e.preventDefault(); openView(a.dataset.v); });
 async function landing() {   // the page to open when the address names none: the home page of the college that was opened last
   const hash = location.hash.slice(1);
-  if (hash && !(hash === "colleges" && !collegeId())) return;   // an address that names a page; only "#colleges" with nothing open is still undecided
+  if (hash && !((hash === "colleges" || hash === "home") && !collegeId())) return;   // an address that names a page; only "#colleges" / "#home" with nothing open is still undecided
   const admin = me && me.role === "admin";
   if (!collegeId()) {   // nothing open in this browser yet: the college opened last, else the one changed last; none at all: the upload page for the administrator
     let l = []; try { l = (await api("/api/colleges")).colleges; } catch { return; }
@@ -1187,11 +1211,12 @@ function collegeStatusPill(c) {
 async function loadHome() {
   await loadOverview();   // fills COLL, the menu card and lastOverview
   const admin = me && me.role === "admin", bound = Number(collegeId()), cur = COLL.find((c) => c.id === bound), o = lastOverview;
-  const shown = me.role === "admin" && !me.can_change_password && me.username === "admin" ? "Retc" : me.username;
-  $("#home_sub").textContent = `สวัสดี ${shown} · ${{ admin: "ผู้ดูแลระบบ", teacher: "ครู", student: "นักเรียน" }[me.role] || me.role}`;
+  await loadWho(); await syncStepLocks();   // the menu entries are open or shut by what the college has
+  $("#home_sub").textContent = `สวัสดี ${shownName()} · ${ROLE_FULL[me.role] || me.role}`;
+  await paintPick(admin);
   const empty = $("#home_empty"); empty.hidden = !!COLL.length;
   empty.innerHTML = COLL.length ? "" : admin ? 'ยังไม่มีวิทยาลัยในระบบ เริ่มที่ <a href="#overview">นำเข้าข้อมูล</a>' : "ยังไม่มีวิทยาลัยที่คุณเปิดดูได้ ติดต่อผู้ดูแลระบบเพื่อขอสิทธิ์";
-  const box = $("#hcollege"); box.hidden = !cur;
+  const box = $("#hcollege"); box.hidden = !cur || (!admin && !who && !$("#hpick").hidden);   // a teacher / student sees the numbers after choosing a name
   if (cur) {
     const s = o.loaded ? o.summary : cur.summary || {}, has = o.loaded ? o.has_schedule : (cur.summary || {}).has_schedule;
     $("#hc_av").innerHTML = collegeAvatar(cur.name); $("#hc_name").textContent = cur.name;
@@ -1215,6 +1240,65 @@ async function loadHome() {
   $$("#ho_list [data-hopen]").forEach((b) => b.addEventListener("click", () => openCollege(Number(b.dataset.hopen))));
   $$("#hc_actions [data-hv]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openView(a.dataset.hv); }));
 }
+/* ---------- teacher / student accounts: pick who you are, then everything is about that person ---------- */
+let pickAll = [], pickSel = null;
+const personText = (p) => (p.kind === "group" ? "กลุ่ม " : "") + p.name;
+async function paintPick(admin) {
+  const pk = $("#hpick"), me_ = $("#hme");
+  pk.hidden = true; me_.hidden = true;
+  if (admin || !collegeId()) return;
+  if (who) {
+    me_.hidden = false; $("#hm_av").textContent = who.name.slice(0, 1).toUpperCase();
+    $("#hm_kind").textContent = who.kind === "teacher" ? "คุณคือครู" : "คุณคือนักเรียน"; $("#hm_name").textContent = who.name;
+    $("#hm_sub").textContent = who.kind === "student" ? "กลุ่ม " + (who.note || "") : who.kind === "group" ? "" : who.note || "";
+    $("#hm_tt").textContent = who.kind === "teacher" ? "ดูตารางสอนของฉัน" : "ดูตารางเรียนของฉัน";
+    return;
+  }
+  let r; try { r = await api("/api/people"); } catch { return; }
+  if (!r.items.length) return;
+  pickAll = r.items; pickSel = null; pk.hidden = false; $("#hp_confirm").hidden = true; $("#hp_q").value = "";
+  const t = r.kind === "teacher";
+  $("#hp_h").textContent = t ? "เลือกชื่อครูของคุณ" : r.kind === "student" ? "เลือกชื่อของคุณ" : "เลือกกลุ่มเรียนของคุณ";
+  $("#hp_sub").textContent = "เลือกได้ครั้งเดียวต่อการเข้าสู่ระบบ ถ้าจะเปลี่ยนต้องออกจากระบบแล้วเข้าใหม่";
+  $("#hp_count").textContent = `${r.items.length.toLocaleString()} รายชื่อ`;
+  $("#hp_q").placeholder = t ? "พิมพ์ค้นหาชื่อครู" : "พิมพ์ค้นหาชื่อหรือรหัส";
+  drawPick();
+}
+function drawPick() {
+  const q = $("#hp_q").value.trim().toLowerCase(), LIM = 150;
+  const hit = pickAll.filter((p) => !q || [p.name, p.id, p.note].some((x) => String(x || "").toLowerCase().includes(q)));
+  $("#hp_list").innerHTML = hit.slice(0, LIM).map((p) => `<button class="hpp" type="button" role="listitem" data-id="${esc(p.id)}" aria-pressed="${pickSel && pickSel.id === p.id}"><b>${esc(p.name)}</b>${p.note ? `<small>${esc(p.note)}</small>` : ""}</button>`).join("")
+    + (hit.length > LIM ? `<p class="muted">แสดง ${LIM} จาก ${hit.length.toLocaleString()} รายชื่อ พิมพ์ค้นหาให้แคบลง</p>` : hit.length ? "" : '<p class="muted">ไม่พบชื่อที่ค้นหา</p>');
+}
+$("#hp_q").addEventListener("input", drawPick);
+$("#hp_list").addEventListener("click", (e) => {
+  const b = e.target.closest(".hpp"); if (!b) return;
+  pickSel = pickAll.find((p) => String(p.id) === b.dataset.id); if (!pickSel) return;
+  $$("#hp_list .hpp").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  $("#hp_ctext").textContent = `เข้าใช้งานเป็น ${personText(pickSel)} ใช่ไหม? (เปลี่ยนภายหลังต้องออกจากระบบแล้วเข้าใหม่)`; $("#hp_confirm").hidden = false;
+});
+$("#hp_no").addEventListener("click", () => { pickSel = null; $("#hp_confirm").hidden = true; drawPick(); });
+$("#hp_ok").addEventListener("click", async () => {
+  if (!pickSel) return;
+  try { await api("/api/identity", { json: { id: pickSel.id } }); } catch (e) { toast(e.message, 6000); await loadHome(); return; }
+  whoApplied = ""; await loadHome(); toast(`เข้าใช้งานเป็น ${personText(who || pickSel)} แล้ว`, 3500);
+});
+$("#hm_tt").addEventListener("click", (e) => { e.preventDefault(); openView("timetable"); });
+async function openProfile() {
+  if (!who) return;
+  let d; try { d = await api("/api/profile"); } catch (e) { toast(e.message, 5000); return; }
+  $("#pd_title").textContent = d.kind === "teacher" ? "โปรไฟล์ครู" : "โปรไฟล์นักเรียน";
+  $("#pd_av").textContent = d.name.slice(0, 1).toUpperCase(); $("#pd_name").textContent = d.name; $("#pd_college").textContent = d.college;
+  $("#pd_rows").innerHTML = d.rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+  const t = d.kind === "teacher";
+  $("#pd_cwrap").hidden = !d.courses.length; $("#pd_csum").textContent = (t ? "วิชาที่สอน " : "วิชาที่เรียน ") + d.courses.length + " วิชา";
+  $("#pd_ctab").innerHTML = `<tr><th>รหัส</th><th>วิชา</th><th>${t ? "กลุ่ม" : "ครู"}</th><th>คาบ</th></tr>` + d.courses.map((c) => `<tr><td class="mono">${esc(c.code)}</td><td>${esc(c.subject)}</td><td>${esc(t ? c.group : c.teacher)}</td><td class="mono">${c.periods}</td></tr>`).join("");
+  $("#pdlg").showModal();
+}
+$("#whobtn").addEventListener("click", openProfile);
+$("#hm_prof").addEventListener("click", openProfile);
+$("#pd_close").addEventListener("click", () => $("#pdlg").close());
+$("#pdlg").addEventListener("click", (e) => { if (e.target === $("#pdlg")) $("#pdlg").close(); });
 async function afterFileEdit() {   // the files were read again: old conditions and timetable are gone
   setupStep = 2; await loadConditions(); await loadSchedule(); await syncStepLocks();
 }

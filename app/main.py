@@ -1551,6 +1551,112 @@ async def student(student_id: str, _: dict = Depends(user)):
     return {"student": {"id": s.id, "name": s.name}, "group": S.problem.groups[s.group_id].name, "grid": g}
 
 
+# ---------------------------------------------------------------- who am I (teacher / student accounts)
+IDENT: dict = {}   # (username, login time, college id) -> the person this login chose; one choice per login, kept on the server (the session cookie is rewritten by concurrent responses)
+
+
+def _ident_key(u: dict):
+    return (u.get("username"), u.get("at"), S.college_id)
+
+
+def _ident_get(u: dict):
+    for k in [k for k in IDENT if adm.session_expired(k[1])]:   # logins that ran out
+        IDENT.pop(k, None)
+    return IDENT.get(_ident_key(u))
+
+
+def _people(role: str) -> tuple[str, list]:
+    """What an account of this role picks itself from: a teacher picks a teacher; a student picks a student (or, when the files list
+    no students, a learning group)."""
+    p = S.problem
+    if not p:
+        return ("teacher" if role == "teacher" else "student"), []
+    if role == "teacher":
+        return "teacher", [{"id": t.id, "name": t.name, "note": t.dept or t.role or ""} for t in p.teachers.values()]
+    if p.students:
+        return "student", [{"id": s.id, "name": s.name, "note": p.groups[s.group_id].name if s.group_id in p.groups else "", "group_id": s.group_id} for s in p.students.values()]
+    return "group", [{"id": g.id, "name": g.name, "note": f"{g.size} คน" if g.size else "", "group_id": g.id} for g in p.groups.values()]
+
+
+def _person(role: str, pid: str):
+    kind, items = _people(role)
+    for it in items:
+        if str(it["id"]) == str(pid):
+            return {"kind": kind, **it}
+    return None
+
+
+@app.get("/api/identity")
+async def identity_get(u: dict = Depends(user)):
+    if u["role"] == "admin":
+        return {"applies": False, "chosen": None}
+    kind, items = _people(u["role"])
+    return {"applies": bool(S.problem), "kind": kind, "count": len(items), "chosen": _ident_get(u), "college": S.college_id}
+
+
+@app.get("/api/people")
+async def people_get(u: dict = Depends(user)):
+    if u["role"] == "admin":
+        raise HTTPException(403, "บัญชีผู้ดูแลไม่ต้องเลือกชื่อ")
+    kind, items = _people(u["role"])
+    return {"kind": kind, "items": items, "chosen": _ident_get(u)}
+
+
+@app.post("/api/identity")
+async def identity_set(request: Request, u: dict = Depends(user)):
+    if u["role"] == "admin":
+        raise HTTPException(403, "บัญชีผู้ดูแลไม่ต้องเลือกชื่อ")
+    if S.college_id is None or not S.problem:
+        raise HTTPException(409, "ยังไม่ได้เปิดวิทยาลัยที่มีข้อมูล")
+    cur = _ident_get(u)
+    if cur:
+        raise HTTPException(409, f"คุณเลือกเป็น {cur['name']} แล้ว ถ้าจะเปลี่ยน ต้องออกจากระบบแล้วเข้าใหม่")
+    body = await _json(request)
+    who = _person(u["role"], str(body.get("id", "")))
+    if not who:
+        raise HTTPException(404, "ไม่พบชื่อนี้ในวิทยาลัย")
+    IDENT[_ident_key(u)] = who
+    return {"chosen": who}
+
+
+@app.get("/api/profile")
+async def profile_get(u: dict = Depends(user)):
+    """The profile of the person this login chose: who they are and what their week looks like."""
+    me_ = _ident_get(u) if u["role"] != "admin" else None
+    if not me_ or not S.problem:
+        raise HTTPException(404, "ยังไม่ได้เลือกชื่อ")
+    p, r = S.problem, S.current_run()
+    placed = list(r.placements) if r else []
+    college = (store.get(S.college_id) or {}).get("name", "") if S.college_id is not None else ""
+    out: dict = {"kind": me_["kind"], "id": me_["id"], "name": me_["name"], "college": college, "has_schedule": bool(r), "rows": [], "courses": []}
+    if me_["kind"] == "teacher":
+        t = p.teachers.get(me_["id"])
+        if not t:
+            raise HTTPException(404, "ไม่พบครูคนนี้แล้ว")
+        mine = [c for c in p.courses.values() if c.teacher_id == t.id]
+        slots = [(pl.day, pl.start + i) for pl in placed if p.courses[pl.course_id].teacher_id == t.id for i in range(pl.length)]
+        out["rows"] = [("ตำแหน่ง", "ครู" + (f" ({t.role})" if t.role else "")), ("ภาควิชา/แผนก", t.dept or "–"), ("วุฒิ", t.qualification or "–"), ("หน้าที่พิเศษ", t.duty or "–"),
+                       ("วิชาที่สอน", f"{len(mine)} วิชา"), ("กลุ่มเรียนที่สอน", f"{len({c.group_id for c in mine})} กลุ่ม"),
+                       ("คาบสอนต่อสัปดาห์", f"{sum(c.periods for c in mine)} คาบ"), ("วันที่สอน", f"{len({d for d, _ in slots})} วัน" if slots else "ยังไม่มีตาราง")]
+        adv = [g.name for g in p.groups.values() if t.id in g.advisors]
+        if adv:
+            out["rows"].append(("ครูที่ปรึกษา", ", ".join(adv)))
+        out["courses"] = [{"code": c.code or c.id, "subject": c.subject, "group": p.groups[c.group_id].name if c.group_id in p.groups else "", "periods": c.periods} for c in mine]
+    else:
+        gid = me_["id"] if me_["kind"] == "group" else (p.students.get(me_["id"]).group_id if p.students.get(me_["id"]) else "")
+        g = p.groups.get(gid)
+        if not g:
+            raise HTTPException(404, "ไม่พบกลุ่มเรียนแล้ว")
+        mine = [c for c in p.courses.values() if c.group_id == g.id]
+        adv = [p.teachers[a].name for a in g.advisors if a in p.teachers] or ([g.advisor_text] if g.advisor_text else [])
+        out["rows"] = ([("รหัสนักเรียน", me_["id"])] if me_["kind"] == "student" else []) + [("กลุ่มเรียน", g.name), ("จำนวนนักเรียนในกลุ่ม", f"{g.size} คน" if g.size else "–"),
+                       ("ครูที่ปรึกษา", ", ".join(adv) or "–"), ("วิชาที่เรียน", f"{len(mine)} วิชา"), ("คาบเรียนต่อสัปดาห์", f"{sum(c.periods for c in mine)} คาบ")]
+        out["group_id"] = g.id
+        out["courses"] = [{"code": c.code or c.id, "subject": c.subject, "teacher": p.teachers[c.teacher_id].name if c.teacher_id in p.teachers else "", "periods": c.periods} for c in mine]
+    out["rows"] = [list(x) for x in out["rows"]]
+    return out
+
+
 DEFAULT_LOGO = BASE / "assets" / "default_logo.png"   # used by a college that did not upload its own
 LOGO_DIR = DATA_DIR / "logos"
 

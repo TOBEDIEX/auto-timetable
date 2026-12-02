@@ -98,7 +98,7 @@
       <button class="iconbtn" id="themebtn" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง"><svg width="18" height="18"><use href="#i-moon"/></svg></button>
       <button class="iconbtn" id="guidebtn" aria-label="เปิดคู่มือแบบภาพ" title="คู่มือแบบภาพ" hidden style="font:700 18px var(--display)">?</button>
       <button class="iconbtn" id="bigtext" aria-label="ตัวอักษรใหญ่ขึ้น" aria-pressed="false" title="ตัวอักษรใหญ่ขึ้น" style="font:600 17px var(--display)">ก+</button>
-      <div class="who"><span class="avatar" id="avatar">A</span><span class="whoinfo"><b id="whoname">admin</b><small id="whorole"></small></span><button class="link" id="chgpw" type="button" hidden>เปลี่ยนรหัสผ่าน</button><button class="link" id="logout">ออกจากระบบ</button></div>
+      <div class="who"><button class="whobtn" id="whobtn" type="button" disabled aria-label="โปรไฟล์ของฉัน"><span class="avatar" id="avatar">A</span><span class="whoinfo"><b id="whoname">admin</b><small id="whorole"></small></span></button><button class="link" id="chgpw" type="button" hidden>เปลี่ยนรหัสผ่าน</button><button class="link" id="logout">ออกจากระบบ</button></div>
     </div>
   </header>
   <div id="warnbar" class="warnbar" role="alert" hidden></div>
@@ -126,6 +126,17 @@
           <li><svg aria-hidden="true"><use href="#i-door"/></svg><span id="cd_room"></span></li>
           <li><svg aria-hidden="true"><use href="#i-users"/></svg><span id="cd_group"></span></li>
         </ul>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="pdlg" aria-labelledby="pd_title">
+    <div class="cdbox">
+      <div class="cdhead"><h3 id="pd_title">โปรไฟล์</h3><button type="button" class="cdx" id="pd_close" aria-label="ปิด">×</button></div>
+      <div class="cdbody">
+        <div class="pdtop"><span class="avatar big" id="pd_av"></span><div><b id="pd_name"></b><small id="pd_college"></small></div></div>
+        <dl class="pdrows" id="pd_rows"></dl>
+        <details class="pdcourses" id="pd_cwrap"><summary id="pd_csum"></summary><div class="tablewrap"><table id="pd_ctab"></table></div></details>
+        <p class="muted pdnote">จะเปลี่ยนชื่อ ต้องออกจากระบบแล้วเข้าใหม่</p>
       </div>
     </div>
   </dialog>
@@ -308,6 +319,18 @@
     <!-- ============ หน้าแรก ============ -->
     <section id="home" class="page" hidden>
       <div class="welcome"><img class="wlogo" src="/static/img/retc-logo.png" width="72" height="72" alt=""><div><h1 id="home_h">ยินดีต้อนรับเข้าสู่ระบบ Retc Auto Table</h1><p class="muted" id="home_sub"></p></div></div>
+      <section class="hpick" id="hpick" hidden aria-labelledby="hp_h">
+        <div class="colhead"><h2 id="hp_h">เลือกชื่อของคุณ</h2><span class="muted" id="hp_count"></span></div>
+        <p class="muted" id="hp_sub"></p>
+        <input type="search" id="hp_q" placeholder="พิมพ์ค้นหาชื่อหรือรหัส" autocomplete="off" aria-label="ค้นหาชื่อ">
+        <div class="hplist" id="hp_list" role="list"></div>
+        <div class="hpconfirm" id="hp_confirm" hidden><span id="hp_ctext"></span><button class="btn primary sm" type="button" id="hp_ok">ยืนยัน</button><button class="btn out sm" type="button" id="hp_no">ยกเลิก</button></div>
+      </section>
+      <section class="hme" id="hme" hidden aria-labelledby="hm_name">
+        <span class="avatar big" id="hm_av"></span>
+        <div class="hmtxt"><p class="eyebrow2" id="hm_kind"></p><h2 id="hm_name"></h2><p class="muted" id="hm_sub"></p></div>
+        <div class="hact"><a class="btn primary" href="#" id="hm_tt">ดูตารางของฉัน</a><button class="btn" type="button" id="hm_prof">โปรไฟล์</button></div>
+      </section>
       <section class="hcollege" id="hcollege" hidden aria-labelledby="hc_name">
         <p class="eyebrow2">วิทยาลัยที่เปิดล่าสุด</p>
         <div class="hchead"><span id="hc_av"></span><div><h2 id="hc_name"></h2><div class="cmeta"><span id="hc_status"></span><small class="muted" id="hc_upd"></small></div></div></div>

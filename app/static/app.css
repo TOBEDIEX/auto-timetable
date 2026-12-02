@@ -984,3 +984,24 @@ td.cls:focus-visible{outline:3px solid var(--brand);outline-offset:-3px}
 #fd_table tr.dup td{background:var(--gold-soft)}
 #fd_table tr.dup td.rn{white-space:nowrap}
 .dupb{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--gold);color:#2a1d00;font:600 12px var(--body)}
+
+/* ---------- who am I: pick a name (teacher / student accounts), profile ---------- */
+.whobtn{display:flex;align-items:center;gap:10px;background:none;border:0;padding:2px 6px 2px 2px;border-radius:999px;color:inherit;font:inherit;text-align:left;cursor:default}
+.whobtn:not(:disabled){cursor:pointer}.whobtn:not(:disabled):hover{background:var(--soft,rgba(127,127,127,.12))}
+.avatar.big{width:56px;height:56px;font-size:22px;flex:none}
+.hpick{margin:0 0 20px;padding:18px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--paper)}
+.hpick input{width:100%;margin:6px 0 12px}
+.hplist{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;max-height:46vh;overflow:auto;padding:2px}
+.hpp{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--paper);color:var(--ink);font:inherit;cursor:pointer}
+.hpp b{font-weight:600}.hpp small{color:var(--ink2)}
+.hpp:hover,.hpp[aria-pressed="true"]{border-color:var(--ink);background:var(--soft,rgba(127,127,127,.1))}
+.hpp:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.hpconfirm{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px;padding:10px 12px;border-radius:var(--r-md);background:var(--soft,rgba(127,127,127,.12))}
+.hpconfirm span{flex:1 1 220px}
+.hme{display:flex;flex-wrap:wrap;align-items:center;gap:16px;margin:0 0 20px;padding:18px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--paper)}
+.hme .hmtxt{flex:1 1 220px}.hme h2{margin:2px 0}.hme p{margin:0}
+.pdtop{display:flex;align-items:center;gap:14px;margin-bottom:12px}.pdtop b{display:block;font-size:18px}.pdtop small{color:var(--ink2)}
+.pdrows{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0 0 12px}.pdrows dt{color:var(--ink2)}.pdrows dd{margin:0;font-weight:600}
+.pdcourses summary{cursor:pointer;margin:6px 0}.pdnote{font-size:13px;margin:12px 0 0}
+dialog#pdlg{border:1px solid var(--line);border-radius:var(--r-md);background:var(--paper);color:var(--ink);padding:0;max-width:min(560px,calc(100vw - 32px));width:100%}
+dialog#pdlg::backdrop{background:rgba(0,0,0,.45)}
