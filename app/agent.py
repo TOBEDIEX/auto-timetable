@@ -155,6 +155,24 @@ def _not_worse_than_baseline(prob: Problem, primary: Optional[SolveResult], base
     return primary
 
 
+def _short_courses(prob: Problem, placements) -> set:
+    got: dict = {}
+    for pl in placements:
+        got[pl.course_id] = got.get(pl.course_id, 0) + pl.length
+    return {c.id for c in prob.courses.values() if got.get(c.id, 0) < c.periods}
+
+
+def _demotable(prob: Problem, only: Optional[set] = None) -> list:
+    """Courses whose session length was chosen by the system (not by the file) and may still be cut shorter: ids."""
+    out = []
+    for c in prob.courses.values():
+        if only is not None and c.id not in only:
+            continue
+        if getattr(c, "block_free", False) and c.block >= 3 and 2 < c.periods <= c.block:   # only a subject still in ONE piece is cut (3+2); one already in several is left as it is
+            out.append(c.id)
+    return out
+
+
 def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: float = 30.0,
               deterministic: bool = False, weights: Optional[dict] = None, cancel=None,
               log: Optional[Callable[[str, str], None]] = None, quick: bool = False,
@@ -295,14 +313,19 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
         return r
 
     def act_cpsat(hint):
-        step("act", f"ขั้นต่อไป: ปรับตารางให้ดีขึ้นและไม่ให้ใครชนกัน ให้เวลาไม่เกิน {time_limit:.0f} วินาที")
-        r = solve_cpsat(prob, seed, time_limit, weights, deterministic, hint, cancel, quick=quick, keep=keep)
+        step("act", f"ขั้นต่อไป: ปรับตารางให้ดีขึ้นและไม่ให้ใครชนกัน ให้เวลาไม่เกิน {first_limit:.0f} วินาที")
+        r = solve_cpsat(prob, seed, first_limit, weights, deterministic, hint, cancel, quick=quick, keep=keep)
         results["cpsat"] = r
         good = {"OPTIMAL": "ได้ผลดีที่สุดเท่าที่เป็นไปได้", "FEASIBLE": "ได้ผลที่ใช้ได้ (ถ้าให้เวลามากกว่านี้อาจดีขึ้นอีก)"}.get(r.status, "")
         step("act", f"ปรับตารางเสร็จแล้ว: วางได้ {sum(p.length for p in r.placements)} คาบ ใช้เวลา {r.seconds:.1f} วินาที" + (f" · {good}" if good else ""))
         return r
 
     primary: Optional[SolveResult] = None
+    first_limit = time_limit
+    if method in ("cpsat", "compare") and not keep and any(p_ > 100 for _n, p_ in (pf.get("busiest_teachers") or [])) and _demotable(prob):
+        # someone is asked to teach more hours than the week has: not everything can be placed, so the first solve would run to its
+        # limit looking for the impossible. Keep a part of the time to place what a shorter session can still fit.
+        first_limit = max(5.0, time_limit * 0.65)
     if method in ("greedy", "compare", "cpsat"):
         g = act_greedy()
         primary = g
@@ -327,18 +350,42 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
     v = verify(prob, primary.placements)
     step("check", "ตรวจทุกคาบอีกรอบด้วยตัวตรวจที่แยกต่างหากจากตัวจัด: " + ("ไม่พบครู ห้อง หรือกลุ่มเรียนชนกัน" if not v["conflicts"] else f"พบคาบชนกัน {v['conflicts']} จุด")
          + (f" · วิชาที่ยังวางไม่ครบ {v['unplaced_courses']} วิชา" if v["unplaced_courses"] else ""))
-    if (primary.unplaced or v["unplaced_courses"]) and primary.method == "cpsat" and not primary.placement_optimal and primary.status not in ("OPTIMAL", "BATCHED", "BATCHED_PARTIAL") \
+    _cut_now = [] if keep else _demotable(prob, _short_courses(prob, primary.placements))
+    # "proved the best for these session lengths" is not "nothing more fits": shorter sessions may still place what is left
+    if (primary.unplaced or v["unplaced_courses"]) and primary.method == "cpsat" \
+            and (_cut_now or (not primary.placement_optimal and primary.status not in ("OPTIMAL", "BATCHED", "BATCHED_PARTIAL"))) \
             and not cancelled() and time_limit - (time.time() - t0) >= max(5.0, 0.15 * time_limit):
         # the time limit is the whole budget: a second try only gets what is left of it (it used to add half as much again, so a
         # 90 second limit could take four minutes)
         left = time_limit - (time.time() - t0)
-        step("act", f"ยังวางไม่ครบและยังมีเวลาเหลือ {left:.0f} วินาที จึงลองอีกรอบโดยเริ่มจากผลรอบแรก")
-        r2 = solve_cpsat(prob, seed + 1, left, weights, deterministic, primary.placements, cancel, quick=quick, keep=keep)
-        if sum(p.length for p in r2.placements) >= sum(p.length for p in primary.placements):
-            primary = r2
-            results["cpsat"] = r2
-            v = verify(prob, primary.placements)
-            step("check", f"ผลรอบสอง: คาบชนกัน {v['conflicts']} จุด, วิชาที่ยังวางไม่ครบ {v['unplaced_courses']} วิชา")
+        short = _short_courses(prob, primary.placements)
+        cut = [] if keep else _demotable(prob, short)
+        if cut:
+            # "ห้ามซอยถ้าเป็นไปได้": a session is kept whole as long as it can be placed whole. These could not be, so only they are
+            # cut into shorter sessions (a 5-period subject 3+2) and the rest of the timetable is left as it was.
+            was = {cid: prob.courses[cid].block for cid in cut}
+            for cid in cut:
+                prob.courses[cid].block = prob.courses[cid].block - 1
+            step("act", f"ยังวางไม่ครบ: วิชา {len(cut)} วิชาลงทั้งช่วงไม่ได้ จึงแบ่งเป็นช่วงสั้นลงเฉพาะวิชาเหล่านี้ (ที่เหลือยังเรียนช่วงเดียวต่อเนื่อง) แล้วลองใหม่ ใช้เวลาไม่เกิน {left:.0f} วินาที")
+            g2 = solve_greedy(prob, seed, cancel)
+            r2 = solve_cpsat(prob, seed + 1, left, weights, deterministic, g2.placements, cancel, quick=quick, keep=keep)
+            if sum(p.length for p in r2.placements) > sum(p.length for p in primary.placements):
+                primary = r2
+                results["cpsat"] = r2
+                v = verify(prob, primary.placements)
+                step("check", f"ผลหลังแบ่งช่วง: วางได้ {sum(p.length for p in r2.placements)} คาบ คาบชนกัน {v['conflicts']} จุด, วิชาที่ยังวางไม่ครบ {v['unplaced_courses']} วิชา")
+            else:
+                for cid, b0 in was.items():
+                    prob.courses[cid].block = b0
+                step("check", "แบ่งช่วงแล้วก็ไม่ได้ผลดีกว่าเดิม จึงใช้ผลเดิม")
+        else:
+            step("act", f"ยังวางไม่ครบและยังมีเวลาเหลือ {left:.0f} วินาที จึงลองอีกรอบโดยเริ่มจากผลรอบแรก")
+            r2 = solve_cpsat(prob, seed + 1, left, weights, deterministic, primary.placements, cancel, quick=quick, keep=keep)
+            if sum(p.length for p in r2.placements) >= sum(p.length for p in primary.placements):
+                primary = r2
+                results["cpsat"] = r2
+                v = verify(prob, primary.placements)
+                step("check", f"ผลรอบสอง: คาบชนกัน {v['conflicts']} จุด, วิชาที่ยังวางไม่ครบ {v['unplaced_courses']} วิชา")
 
     run.placements = primary.placements
     run.verification = v

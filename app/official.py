@@ -24,7 +24,7 @@ from collections import defaultdict
 from typing import Optional
 
 from .loader import Issue, _cellstr, _decode, _to_int
-from .model import Config, Course, Group, Placement, Problem, Room, Teacher
+from .model import Config, Course, Group, Placement, Problem, Room, Teacher, piece_lengths
 
 # Documented defaults of the competition's format. They are only what is used when the files say nothing: a settings table
 # (config.csv), a break column in timeslot.csv or a block column in subject.csv overrides each of them.
@@ -43,6 +43,48 @@ _K_BLOCK = ("max_block", "block", "คาบติดกันสูงสุด
 _K_TEACHER_DAY = ("teacher_max_per_day", "ครูสอนสูงสุดต่อวัน", "ชั่วโมงครูสูงสุดต่อวัน")
 _NONE = ("none", "no", "ไม่จำกัด", "ไม่มี", "-", "unlimited")
 _BREAK_WORDS = re.compile(r"พัก|break|lunch", re.I)
+
+# A subject that the file does not tie to a room type is matched by its NAME to the kinds of room the room file lists: a Chinese
+# course to the Chinese room, a computer/IT course to the computer lab, everything else to the ordinary classroom. Only kinds that
+# exist in room.csv are used, and a subject.csv column (room_type) always wins.
+_ROOM_CUES = (   # (words in the ROOM TYPE, words in the SUBJECT NAME) in priority order
+    (("จีน",), ("ภาษาจีน", "จีน")),
+    (("ญี่ปุ่น",), ("ภาษาญี่ปุ่น", "ญี่ปุ่น")),
+    (("เกาหลี",), ("ภาษาเกาหลี", "เกาหลี")),
+    (("คอม", "คอมพิวเตอร์", "computer", "lab it", "ไอที"),
+     ("คอมพิวเตอร์", "โปรแกรม", "ซอฟต์แวร์", "เว็บ", "ฐานข้อมูล", "เครือข่าย", "อัลกอริทึม", "ข้อมูลเข้าสู่ระบบ", "โครงสร้างข้อมูล",
+      "ปัญญาประดิษฐ์", "AI", "ไอที", "สารสนเทศ", "อินเทอร์เน็ต", "อินเตอร์เน็ต", "ส่วนติดต่อผู้ใช้", "ไอโอที", "IoT", "DevOps", "Back-End", "Front-End",
+      "แอปพลิเคชัน", "มัลติมีเดีย", "กราฟิก", "ดิจิทัลคอนเทนต์", "สื่อดิจิทัล", "เทคโนโลยีดิจิทัล")),
+    (("วิทยาศาสตร์", "ทดลอง", "science"), ("วิทยาศาสตร์", "ฟิสิกส์", "เคมี", "ชีววิทยา")),
+    (("สนาม", "โรงยิม", "พลศึกษา", "กีฬา"), ("พลศึกษา", "กีฬา")),
+)
+_PLAIN_ROOM = ("ทฤษฎี", "ทั่วไป", "บรรยาย", "ปกติ", "classroom", "theory")
+
+
+def infer_room_kinds(rooms, names: dict) -> tuple[dict, str]:
+    """-> ({subject id: room type}, the plain classroom type). Empty when the rooms have no kinds to choose from."""
+    kinds = []
+    for r in rooms.values():
+        if r.type and r.type not in kinds:
+            kinds.append(r.type)
+    if len(kinds) < 2 or kinds == ["ทั่วไป"]:
+        return {}, ""
+    count = {k: sum(1 for r in rooms.values() if r.type == k) for k in kinds}
+    plain = next((k for k in kinds if any(w in k.lower() for w in _PLAIN_ROOM)), None) or max(kinds, key=lambda k: count[k])
+    cue_type = {}
+    for room_words, _subj in _ROOM_CUES:
+        hit = next((k for k in kinds if k != plain and any(w.lower() in k.lower() for w in room_words)), None)
+        if hit:
+            cue_type[room_words] = hit
+    out = {}
+    for sid, nm in names.items():
+        for room_words, subj_words in _ROOM_CUES:
+            if room_words in cue_type and any(w.lower() in nm.lower() for w in subj_words):
+                out[sid] = cue_type[room_words]
+                break
+        else:
+            out[sid] = plain
+    return out, plain
 
 
 def settings_table(files) -> tuple[dict, str]:
@@ -88,7 +130,7 @@ def _minutes(hhmm: str) -> Optional[int]:
 SIGNATURE = {
     "teacher": {"teacher_id", "teacher_name"},
     "room": {"room_id", "room_name"},
-    "student_group": {"group_id", "group_name", "student_count"},
+    "student_group": {"group_id", "group_name"},   # student_count / advisor are optional columns (the newer files have neither count nor "advisor")
     "subject": {"subject_id", "subject_name"},
     "teach": {"teacher_id", "subject_id"},
     "timeslot": {"timeslot_id", "day", "period"},
@@ -244,11 +286,18 @@ def _resolve_settings(files, cfg, rows, h, slots, fn, note) -> None:
     ci = _anycol(h, ("type", "ประเภท", "kind", "break", "พัก", "หมายเหตุ", "note", "remark"))
     pi = _col(h, "period")
     marked = set()
-    if ci is not None and pi is not None:
+    il, ia = _anycol(h, ("is_lunch", "lunch", "is_break")), _anycol(h, ("teaching_allowed", "allow_teaching", "can_teach"))
+    if pi is not None:
         for r in rows:
             try:
-                if ci < len(r) and _BREAK_WORDS.search(str(r[ci])):
-                    marked.add(int(float(r[pi])))
+                m = re.search(r"\d+", str(r[pi]))
+                if not m:
+                    continue
+                hit = (ci is not None and ci < len(r) and _BREAK_WORDS.search(str(r[ci]))) \
+                    or (il is not None and il < len(r) and _truthy(r[il])) \
+                    or (ia is not None and ia < len(r) and str(r[ia]).strip().lower() in ("0", "false", "no", "n", "ไม่"))
+                if hit:
+                    marked.add(int(m.group()))
             except (ValueError, IndexError):
                 continue
     raw_break = _pick(kv, _K_BREAK)
@@ -336,11 +385,15 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
 
     # ---- timeslots -> grid ---------------------------------------------------------------------
     h, rows, fn = found["timeslot"]
-    ti, di, pi, si, ei = (_col(h, k) for k in ("timeslot_id", "day", "period", "start", "end"))
+    ti, di, pi = (_col(h, k) for k in ("timeslot_id", "day", "period"))
+    si, ei = _anycol(h, ("start", "start_time", "เริ่ม", "เวลาเริ่ม")), _anycol(h, ("end", "end_time", "สิ้นสุด", "เวลาสิ้นสุด"))
     slots = []
     for r in rows:
         try:
-            slots.append((_cellstr(r[ti]), _cellstr(r[di]), int(float(r[pi])), _cellstr(r[si]) if si is not None else "",
+            m = re.search(r"\d+", _cellstr(r[pi]))   # "5", "5.0" or "P05"
+            if not m:
+                continue
+            slots.append((_cellstr(r[ti]), _cellstr(r[di]), int(m.group()), _cellstr(r[si]) if si is not None else "",
                           _cellstr(r[ei]) if ei is not None else ""))
         except (ValueError, IndexError):
             continue
@@ -475,13 +528,18 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
             diff = sorted({t for t, ident in dup_r if not ident})
             note("dup_id", (f"รหัสห้องซ้ำและข้อมูลต่างกัน {len(diff)} รหัส ใช้แถวแรก: {', '.join(diff[:5])}" if diff else
                             f"รหัสห้องซ้ำ {len(dup_r)} แถว ข้อมูลเหมือนกันทุกช่อง นับเป็นห้องเดียว"), fn, "fix" if diff else "info")
+        kinds_read = sorted({r.type for r in prob.rooms.values() if r.type != "ทั่วไป"})
+        if kinds_read:
+            note("rooms_kinds", f"อ่านชนิดห้องจาก room.csv: " + ", ".join(f"{k} {sum(1 for r in prob.rooms.values() if r.type == k)} ห้อง" for k in kinds_read), fn)
         if with_cap:
             note("rooms_capacity", f"อ่านความจุห้องจาก room.csv {with_cap}/{len(prob.rooms)} ห้อง: กลุ่มจะถูกจัดเฉพาะห้องที่จุพอ", fn)
+        elif kinds_read:
+            note("unspecified_capacity", "ห้อง: ไม่ได้ระบุความจุ → ทุกห้องจุไม่จำกัด (ไม่เดาความจุเอง) · ผลต่อตาราง: กลุ่มใหญ่อาจถูกจัดเข้าห้องเล็ก แต่ชนิดห้องถูกตรวจตามที่ไฟล์ระบุ", fn)
         else:
             note("unspecified_rooms", "ห้อง: ไม่ได้ระบุความจุและประเภท → ทุกห้องใช้แทนกันได้ จุไม่จำกัด · ผลต่อตาราง: กลุ่มใหญ่อาจถูกจัดเข้าห้องเล็ก และวิชาปฏิบัติอาจลงห้องทฤษฎี (ข้อ “วิชาคอมต้องห้องคอม” ตรวจไม่ได้)", fn)
     h, rows, fn = found["student_group"]
     i_id, i_nm, i_n = _col(h, "group_id"), _col(h, "group_name"), _col(h, "student_count")
-    i_adv = next((c for c in (_col(h, k) for k in ("advisor", "advisors", "ครูที่ปรึกษา", "ที่ปรึกษา")) if c is not None), None)
+    i_adv = next((c for c in (_col(h, k) for k in ("advisor", "advisors", "advisor_name", "ครูที่ปรึกษา", "ที่ปรึกษา")) if c is not None), None)
     adv_ok, adv_bad = 0, []
     for n, r in enumerate(rows, start=2):
         gid = _cellstr(r[i_id]) if i_id is not None and i_id < len(r) else ""
@@ -501,7 +559,8 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
 
     # ---- subjects, teaching rights, registrations ----------------------------------------------
     h, rows, fn = found["subject"]
-    i_id, i_nm, i_t, i_p = (_col(h, k) for k in ("subject_id", "subject_name", "theory", "practice"))
+    i_id, i_nm = _col(h, "subject_id"), _col(h, "subject_name")
+    i_t, i_p = _anycol(h, ("theory", "theory_hours", "ชั่วโมงทฤษฎี", "ทฤษฎี")), _anycol(h, ("practice", "practice_hours", "ชั่วโมงปฏิบัติ", "ปฏิบัติ"))
     i_srt = _anycol(h, ("room_type", "room", "ห้อง", "ห้องเรียน", "ประเภทห้อง"))
     i_joint = _anycol(h, ("joint", "รวม", "เรียนรวม"))
     i_time = _anycol(h, ("time", "เวลาเรียน", "fixed_time", "เวลา"))
@@ -576,6 +635,17 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
                                           pin=subj_pin.get(s), joint=("J:" + s) if s in subj_joint else "")
         prob.courses[f"{g}|{s}"].theory, prob.courses[f"{g}|{s}"].practice, prob.courses[f"{g}|{s}"].credit = subj_hrs.get(s, (None, None, None))
         prob.courses[f"{g}|{s}"].block_free = s not in subj_blk
+    if not subj_rt:   # the file names no room type per subject: match by subject name to the room kinds room.csv lists
+        guess, plain = infer_room_kinds(prob.rooms, {sid: nm for sid, (nm, _p) in subj.items()})
+        if guess:
+            for c in prob.courses.values():
+                c.room_type = guess.get(c.code, plain)
+            special = {}
+            for sid, k in guess.items():
+                if k != plain and any(c.code == sid for c in prob.courses.values()):
+                    special.setdefault(k, []).append(subj[sid][0])
+            note("room_kind_inferred", "จับคู่ชนิดห้องกับวิชาจากชื่อวิชา (ไฟล์ไม่ได้ระบุ): " + " · ".join(
+                 f"{k}: {len(v)} วิชา ({', '.join(v[:4])}{' …' if len(v) > 4 else ''})" for k, v in special.items()) + f" · ที่เหลือใช้ {plain}", fn)
     if cfg.max_block > DEFAULT_BLOCK:   # only so many days have a run this long: a class can hold that many long sessions a week; the others are cut shorter
         slots_long = cfg.days * sum(1 for r in _runs(cfg) if r > DEFAULT_BLOCK)
         by_group: dict = defaultdict(list)
@@ -583,9 +653,21 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
             if c.block_free and c.block > DEFAULT_BLOCK:
                 by_group[c.group_id].append(c)
         for cs in by_group.values():
-            cs.sort(key=lambda c: (-c.periods, c.id))
-            for c in cs[slots_long:]:
-                c.block = DEFAULT_BLOCK
+            # A long day-slot is a scarce thing (one per afternoon). Spend it where it saves the most sessions per slot used:
+            # a 5-period subject takes ONE slot and goes from 2 sessions to 1; a 12-period project would take TWO slots and still be 3
+            # sessions, while in 4+4+4 it needs none. The others are cut to the ordinary block, so no group asks for more long sessions
+            # than the week has (which would leave a piece that can never be placed).
+            def worth(c):
+                long_n = sum(1 for n in piece_lengths(c.periods, c.block) if n > DEFAULT_BLOCK)
+                saved = len(piece_lengths(c.periods, DEFAULT_BLOCK)) - len(piece_lengths(c.periods, c.block))
+                return (-(saved / long_n) if long_n else 0, -c.periods, c.id), long_n, saved
+            used = 0
+            for c in sorted(cs, key=lambda c: worth(c)[0]):
+                _k, long_n, saved = worth(c)
+                if saved > 0 and used + long_n <= slots_long:
+                    used += long_n
+                else:
+                    c.block = DEFAULT_BLOCK
     if not subj_rt and not any(r.type != "ทั่วไป" for r in prob.rooms.values()):
         note("unspecified_room_kind", "วิชา: ไม่ได้ระบุชนิดห้องที่ต้องใช้ → ใช้ห้องไหนก็ได้ · ผลต่อตาราง: แยกห้องคอมพิวเตอร์/ทฤษฎี/สนามไม่ได้", fn)
     if not any(g.advisors for g in prob.groups.values()):

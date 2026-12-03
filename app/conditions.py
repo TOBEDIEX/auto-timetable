@@ -74,8 +74,10 @@ def match_teachers(prob: Problem, text: str) -> tuple[list[str], list[str]]:
         key = _fz(first[0]) if first else ""
         if not key:
             continue
-        exact = [t for t in prob.teachers.values() if _fz(_strip_title(t.name)) == key]
-        hits = exact or [t for t in prob.teachers.values() if len(key) >= 3 and (_fz(_strip_title(t.name)).startswith(key) or key.startswith(_fz(_strip_title(t.name))) and len(_fz(_strip_title(t.name))) >= 3)]
+        def nk(t):   # the teacher's own name, titles dropped too ("นายยุทธิพงษ์ ลำพาย" and "ยุทธิพงษ์ ลำพาย" are the same person)
+            return _fz(re.sub(_TITLES, "", _strip_title(t.name)).strip())
+        exact = [t for t in prob.teachers.values() if nk(t) == key or _fz(_strip_title(t.name)) == key]
+        hits = exact or [t for t in prob.teachers.values() if len(key) >= 3 and (nk(t).startswith(key) or key.startswith(nk(t)) and len(nk(t)) >= 3)]
         if len(hits) == 1:
             if hits[0].id not in ids:
                 ids.append(hits[0].id)
