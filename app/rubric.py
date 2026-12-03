@@ -97,8 +97,12 @@ def evaluate(prob: Problem, placements: list[Placement], verification: dict, met
     # ---- 3-6: clashes (checked by the independent verifier)
     for n, key, what in ((3, "group", "กลุ่มเรียน"), (4, "teacher", "ครู"), (5, "teacher", "ครู"), (6, "room", "ห้อง")):
         ok, why = _clash(verification, key)
-        items.append(_item(n, "ok" if ok else "violate", f"ไม่พบ{what}ซ้อนคาบ (ตัวตรวจอิสระตรวจทุกคาบ)" if ok else why,
-                           "ครูสอนสองวิชาหรือสองกลุ่มพร้อมกันคือการซ้อนคาบของครูเหมือนกัน" if n in (4, 5) else ""))
+        reading = "ครูสอนสองวิชาหรือสองกลุ่มพร้อมกันคือการซ้อนคาบของครูเหมือนกัน" if n in (4, 5) else ""
+        shared_n = sum(1 for p in placements if p.course_id in shared_t)
+        if ok and shared_n and n == 5:   # said openly: the one thing that looks like a breach of this line on paper
+            reading += (" · ยกเว้นวิชาเรียนรวม: ครูคนเดียวสอนหลายกลุ่มพร้อมกันในห้องเดียวกันเป็นคาบเดียว (" + str(shared_n) +
+                        " คาบ) เพราะข้อมูลให้ครูวิชานั้นได้คนเดียวและกรรมการกำหนดให้เรียนรวมกัน")
+        items.append(_item(n, "ok" if ok else "violate", f"ไม่พบ{what}ซ้อนคาบ (ตัวตรวจอิสระตรวจทุกคาบ)" if ok else why, reading.strip(" ·")))
 
     # ---- 7: scouts on Wednesday 15:00-17:00 at the field
     scout = [c for c in prob.courses.values() if "ลูกเสือ" in c.subject]
