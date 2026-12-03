@@ -188,19 +188,31 @@ def options(prob, cause: dict, limit_candidates: int = 5) -> list:
 
 
 def recommended(report: dict):
-    """The one choice the system puts first: for the biggest proved shortage, the first transfer whose receiving teacher has the right to teach it
-    (teach.csv) and has the time for it. Nothing outside teach.csv is ever recommended; None when there is no such choice."""
+    """The one choice the system puts first, for the biggest proved shortage. A teacher who already has the right to teach it (teach.csv) and the
+    time for it comes first; when the data has none, the best teacher who has the time but not the right, marked grant=True so the screen says
+    plainly that the right is added. None when nobody has the time."""
+    best = None
     for c in report.get("causes", []):
         if c.get("kind") != "teacher_capacity":
             continue
         for o in report["options"].get(c["teacher_id"], []):
-            if o["no_eligible"] or not o["eligible"] or not o["eligible"][0]["fits"]:
+            cand, grant = None, False
+            if not o["no_eligible"] and o["eligible"] and o["eligible"][0]["fits"]:
+                cand = o["eligible"][0]
+            else:
+                g = [x for x in o["grantable"] if x["fits"]]
+                if g:
+                    cand, grant = g[0], True
+            if cand is None:
                 continue
-            x = o["eligible"][0]
-            return {"teacher_id": c["teacher_id"], "course_ids": o["course_ids"], "teacher": x["teacher_id"], "teacher_name": x["name"],
-                    "text": o["text"], "from_name": o["from_name"], "from_before": o["from_before"], "from_after": o["from_after"],
-                    "from_capacity": o["from_capacity"], "before": x["before"], "after": x["after"], "capacity": x["capacity"], "periods": o["periods"]}
-    return None
+            rec = {"teacher_id": c["teacher_id"], "course_ids": o["course_ids"], "teacher": cand["teacher_id"], "teacher_name": cand["name"], "grant": grant,
+                   "text": o["text"], "from_name": o["from_name"], "from_before": o["from_before"], "from_after": o["from_after"],
+                   "from_capacity": o["from_capacity"], "before": cand["before"], "after": cand["after"], "capacity": cand["capacity"], "periods": o["periods"],
+                   "groups": o["groups"]}
+            if not grant:
+                return rec
+            best = best or rec
+    return best
 
 
 def options_report(prob, placements) -> dict:

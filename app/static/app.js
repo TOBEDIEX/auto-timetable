@@ -1864,14 +1864,14 @@ async function openShortfall() {
   const rec = d.recommended;
   const top = rec ? `<div class="sfrec"><span class="pill ok">วิธีที่ระบบเลือกให้ (ดีที่สุดที่หาได้)</span>
       <h4>${esc(rec.text)} → ครู ${esc(rec.teacher_name)}</h4>
-      <p>ครู ${esc(rec.from_name)} สอน ${rec.from_before} → ${rec.from_after} คาบ (สอนได้สูงสุด ${rec.from_capacity}) · ครู ${esc(rec.teacher_name)} ภาระ ${rec.before} → ${rec.after} คาบ จากที่สอนได้ ${rec.capacity} · ครูที่รับมีสิทธิ์สอนวิชานี้ตามข้อมูลอยู่แล้ว เงื่อนไขที่ตั้งไว้ใช้ครบทุกข้อ</p>
+      <p>ครู ${esc(rec.from_name)} สอน ${rec.from_before} → ${rec.from_after} คาบ (สอนได้สูงสุด ${rec.from_capacity}) · ครู ${esc(rec.teacher_name)} ภาระ ${rec.before} → ${rec.after} คาบ จากที่สอนได้ ${rec.capacity} · ${rec.grant ? `<b>ครู ${esc(rec.teacher_name)} ยังไม่มีสิทธิ์สอนวิชานี้ใน teach.csv</b> (ไม่มีครูคนอื่นมีสิทธิ์ตามข้อมูล) การกดใช้วิธีนี้คือการยืนยันมอบหมายวิชานี้ทั้ง ${rec.groups.length} กลุ่ม (${esc(rec.groups.join(", "))}) ให้ครูคนนี้ และจะแสดงไว้ในผลว่าใช้สิทธิ์นอกข้อมูล` : "ครูที่รับมีสิทธิ์สอนวิชานี้ตามข้อมูลอยู่แล้ว"} · เงื่อนไขที่ตั้งไว้ใช้ครบทุกข้อ</p>
       <p class="muted">กด “ใช้วิธีนี้” ระบบจัดตารางฉบับร่างให้ก่อน ถ้าวางได้ไม่น้อยกว่าเดิมและไม่มีคาบชน จะใช้เป็นตารางหลักทันที แล้วแสดงตารางสุดท้าย</p>
       <div class="sfrow"><button type="button" class="btn primary lg" id="sf_auto">ใช้วิธีนี้</button><button type="button" class="btn" id="sf_keep">ใช้ตารางที่ได้ตอนนี้ (ขาด ${d.missing} คาบ)</button></div>
       <div class="sfrow"><button type="button" class="btn sm" id="sf_moreb" aria-expanded="false">ทางเลือกอื่น</button><button type="button" class="btn sm" id="sf_retryb">จัดใหม่ด้วยเวลานานขึ้น</button></div></div>`
     : `<div class="sfno"><b>ยังไม่มีวิธีที่ระบบเลือกให้อัตโนมัติ</b> ไม่พบครูที่มีสิทธิ์สอนและมีเวลาพอตามข้อมูล ดูทางเลือกด้านล่างหรือแก้ที่ข้อมูล</div>`;
   body.innerHTML = top + '<div id="sf_draft"></div>' + `<div id="sf_more"${rec ? " hidden" : ""}>${h}</div>`;
   if (rec) {
-    $("#sf_auto").addEventListener("click", () => sfRun({ course_ids: rec.course_ids, teacher: rec.teacher, grant: false, confirm: false }, true));
+    $("#sf_auto").addEventListener("click", () => sfRun({ course_ids: rec.course_ids, teacher: rec.teacher, grant: !!rec.grant, confirm: !!rec.grant }, true));
     $("#sf_keep").addEventListener("click", () => closeShortfall());
     $("#sf_moreb").addEventListener("click", (e) => { const m = $("#sf_more"); m.hidden = !m.hidden; e.currentTarget.setAttribute("aria-expanded", m.hidden ? "false" : "true"); });
     $("#sf_retryb").addEventListener("click", () => sfRun({ retry: true }));
