@@ -155,6 +155,16 @@ def _not_worse_than_baseline(prob: Problem, primary: Optional[SolveResult], base
     return primary
 
 
+def _same_day_pieces(placements) -> bool:
+    seen = set()
+    for pl in placements:
+        k = (pl.course_id, pl.day)
+        if k in seen:
+            return True
+        seen.add(k)
+    return False
+
+
 def _short_courses(prob: Problem, placements) -> set:
     got: dict = {}
     for pl in placements:
@@ -369,7 +379,7 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
             step("act", f"ยังวางไม่ครบ: วิชา {len(cut)} วิชาลงทั้งช่วงไม่ได้ จึงแบ่งเป็นช่วงสั้นลงเฉพาะวิชาเหล่านี้ (ที่เหลือยังเรียนช่วงเดียวต่อเนื่อง) แล้วลองใหม่ ใช้เวลาไม่เกิน {left:.0f} วินาที")
             g2 = solve_greedy(prob, seed, cancel)
             r2 = solve_cpsat(prob, seed + 1, left, weights, deterministic, g2.placements, cancel, quick=quick, keep=keep)
-            if sum(p.length for p in r2.placements) > sum(p.length for p in primary.placements):
+            if sum(p.length for p in r2.placements) > sum(p.length for p in primary.placements) and (prob.config.split_same_day or not _same_day_pieces(r2.placements)):
                 primary = r2
                 results["cpsat"] = r2
                 v = verify(prob, primary.placements)
