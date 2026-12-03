@@ -1587,6 +1587,14 @@ async def dashboard(view: str = "group", id: str = "", day: int = -1, _: dict = 
     return views.dashboard(S.problem, r.placements, view, id, day)
 
 
+@app.get("/api/dashboard/college")
+async def dashboard_college(_: dict = Depends(user)):
+    """The dashboard at the top of the summary page (the whole college, from the timetable that is on show)."""
+    r = _need_run()
+    rub = _rubric(r)
+    return views.college_dash(S.problem, list(r.placements), (rub.get("summary") or None))
+
+
 @app.get("/api/search")
 async def search(q: str = "", _: dict = Depends(user)):
     r = _need_run()

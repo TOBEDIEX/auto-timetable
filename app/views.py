@@ -267,3 +267,48 @@ def dashboard(prob: Problem, placements: list, view: str, ent_id: str, today: in
             out["size"] = g.size
             out["advisors"] = [prob.teachers[a].name for a in g.advisors if a in prob.teachers] or ([g.advisor_text] if g.advisor_text else [])
     return out
+
+
+def college_dash(prob: Problem, placements: list, rubric_counts: dict | None = None) -> dict:
+    """The numbers behind the dashboard at the top of the summary page: how complete the timetable is, each teacher's load against what their time
+    allows, and how busy every day and period is for groups, teachers and rooms. All counted from the placements; nothing is estimated."""
+    from .shortfall import teacher_capacity
+    cfg = prob.config
+    D, P = cfg.days, cfg.periods
+    zero = lambda: [[0] * P for _ in range(D)]
+    g_busy, t_busy, r_busy = zero(), zero(), zero()
+    seen_t, seen_r = set(), set()
+    t_load: dict = {}
+    for pl in placements:
+        c = prob.courses.get(pl.course_id)
+        if not c:
+            continue
+        t_load[c.teacher_id] = t_load.get(c.teacher_id, 0) + pl.length
+        for d, p in pl.slots():
+            if d >= D or p >= P:
+                continue
+            g_busy[d][p] += 1
+            if (c.teacher_id, d, p) not in seen_t:
+                seen_t.add((c.teacher_id, d, p))
+                t_busy[d][p] += 1
+            if (pl.room_id, d, p) not in seen_r:
+                seen_r.add((pl.room_id, d, p))
+                r_busy[d][p] += 1
+    teachers = []
+    for t in prob.teachers.values():
+        n = t_load.get(t.id, 0)
+        if not n and not any(c.teacher_id == t.id for c in prob.courses.values()):
+            continue
+        cap = teacher_capacity(prob, t.id)
+        teachers.append({"id": t.id, "name": t.name, "periods": n, "capacity": cap,
+                         "wanted": sum(c.periods for c in prob.courses.values() if c.teacher_id == t.id)})
+    teachers.sort(key=lambda x: (-x["periods"], x["name"]))
+    breaks = [p for p in range(P) if cfg.is_break(p)]
+    return {
+        "days": [DAY_NAMES[d] for d in range(D)], "times": [cfg.time_of(p) for p in range(P)], "breaks": breaks,
+        "groups": len(prob.groups), "rooms": len(prob.rooms), "teachers_n": len(prob.teachers),
+        "heat": {"groups": g_busy, "teachers": t_busy, "rooms": r_busy},
+        "teachers": teachers,
+        "placed": sum(pl.length for pl in placements), "demand": sum(c.periods for c in prob.courses.values()),
+        "rubric": rubric_counts,
+    }

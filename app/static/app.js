@@ -891,6 +891,7 @@ async function loadScheduleInner() {
     m.teachers.slice(0, 200).map((t) => `<tr><td>${esc(t.name)}</td><td class="mono">${t.periods}</td><td class="mono">${t.days}</td><td class="mono">${t.avg_per_day}</td></tr>`).join("") + "</table>";
   renderCompare(rep.comparison);
   renderTests(rep); renderRubric(rep.rubric);
+  paintCollegeDash();
   await loadWho(); applyWhoView();
   await loadEntities(); await loadGrid(); doSearch();
   if (wasSetup) goTab("grid");
@@ -1890,4 +1891,67 @@ function sfShow(d) {
     try { await api("/api/shortfall/apply", { json: { draft_id: d.id } }); } catch (e) { toast(e.message, 7000); return; }
     sfDraft.used = true; closeShortfall(); toast("ใช้ฉบับร่างเป็นตารางหลักแล้ว"); await loadSchedule();
   });
+}
+
+
+/* ---------- the college dashboard (top of the summary page): rings, teacher load against capacity, busy-ness heatmaps ---------- */
+const CD_NOMOTION = () => window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+function cdCount(root) {
+  $$("[data-count]", root).forEach((el) => {
+    const n = +el.dataset.count, suf = el.dataset.suf || "";
+    if (CD_NOMOTION() || !(n > 0)) { el.textContent = n + suf; return; }
+    const t0 = performance.now(), dur = 800;
+    (function step(t) { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.textContent = Math.round(n * e) + suf; if (k < 1) requestAnimationFrame(step); })(t0);
+  });
+}
+function cdRing(parts, big, bigSuf, label, sub) {
+  let off = 0;
+  const segs = parts.filter((p) => p.v > 0).map((p, i) => { const s = `<circle class="seg" cx="18" cy="18" r="15.9155" pathLength="100" stroke="${p.c}" stroke-dasharray="${p.v} ${100 - p.v}" stroke-dashoffset="${-off}" style="--d:${0.1 + i * 0.15}s"/>`; off += p.v; return s; }).join("");
+  return `<div class="cd-ring"><svg viewBox="0 0 36 36" role="img" aria-label="${esc(label)}"><circle class="bg" cx="18" cy="18" r="15.9155"/>${segs}</svg>
+    <div><span class="big" data-count="${big}" data-suf="${bigSuf}">0</span><small>${esc(sub)}</small></div></div>`;
+}
+function cdHeat(d, kind) {
+  const grid = d.heat[kind], total = kind === "groups" ? d.groups : kind === "teachers" ? d.teachers_n : d.rooms, brk = new Set(d.breaks);
+  let h = `<div class="cd-heat" style="grid-template-columns:70px repeat(${d.times.length},minmax(0,1fr))"><span></span>${d.times.map((t, p) => `<span class="hh">${brk.has(p) ? "พัก" : p + 1}</span>`).join("")}`;
+  d.days.forEach((dn, di) => {
+    h += `<span class="rl">${esc(dn)}</span>`;
+    grid[di].forEach((n, p) => {
+      if (brk.has(p)) { h += '<span class="c brk"></span>'; return; }
+      const v = total ? Math.min(100, Math.round(100 * n / total)) : 0;
+      h += `<span class="c${v >= 55 ? " hi" : ""}" style="--v:${v};--d:${(di * 0.06 + p * 0.025).toFixed(2)}s" title="${esc(dn)} ${esc(d.times[p])} · ${n} จาก ${total}">${n || ""}</span>`;
+    });
+  });
+  return h + "</div>";
+}
+async function paintCollegeDash() {
+  const box = $("#cdbody"); if (!box) return;
+  let d; try { d = await api("/api/dashboard/college"); } catch { $("#cdash").hidden = true; return; }
+  $("#cdash").hidden = false;
+  const pct = d.demand ? Math.round(100 * d.placed / d.demand) : 0, miss = d.demand - d.placed;
+  const ru = d.rubric, rTot = ru ? ru.ok + ru.violated + ru.unavoidable + ru.na : 0;
+  const RC = { ok: "var(--ok)", bad: "var(--bad)", warn: "var(--gold)", na: "var(--line)" };
+  const rPct = (n) => rTot ? Math.round(1000 * n / rTot) / 10 : 0;
+  const top = d.teachers.slice(0, 40), maxCap = Math.max(1, ...top.map((t) => Math.max(t.capacity, t.periods)));
+  const full = d.teachers.filter((t) => t.wanted > t.capacity).length;
+  box.innerHTML = `
+    <div class="cd-row">
+      <div class="cd-card" style="--d:0s"><h4>ความครบของคาบ</h4>${cdRing([{ v: pct, c: miss ? RC.warn : RC.ok }], pct, "%", `วางได้ ${pct}%`, `วางได้ ${d.placed} จาก ${d.demand} คาบ${miss ? ` · ขาด ${miss} คาบ` : " · ครบทุกคาบ"}`)}</div>
+      <div class="cd-card" style="--d:.1s"><h4>เกณฑ์กรรมการ</h4>${ru ? cdRing([{ v: rPct(ru.ok), c: RC.ok }, { v: rPct(ru.unavoidable), c: RC.warn }, { v: rPct(ru.violated), c: RC.bad }, { v: rPct(ru.na), c: RC.na }], ru.ok, ` / ${rTot}`, `ผ่าน ${ru.ok} จาก ${rTot} ข้อ`, `ผ่าน ${ru.ok} · ไม่ผ่าน ${ru.violated} · เลี่ยงไม่ได้ตามข้อมูล ${ru.unavoidable} · ตรวจไม่ได้ ${ru.na}`)
+        + `<div class="cd-legend"><span><i style="background:${RC.ok}"></i>ผ่าน</span><span><i style="background:${RC.warn}"></i>เลี่ยงไม่ได้</span><span><i style="background:${RC.bad}"></i>ไม่ผ่าน</span><span><i style="background:${RC.na}"></i>ตรวจไม่ได้</span></div>` : '<p class="muted">ยังไม่มีผลตรวจ</p>'}</div>
+      <div class="cd-card" style="--d:.2s"><h4>ในหนึ่งสัปดาห์</h4><div class="cd-stats">
+        <div class="cd-stat"><b data-count="${d.groups}">0</b><span>กลุ่มเรียน</span></div><div class="cd-stat"><b data-count="${d.teachers_n}">0</b><span>ครู</span></div>
+        <div class="cd-stat"><b data-count="${d.rooms}">0</b><span>ห้อง</span></div><div class="cd-stat"><b data-count="${d.placed}">0</b><span>คาบที่วางแล้ว</span></div></div></div>
+    </div>
+    <div class="cd-card" style="--d:.15s"><h4>ภาระของครูแต่ละคน เทียบกับเวลาที่สอนได้</h4>
+      <div class="cd-bars">${top.map((t, i) => { const over = t.wanted > t.capacity, w = Math.round(100 * t.periods / maxCap), cp = Math.round(100 * t.capacity / maxCap);
+        return `<div class="cd-bar${over ? " full" : ""}" title="${esc(t.name)}: ได้ ${t.periods} คาบ จากที่ถูกกำหนด ${t.wanted} · สอนได้สูงสุด ${t.capacity}"><span class="nm">${esc(t.name)}</span>
+          <span class="cd-track"><i style="width:${w}%;--d:${Math.min(i, 20) * 0.04}s;background:${over ? "var(--bad)" : t.periods / Math.max(1, t.capacity) > 0.8 ? "var(--gold)" : "var(--brand)"}"></i><u style="left:${cp}%"></u></span>
+          <span class="v">${t.periods}/${t.wanted > t.capacity ? t.wanted : t.capacity}</span></div>`; }).join("")}</div>
+      <p class="cd-note">แท่ง = คาบที่ได้สอนในตารางนี้ · เส้นดำ = เวลาสอนได้สูงสุดของครู · แดง = ครูที่ถูกกำหนดคาบมากกว่าเวลาที่มี (${full} คน) ตัวเลขท้ายแถว = คาบที่ได้ / ที่ถูกกำหนด (แดง) หรือ / เวลาสอนได้สูงสุด${d.teachers.length > top.length ? ` · แสดง ${top.length} คนแรกจาก ${d.teachers.length}` : ""}</p></div>
+    <div class="cd-card" style="--d:.25s"><h4>ช่วงเวลาไหนแน่น</h4>
+      <div class="cd-tabs" role="group" aria-label="เลือกมุมมองฮีทแมพ"><button type="button" data-k="groups" aria-pressed="true">กลุ่มเรียนที่มีเรียน</button><button type="button" data-k="teachers" aria-pressed="false">ครูที่กำลังสอน</button><button type="button" data-k="rooms" aria-pressed="false">ห้องที่ถูกใช้</button></div>
+      <div id="cd_heat"></div><p class="cd-note">แต่ละช่อง = จำนวนที่ใช้อยู่ในคาบนั้น (สีเข้ม = ใช้มากเมื่อเทียบกับทั้งหมด) · ลายเฉียง = พัก</p></div>`;
+  const paint = (k) => { $("#cd_heat").innerHTML = cdHeat(d, k); $$(".cd-tabs button", box).forEach((b) => b.setAttribute("aria-pressed", b.dataset.k === k ? "true" : "false")); };
+  paint("groups"); $$(".cd-tabs button", box).forEach((b) => b.addEventListener("click", () => paint(b.dataset.k)));
+  cdCount(box);
 }
