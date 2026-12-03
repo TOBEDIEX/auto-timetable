@@ -22,6 +22,8 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
     def lab(d, p):
         return f"{DAY_SHORT[d]}{p + 1}"
 
+    shared_t = prob.joint_followers()
+
     for pl in placements:
         c = prob.courses.get(pl.course_id)
         if c is None:
@@ -42,15 +44,17 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         if r.type != c.room_type or r.capacity < need:   # the real head-count, not the one autofix relaxed
             note = " (ระบบผ่อนให้เพราะไม่มีห้องใหญ่พอ)" if g.relax_to and r.capacity >= g.need else ""
             bad_room.append(f"{c.id} ใช้ห้อง {r.name} ({r.type}, จุ {r.capacity}) แต่ต้องการ {c.room_type} สำหรับ {need} คน{note}")
-        t_day[(t.id, pl.day)] += pl.length
+        if c.id not in shared_t:
+            t_day[(t.id, pl.day)] += pl.length
+            t_week[t.id] += pl.length
         g_day[(g.id, pl.day)] += pl.length
-        t_week[t.id] += pl.length
         if c.candidates and t.id not in c.candidates:
             bad_teach.append(f"ครู {t.name} สอนวิชา {c.code or c.id} ซึ่งไม่อยู่ในรายการที่สอนได้")
         for (d, p) in pl.slots():
             if (d, p) in r.unavailable:
                 bad_unavail.append(f"ห้อง {r.name} ปิดใช้งาน {DAY_SHORT[d]}{p + 1} แต่ถูกจัด {c.id}")
-            t_use[(t.id, d, p)].append(c.id)
+            if c.id not in shared_t:   # taught together with another group by the same teacher: the teacher is there once
+                t_use[(t.id, d, p)].append(c.id)
             g_use[(g.id, d, p)].append(c.id)
             r_use[(r.id, d, p)].append(c.id)
             if (d, p) in t.unavailable:

@@ -62,11 +62,18 @@ def compute_metrics(prob: Problem, placements: list[Placement], weights=None) ->
     t_load = defaultdict(int)
     t_days = defaultdict(set)
     g_occ = defaultdict(set)
+    shared_t = prob.joint_followers()   # a class two groups share with one teacher is taught once: the teacher and the room are used once
+    seen_room: set = set()
     for pl in placements:
         c = prob.courses[pl.course_id]
-        r_used[pl.room_id] += pl.length
-        t_load[c.teacher_id] += pl.length
-        t_days[c.teacher_id].add(pl.day)
+        rk = (pl.room_id, pl.day, pl.start, pl.length)
+        if not (c.joint and rk in seen_room):
+            r_used[pl.room_id] += pl.length
+        if c.joint:
+            seen_room.add(rk)
+        if c.id not in shared_t:
+            t_load[c.teacher_id] += pl.length
+            t_days[c.teacher_id].add(pl.day)
         for (d, p) in pl.slots():
             g_occ[(c.group_id, d)].add(cfg.rank(p))  # rank: the lunch break is not an idle period
 

@@ -65,9 +65,11 @@ def evaluate(prob: Problem, placements: list[Placement], verification: dict, met
     for p in placements:
         by_course[p.course_id].append(p)
     load = defaultdict(int)
+    shared_t = prob.joint_followers()   # a class two groups share with one teacher counts once for that teacher
     for p in placements:
-        load[prob.courses[p.course_id].teacher_id] += p.length
-    demand = sum(c.periods for c in prob.courses.values())
+        if p.course_id not in shared_t:
+            load[prob.courses[p.course_id].teacher_id] += p.length
+    demand = sum(c.periods for c in prob.courses.values() if c.id not in shared_t)   # teaching periods that exist to give out
     teachers = list(prob.teachers.values())
     roles = {t.id: (getattr(t, "role", "") or "") for t in teachers}
 

@@ -483,6 +483,13 @@ def _rule_feasibility(prob, tload) -> list[dict]:
         if c.joint:
             by_joint[c.joint].append(c)
     for tag, cs in by_joint.items():   # a joint class meets all groups at once, so every group needs a different teacher
+        if prob.joint_one_teacher(tag):
+            fixed = {c.teacher_id for c in cs if c.teacher_id and not (c.candidates and c.auto_teacher)}
+            common = set.intersection(*[set(c.candidates) if c.candidates else ({c.teacher_id} if c.teacher_id else set()) for c in cs]) if cs else set()
+            if len(fixed) > 1 or (not fixed and not common):
+                out.append(_finding("error", 3, "เงื่อนไขที่เพิ่ม", f"วิชาเรียนรวม {cs[0].subject}: ทุกกลุ่มเรียนพร้อมกันกับครูคนเดียว แต่ " + ("ถูกกำหนดครูต่างกัน" if len(fixed) > 1 else "ไม่มีครูที่สอนได้ทุกกลุ่ม"),
+                                    "ให้ทุกกลุ่มใช้ครูคนเดียวกัน หรือเพิ่มครูที่สอนวิชานี้ได้ใน teach.csv", code="joint_teachers", source="condition"))
+            continue
         fixed = [c.teacher_id for c in cs if c.teacher_id and not (c.candidates and c.auto_teacher)]
         pool = {t for c in cs for t in (c.candidates if c.candidates else [c.teacher_id]) if t}
         if len(set(fixed)) < len(fixed):
@@ -502,9 +509,10 @@ def feasibility(prob) -> list[dict]:
     out: list[dict] = []
     cfg = prob.config
     load, tload = Counter(), Counter()
+    shared_t = prob.joint_followers()
     for c in prob.courses.values():
         load[c.group_id] += c.periods
-        if c.teacher_id and not (c.candidates and c.auto_teacher):   # an engine-chosen teacher can still change: no proof from it
+        if c.teacher_id and not (c.candidates and c.auto_teacher) and c.id not in shared_t:   # an engine-chosen teacher can still change: no proof from it
             tload[c.teacher_id] += c.periods
     gcap = {}
     for gid, n in load.items():
@@ -531,7 +539,7 @@ def feasibility(prob) -> list[dict]:
     deadline = time.monotonic() + 8.0
     by_teacher: dict = {}
     for c in prob.courses.values():
-        if c.teacher_id in prob.teachers and c.periods and not (c.candidates and c.auto_teacher):
+        if c.teacher_id in prob.teachers and c.periods and not (c.candidates and c.auto_teacher) and c.id not in shared_t:
             by_teacher.setdefault(c.teacher_id, []).append(c)
     for tid, cs in by_teacher.items():
         t = prob.teachers[tid]

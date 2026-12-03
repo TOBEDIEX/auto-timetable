@@ -72,10 +72,25 @@ def assign_teachers(prob: Problem, seed: int = 0, time_limit: float = 20.0, dete
         return stats
     t0 = time.time()
     fixed_courses = [c for c in prob.courses.values() if c.teacher_id and not (c.candidates and c.auto_teacher)]
+    # "JS:" joint classes: one teacher for all the groups, whose time counts once. `lead` is the course that carries the load.
+    one_t = defaultdict(list)
+    for c in prob.courses.values():
+        if prob.joint_one_teacher(c.joint):
+            one_t[c.joint].append(c)
+    fixed_in_tag = {tag: [c for c in cs if c in fixed_courses] for tag, cs in one_t.items()}
+    followers = set()
+    for tag, cs in one_t.items():
+        cs.sort(key=lambda c: c.id)
+        fx = fixed_in_tag[tag]
+        lead = fx[0] if fx else next((c for c in cs), None)
+        followers |= {c.id for c in cs if c is not lead}
+    skip_fixed = prob.joint_followers() | {c.id for c in fixed_courses if c.id in followers}
     caps = {tid: _caps(prob, t) for tid, t in prob.teachers.items()}
     fixed_load = defaultdict(int)
     fixed_blocks = defaultdict(lambda: defaultdict(int))
     for c in fixed_courses:
+        if c.id in skip_fixed:
+            continue
         fixed_load[c.teacher_id] += c.periods
         for L, n in _lengths(c).items():
             fixed_blocks[c.teacher_id][L] += n
@@ -101,7 +116,8 @@ def assign_teachers(prob: Problem, seed: int = 0, time_limit: float = 20.0, dete
             v = m.new_bool_var(f"w_{c.id}_{tid}")
             w[(c.id, tid)] = v
             vs.append(v)
-            per_teacher[tid].append((c, v, lens))
+            if c.id not in followers:
+                per_teacher[tid].append((c, v, lens))
         m.add_exactly_one(vs)
 
     # a joint class meets all its groups at the same moment: two of its courses can never share a teacher
@@ -111,11 +127,32 @@ def assign_teachers(prob: Problem, seed: int = 0, time_limit: float = 20.0, dete
             by_joint[c.joint].append(c)
     free_ids = {c.id for c in free}
     for tag, cs in by_joint.items():
+        if prob.joint_one_teacher(tag):
+            continue
         for tid in prob.teachers:
             terms = [w[(c.id, tid)] if c.id in free_ids and (c.id, tid) in w else 1 for c in cs
                      if (c.id in free_ids and (c.id, tid) in w) or (c.id not in free_ids and c.teacher_id == tid)]
             if len(terms) > 1:
                 m.add(sum(terms) <= 1)
+
+    for tag, cs in one_t.items():   # one teacher for every group of the class
+        fx = fixed_in_tag[tag]
+        mine = [c for c in cs if c.id in free_ids]
+        if fx:
+            for c in mine:
+                for tid in prob.teachers:
+                    if (c.id, tid) in w and tid != fx[0].teacher_id:
+                        m.add(w[(c.id, tid)] == 0)
+        elif len(mine) > 1:
+            for c in mine[1:]:
+                for tid in prob.teachers:
+                    a_, b_ = w.get((mine[0].id, tid)), w.get((c.id, tid))
+                    if a_ is not None and b_ is not None:
+                        m.add(a_ == b_)
+                    elif a_ is not None:
+                        m.add(a_ == 0)
+                    elif b_ is not None:
+                        m.add(b_ == 0)
 
     over_terms, util_vars, under_terms, change_terms = [], [], [], []
     for c in free:   # stability: keep the teacher the course already has unless a cap or minimum says otherwise

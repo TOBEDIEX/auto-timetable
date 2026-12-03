@@ -23,7 +23,7 @@ from .model import DAY_NAMES, DAY_SHORT, Placement, Problem, is_computer_dept
 
 # Facts the administrator tells the system (who is head, who advises a class, which room is a computer room) and rules built on them.
 FACT_KINDS = ("teacher_role", "group_advisor", "room_type", "subject_type")
-RULE_KINDS = ("teacher_hours", "teacher_every_day", "subject_advisor_only", "subject_joint", "group_practice_limit", "course_teacher")
+RULE_KINDS = ("teacher_hours", "teacher_every_day", "subject_advisor_only", "subject_joint", "group_practice_limit", "course_teacher", "groups_joint_common")
 # Wishes ("ถ้าเป็นไปได้"): the solver tries to honour them but never at the price of an unplaced class or a broken hard rule.
 SOFT_KINDS = ("teacher_avoid", "soft_end", "teachers_even", "subject_same_teacher")
 NEW_KINDS = FACT_KINDS + RULE_KINDS + SOFT_KINDS
@@ -466,6 +466,42 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         return {"action": kind, "course_ids": ids, "tag": tag, "key": f"{kind}:{','.join(ids)}",
                 "text": f"วิชา {cs[0].subject} เรียนรวม {len(cs)} กลุ่ม ({names}) เวลาเดียวกัน ห้องเดียวกัน (รวม {total} คน)"
                         + ("" if rooms else f" · ยังไม่มีห้องชนิด {cs[0].room_type} ที่จุ {total} คน")}, ""
+    if kind == "groups_joint_common":
+        # The common ("สามัญ") subjects of some groups: the general-education codes (20000/20001/30000/30001-xxxx; department subjects are 219/319...),
+        # and by default only those with practice hours and no theory (what the judges named). The groups study them together, one teacher.
+        only_practice = a.get("only_practice") is not False
+        gs = [g for g in (find_group(prob, r) for r in _refs(a, "groups", "group")) if g]
+        if len({g.id for g in gs}) < 2:
+            return None, "เรียนรวมวิชาสามัญต้องระบุกลุ่มเรียนอย่างน้อย 2 กลุ่ม (เช่น สทส.1/1 และ สทส.1/2)"
+        gids = sorted({g.id for g in gs})
+        by_key: dict = defaultdict(list)
+        for c in prob.courses.values():
+            if c.group_id in gids and c.periods and re.match(r"[23]000[01]", str(c.code or "")) and (not only_practice or (c.theory == 0 and (c.practice or 0) > 0)):
+                by_key[c.code or c.subject].append(c)
+        made, skipped = [], []
+        for key, cs in sorted(by_key.items()):
+            if len(cs) < 2:
+                continue   # only one of the groups studies it: nobody to study it with
+            label = cs[0].subject
+            if len({c.group_id for c in cs}) != len(cs):
+                skipped.append(f"{label} (กลุ่มหนึ่งลงทะเบียนซ้ำ)")
+            elif len({c.periods for c in cs}) > 1 or len({max(1, c.block) for c in cs}) > 1:
+                skipped.append(f"{label} (จำนวนคาบหรือความยาวช่วงเรียนไม่เท่ากัน)")
+            elif len({c.room_type for c in cs}) > 1:
+                skipped.append(f"{label} (ใช้ห้องต่างชนิดกัน)")
+            elif len({c.teacher_id for c in cs if c.teacher_id and not (c.candidates and c.auto_teacher)}) > 1:
+                skipped.append(f"{label} (ข้อมูลกำหนดครูต่างกัน ต้องเป็นครูคนเดียว)")
+            else:
+                made.append((key, cs))
+        if not made:
+            return None, "ไม่พบวิชาสามัญ (รหัส 20000/20001/30000/30001" + (" และมีแต่คาบปฏิบัติ ไม่มีทฤษฎี" if only_practice else "") + ") ที่กลุ่มเหล่านี้ลงทะเบียนตรงกัน" + (f" · ข้ามเพราะ {'; '.join(skipped[:3])}" if skipped else "")
+        ids = sorted(c.id for _, cs in made for c in cs)
+        tags = {c.id: "JS:" + key for key, cs in made for c in cs}
+        names = ", ".join(sorted(g.name for g in (prob.groups[i] for i in gids)))
+        periods = sum(cs[0].periods for _, cs in made)
+        return {"action": kind, "groups": gids, "only_practice": only_practice, "course_ids": ids, "tags": tags, "key": f"{kind}:{','.join(gids)}",
+                "text": f"วิชาสามัญ ({len(made)} วิชา รวม {periods} คาบ/กลุ่ม" + (": มีแต่คาบปฏิบัติ ไม่มีทฤษฎี" if only_practice else "") + ") กลุ่ม {names} เรียนรวมกัน เวลาเดียวกัน ห้องเดียวกัน ครูคนเดียว"
+                        + (f" · ข้าม {len(skipped)} วิชา ({'; '.join(skipped[:2])})" if skipped else "")}, ""
     if kind == "course_teacher":
         # Handing courses to another teacher (from the "options when the timetable is incomplete" panel). A teacher who may already teach
         # them just takes over; one who may not needs grant=true, which writes that right into the data and says so in the condition.
@@ -551,6 +587,12 @@ def _apply_new(prob: Problem, c: dict, rec: dict) -> Optional[dict]:
             return None
         for i in c["course_ids"]:
             prob.courses[i].joint = c["tag"]
+    elif kind == "groups_joint_common":
+        rec["changes"] = [[i, prob.courses[i].joint] for i in c["course_ids"]]
+        if all(prob.courses[i].joint == c["tags"][i] for i in c["course_ids"]):
+            return None
+        for i in c["course_ids"]:
+            prob.courses[i].joint = c["tags"][i]
     elif kind == "teachers_even":
         rec["changes"] = [[t.id, t.even] for t in prob.teachers.values()]   # one even-group at a time: a newer one replaces it
         if {t.id for t in prob.teachers.values() if t.even} == set(c["teachers"]):
@@ -620,7 +662,7 @@ def _revert_new(prob: Problem, rec: dict) -> None:
             prob.courses[ch[0]].room_type = ch[1]
         elif kind == "teacher_hours" and ch[0] in prob.teachers:
             prob.teachers[ch[0]].min_per_week, prob.teachers[ch[0]].max_per_week = ch[1], ch[2]
-        elif kind == "subject_joint" and ch[0] in prob.courses:
+        elif kind in ("subject_joint", "groups_joint_common") and ch[0] in prob.courses:
             prob.courses[ch[0]].joint = ch[1]
         elif kind == "teacher_every_day" and ch[0] in prob.teachers:
             prob.teachers[ch[0]].every_day = ch[1]
@@ -681,6 +723,12 @@ def _impact_new(prob: Problem, placements: list[Placement], a: dict) -> list[Pla
             if pl.course_id in a["course_ids"]:
                 by[pl.index].add((pl.day, pl.start))
         return [pl for pl in placements if pl.course_id in a["course_ids"] and len(by[pl.index]) > 1]
+    if kind == "groups_joint_common":
+        by = defaultdict(set)
+        for pl in placements:
+            if pl.course_id in a["course_ids"]:
+                by[(a["tags"][pl.course_id], pl.index)].add((pl.day, pl.start))
+        return [pl for pl in placements if pl.course_id in a["course_ids"] and len(by[(a["tags"][pl.course_id], pl.index)]) > 1]
     if kind == "subject_type":
         return [pl for pl in placements if pl.course_id in a["course_ids"] and prob.rooms[pl.room_id].type != a["room_type"]]
     return []

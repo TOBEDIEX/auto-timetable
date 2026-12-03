@@ -39,6 +39,9 @@ def grid(prob: Problem, placements: list[Placement], view: str, ent_id: str) -> 
             "group": prob.groups[c.group_id].name, "teacher": prob.teachers[c.teacher_id].name,
             "room": prob.rooms[pl.room_id].name, "start": pl.start, "length": pl.length, "index": pl.index,
         }
+        old = cells[pl.day][pl.start]
+        if old and view != "group" and old["index"] == info["index"] and old["length"] == info["length"] and old["group"] != info["group"] and old["subject"] == info["subject"]:
+            info = {**old, "group": f"{old['group']} + {info['group']}"}   # one class taught to two groups together: one cell in the teacher's / room's week
         cells[pl.day][pl.start] = info
     unavailable = []
     if view == "teacher" and ent_id in prob.teachers:
@@ -279,11 +282,13 @@ def college_dash(prob: Problem, placements: list, rubric_counts: dict | None = N
     g_busy, t_busy, r_busy = zero(), zero(), zero()
     seen_t, seen_r = set(), set()
     t_load: dict = {}
+    shared_t = prob.joint_followers()
     for pl in placements:
         c = prob.courses.get(pl.course_id)
         if not c:
             continue
-        t_load[c.teacher_id] = t_load.get(c.teacher_id, 0) + pl.length
+        if c.id not in shared_t:
+            t_load[c.teacher_id] = t_load.get(c.teacher_id, 0) + pl.length
         for d, p in pl.slots():
             if d >= D or p >= P:
                 continue
@@ -301,7 +306,7 @@ def college_dash(prob: Problem, placements: list, rubric_counts: dict | None = N
             continue
         cap = teacher_capacity(prob, t.id)
         teachers.append({"id": t.id, "name": t.name, "periods": n, "capacity": cap,
-                         "wanted": sum(c.periods for c in prob.courses.values() if c.teacher_id == t.id)})
+                         "wanted": prob.teacher_periods(t.id)})
     teachers.sort(key=lambda x: (-x["periods"], x["name"]))
     breaks = [p for p in range(P) if cfg.is_break(p)]
     return {

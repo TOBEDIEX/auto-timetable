@@ -47,7 +47,8 @@ def missing_courses(prob, placements) -> list:
 
 def teacher_load(prob, tid: str, plus=()) -> int:
     """Periods the teacher holds now (every course whose teacher is this one), plus the courses about to be handed to them."""
-    return sum(c.periods for c in prob.courses.values() if c.teacher_id == tid and c not in plus) + sum(c.periods for c in plus)
+    skip = prob.joint_followers()
+    return sum(c.periods for c in prob.courses.values() if c.teacher_id == tid and c not in plus and c.id not in skip) + sum(c.periods for c in plus)
 
 
 def teacher_capacity(prob, tid: str) -> int:
@@ -66,9 +67,10 @@ def diagnose(prob, placements, budget: float = 8.0) -> dict:
     cfg = prob.config
     deadline = time.monotonic() + budget
     by_t: dict = defaultdict(list)
+    shared_t = prob.joint_followers()   # a class two groups share with one teacher is taught once
     for c in prob.courses.values():
         f = forced_teacher(c)
-        if f in prob.teachers and c.periods:
+        if f in prob.teachers and c.periods and c.id not in shared_t:
             by_t[f].append(c)
     causes = []
     for tid, cs in sorted(by_t.items(), key=lambda kv: -sum(c.periods for c in kv[1])):

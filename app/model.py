@@ -224,6 +224,33 @@ class Problem:
                 out.append(Unit(len(out), c.id, i, ln))
         return out
 
+    @staticmethod
+    def joint_one_teacher(tag: str) -> bool:
+        """"JS:" joint classes are taught by ONE teacher to all the groups together (the common subjects of groups that study them jointly);
+        other joint classes bring a teacher per group."""
+        return bool(tag) and tag.startswith("JS:")
+
+    def joint_followers(self) -> set:
+        """Courses that one teacher teaches TOGETHER with another group's course (same joint tag, same teacher): the teacher is in the room
+        once, so only the first of them (by id) counts for the teacher's time, load and clashes. The others are the 'followers'."""
+        first: dict = {}
+        out = set()
+        for cid in sorted(self.courses):
+            c = self.courses[cid]
+            if not c.joint or not c.teacher_id:
+                continue
+            k = (c.joint, c.teacher_id)
+            if k in first:
+                out.add(cid)
+            else:
+                first[k] = cid
+        return out
+
+    def teacher_periods(self, teacher_id: str) -> int:
+        """Periods this teacher has to teach in a week: a class taught to two groups together is one class."""
+        skip = self.joint_followers()
+        return sum(c.periods for c in self.courses.values() if c.teacher_id == teacher_id and c.id not in skip)
+
     def joint_size(self, course: Course) -> int:
         """Head-count of a course; a joint class needs a room for all of its groups together."""
         if not course.joint:

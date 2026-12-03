@@ -433,6 +433,12 @@ def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str
             actions.append({"action": kind, "teacher": teachers[0][0], "value": n})
             continue
 
+        # --- "<group> และ <group> เรียนวิชาสามัญรวมกัน": the subjects with practice hours only, studied together, one teacher
+        if len(groups) >= 2 and re.search(r"สามัญ", c) and re.search(KW_JOINT + r"|รวมกัน", c):
+            actions.append({"action": "groups_joint_common", "groups": [g[0] for g in groups],
+                            **({"only_practice": False} if re.search(r"สามัญทั้งหมด|ทุกวิชาสามัญ|วิชาสามัญทุกวิชา", c) else {})})
+            continue
+
         # --- subject: periods / cancel / pin / forbid
         if subjects:
             sid = subjects[0][0]

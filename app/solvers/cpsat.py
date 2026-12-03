@@ -39,6 +39,10 @@ class Fixed:
 
     def add(self, prob, pl):
         c = prob.courses[pl.course_id]
+        if c.id in prob.joint_followers():   # taught together with another group by the same teacher: counted once, with the first
+            for (d, p) in pl.slots():
+                self.r_busy.add((pl.room_id, d, p))
+            return
         for (d, p) in pl.slots():
             self.t_busy.add((c.teacher_id, d, p))
             self.r_busy.add((pl.room_id, d, p))
@@ -304,6 +308,7 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
     avoid_terms = []
     lf = late_from(cfg)
     late_gd = defaultdict(list)   # (group, day) -> blocks reaching the wished end of day
+    shared_t = prob.joint_followers()   # taught together with another group by the same teacher: the teacher's time is taken once, by the first
     for u in units:
         o = opts[u.uid]
         if not o.times:
@@ -321,11 +326,13 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
                 if freeze and u.uid in freeze:
                     m.add(v == 1)  # local repair: this block stays exactly where it was
             for p in range(s, s + u.length):
-                tcov[(c.teacher_id, d, p)].append(v)
+                if c.id not in shared_t:
+                    tcov[(c.teacher_id, d, p)].append(v)
                 gcov[(c.group_id, d, p)].append(v)
                 if joint_ref.get(u.uid, u.uid) == u.uid:   # a joint follower sits in the reference's room
                     hall[(c.room_type, prob.joint_size(c), d, p)].append(v)
-            tday[(c.teacher_id, d)].append((u.length, v))
+            if c.id not in shared_t:
+                tday[(c.teacher_id, d)].append((u.length, v))
             gday[(c.group_id, d)].append((u.length, v))
             if cfg.practice_cap and d in cfg.practice_cap and (c.practice or 0) > 0:
                 pday[(c.group_id, d, c.id)].append(v)
