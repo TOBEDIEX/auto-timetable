@@ -886,6 +886,10 @@ async function loadScheduleInner() {
     ["", "⏱", m.latest_end ? `เลิกช้าสุด ${m.latest_end} น.` : "เลิกช้าสุด –", m.late_group_days ? `${m.late_group_days} วันเรียนของกลุ่มเลิกหลัง 16:00${m.late_forced_min ? " (เลี่ยงไม่ได้อย่างน้อย " + m.late_forced_min + ")" : ""}` : "ไม่มีวันเรียนที่เลิกหลัง 16:00"],
   ].map(([c, ic, t, s]) => `<div class="sumi ${c}"><i>${ic}</i><div><b>${esc(t)}</b><span>${esc(s)}</span></div></div>`).join("");
   paintShortBar(missingN);
+  if (missingN && me && me.role === "admin") {   // an incomplete timetable is never left silent: the method is offered once for each timetable
+    let seen = ""; try { seen = sessionStorage.getItem("tt_sf_offered") || ""; sessionStorage.setItem("tt_sf_offered", String(rep.run.id)); } catch { /* ignore */ }
+    if (seen !== String(rep.run.id)) setTimeout(() => openShortfall(), 500);
+  }
   $("#vstats").innerHTML = [
     [v.conflicts, "คาบที่ชนกัน", v.conflicts ? "bad" : "ok"],
     [`${m.placed_periods}/${m.demand_periods}`, "คาบที่วางได้", m.placed_periods < m.demand_periods ? "bad" : "ok"],
@@ -1559,6 +1563,13 @@ function renderWhy(ex) {
     ${ex.tips && ex.tips.length ? `<h5 class="tiph">ข้อเสนอแนะในการปรับข้อความ</h5>${ul(ex.tips)}` : ""}
   </details>`;
 }
+/* how the assistant read a message is hidden unless asked for (the assistant itself stays on) */
+(function () {
+  const box = $("#ai_showwhy"), log = $("#ai_log"); if (!box || !log) return;
+  let on = false; try { on = localStorage.getItem("tt_show_why") === "1"; } catch { /* ignore */ }
+  box.checked = on; log.classList.toggle("showwhy", on);
+  box.addEventListener("change", () => { log.classList.toggle("showwhy", box.checked); try { localStorage.setItem("tt_show_why", box.checked ? "1" : "0"); } catch { /* ignore */ } });
+})();
 function aiBubble(cls, html) { const d = document.createElement("div"); d.className = "bub " + cls; d.innerHTML = html; const log = $("#ai_log"); log.appendChild(d); log.scrollTop = log.scrollHeight; return d; }
 function aiReset() { aiHist = []; $("#ai_log").innerHTML = ""; }
 async function aiSend() {
@@ -1850,8 +1861,21 @@ async function openShortfall() {
   });
   if (d.unproved) h += `<div class="sfno"><b>รอบนี้ยังจัดได้ไม่ครบ</b>${d.proved_min ? ` (ส่วนที่เหลืออีก ${d.unproved} คาบ)` : ""} · ${esc(d.note)}<div class="sfrow"><button type="button" class="btn sm sf_retry">ลองจัดใหม่ด้วยเวลานานขึ้น (ไม่แก้ข้อมูล)</button></div></div>`;
   if (!causes.length && !d.unproved) h += '<div class="sfno">ไม่พบส่วนที่ขาด</div>';
-  h += '<div id="sf_draft"></div>';
-  body.innerHTML = h;
+  const rec = d.recommended;
+  const top = rec ? `<div class="sfrec"><span class="pill ok">วิธีที่ระบบเลือกให้ (ดีที่สุดที่หาได้)</span>
+      <h4>${esc(rec.text)} → ครู ${esc(rec.teacher_name)}</h4>
+      <p>ครู ${esc(rec.from_name)} สอน ${rec.from_before} → ${rec.from_after} คาบ (สอนได้สูงสุด ${rec.from_capacity}) · ครู ${esc(rec.teacher_name)} ภาระ ${rec.before} → ${rec.after} คาบ จากที่สอนได้ ${rec.capacity} · ครูที่รับมีสิทธิ์สอนวิชานี้ตามข้อมูลอยู่แล้ว เงื่อนไขที่ตั้งไว้ใช้ครบทุกข้อ</p>
+      <p class="muted">กด “ใช้วิธีนี้” ระบบจัดตารางฉบับร่างให้ก่อน ถ้าวางได้ไม่น้อยกว่าเดิมและไม่มีคาบชน จะใช้เป็นตารางหลักทันที แล้วแสดงตารางสุดท้าย</p>
+      <div class="sfrow"><button type="button" class="btn primary lg" id="sf_auto">ใช้วิธีนี้</button><button type="button" class="btn" id="sf_keep">ใช้ตารางที่ได้ตอนนี้ (ขาด ${d.missing} คาบ)</button></div>
+      <div class="sfrow"><button type="button" class="btn sm" id="sf_moreb" aria-expanded="false">ทางเลือกอื่น</button><button type="button" class="btn sm" id="sf_retryb">จัดใหม่ด้วยเวลานานขึ้น</button></div></div>`
+    : `<div class="sfno"><b>ยังไม่มีวิธีที่ระบบเลือกให้อัตโนมัติ</b> ไม่พบครูที่มีสิทธิ์สอนและมีเวลาพอตามข้อมูล ดูทางเลือกด้านล่างหรือแก้ที่ข้อมูล</div>`;
+  body.innerHTML = top + '<div id="sf_draft"></div>' + `<div id="sf_more"${rec ? " hidden" : ""}>${h}</div>`;
+  if (rec) {
+    $("#sf_auto").addEventListener("click", () => sfRun({ course_ids: rec.course_ids, teacher: rec.teacher, grant: false, confirm: false }, true));
+    $("#sf_keep").addEventListener("click", () => closeShortfall());
+    $("#sf_moreb").addEventListener("click", (e) => { const m = $("#sf_more"); m.hidden = !m.hidden; e.currentTarget.setAttribute("aria-expanded", m.hidden ? "false" : "true"); });
+    $("#sf_retryb").addEventListener("click", () => sfRun({ retry: true }));
+  }
   window._sfOpts = d.options;
   $$(".sf_try", body).forEach((b) => b.addEventListener("click", () => {
     const box = b.closest(".sfopt"), [tid, n] = box.dataset.opt.split(":"), o = window._sfOpts[tid][+n];
@@ -1861,7 +1885,7 @@ async function openShortfall() {
   }));
   $$(".sf_retry", body).forEach((b) => b.addEventListener("click", () => sfRun({ retry: true })));
 }
-async function sfRun(payload) {
+async function sfRun(payload, auto = false) {
   const out = $("#sf_draft"); sfStop();
   if (sfDraft && !sfDraft.used) api("/api/shortfall/draft/" + sfDraft.id, { method: "DELETE" }).catch(() => {});
   out.innerHTML = '<div class="sfres"><b id="sf_prog">กำลังจัดฉบับร่าง…</b> <button type="button" class="btn sm" id="sf_cancel">ยกเลิก</button></div>'; out.scrollIntoView({ block: "nearest" });
@@ -1874,7 +1898,14 @@ async function sfRun(payload) {
       if (j.status === "running") { const p = $("#sf_prog"); if (p) p.textContent = `กำลังจัดฉบับร่าง… ${Math.round(j.elapsed)} / ${Math.round(j.limit)} วินาที`; sfPoll = setTimeout(tick, 1000); return; }
       if (j.status === "error") { out.innerHTML = `<div class="msg e">เกิดข้อผิดพลาด: ${esc(j.error)}</div>`; return; }
       if (j.status === "cancelled" && !j.run_id) { out.innerHTML = '<div class="sfno">ยกเลิกแล้ว ไม่มีฉบับร่าง</div>'; return; }
-      sfShow(await api("/api/shortfall/draft/" + r.draft_id));
+      const dd = await api("/api/shortfall/draft/" + r.draft_id);
+      const sm = dd.summary;
+      if (auto && !dd.stale && sm && sm.placed_after >= sm.placed_before && !sm.conflicts_after) {   // the agreed method: use it, then show the final table
+        await api("/api/shortfall/apply", { json: { draft_id: dd.id } });
+        sfDraft.used = true; closeShortfall(); toast(`ใช้วิธีนี้แล้ว วางได้ ${sm.placed_after}/${sm.demand} คาบ`, 6000); await loadSchedule(); goTab("grid"); return;
+      }
+      if (auto) out.insertAdjacentHTML("beforebegin", '<div class="sfno">ฉบับร่างนี้ไม่ได้ผลดีกว่าตารางหลัก จึงยังไม่เปลี่ยนตารางหลัก ดูรายละเอียดด้านล่างแล้วเลือกเอง</div>');
+      sfShow(dd);
     } catch (e) { out.innerHTML = `<div class="msg e">${esc(e.message)}</div>`; }
   })();
 }

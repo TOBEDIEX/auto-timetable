@@ -482,10 +482,6 @@
       <div id="schedbody" hidden>
         <div id="notice" class="notice" hidden role="status" aria-live="polite"></div>
         <div class="sum" id="sum"></div>
-        <div class="outbar" id="outbar" hidden>
-          <span id="outtext"></span>
-          <span class="outbtns"><a class="btn sm primary" href="/api/export/official" download="output.csv">ดาวน์โหลด output.csv</a><button type="button" class="btn sm" id="outview">ดูตัวอย่าง</button></span>
-        </div>
         <div class="shortbar admin-only" id="shortbar" hidden>
           <span id="shorttext"></span>
           <button type="button" class="btn sm" id="shortbtn">ดูทางเลือกเมื่อจัดตารางไม่ครบ</button>
@@ -525,6 +521,11 @@
         </div>
 
         <div id="sec-grid">
+          <div class="outbar" id="outbar" hidden>
+          <span id="outtext"></span>
+          <span class="outbtns"><a class="btn sm primary" href="/api/export/official" download="output.csv">ดาวน์โหลด output.csv</a><button type="button" class="btn sm" id="outview">ดูตัวอย่าง</button></span>
+        </div>
+
           <div class="toolbar">
             <div class="seg" id="vm" role="group" aria-label="มุมมอง">
               <button data-v="group" aria-pressed="true">กลุ่มเรียน</button>
@@ -589,6 +590,7 @@
           <section class="panel step p-cond">
             <h3><span id="step1title">บอกสิ่งที่อยากเปลี่ยน</span> <span class="pill" id="llmmode">rule-based</span></h3>
             <p class="lead">พิมพ์เป็นภาษาไทย แล้วระบบจะสรุปให้ตรวจก่อนใช้ เช่น “ครูสมชายไม่ว่างวันศุกร์”</p>
+            <label class="whytoggle muted"><input type="checkbox" id="ai_showwhy"> แสดงวิธีที่ผู้ช่วยคิดและตีความข้อความ</label>
             <div id="ai_log" class="chatlog" aria-live="polite"></div>
             <div class="chips" id="ai_chips" aria-label="ตัวอย่างข้อความ"></div>
             <div class="chatbox"><input id="ai_text" type="text" placeholder="พิมพ์ข้อความที่นี่ แล้วคลิก ส่ง" aria-label="ข้อความถึงผู้ช่วย"><button class="btn primary lg" id="ai_go" type="button">ส่ง</button></div>

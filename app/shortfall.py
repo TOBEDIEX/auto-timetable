@@ -187,10 +187,27 @@ def options(prob, cause: dict, limit_candidates: int = 5) -> list:
     return out
 
 
+def recommended(report: dict):
+    """The one choice the system puts first: for the biggest proved shortage, the first transfer whose receiving teacher has the right to teach it
+    (teach.csv) and has the time for it. Nothing outside teach.csv is ever recommended; None when there is no such choice."""
+    for c in report.get("causes", []):
+        if c.get("kind") != "teacher_capacity":
+            continue
+        for o in report["options"].get(c["teacher_id"], []):
+            if o["no_eligible"] or not o["eligible"] or not o["eligible"][0]["fits"]:
+                continue
+            x = o["eligible"][0]
+            return {"teacher_id": c["teacher_id"], "course_ids": o["course_ids"], "teacher": x["teacher_id"], "teacher_name": x["name"],
+                    "text": o["text"], "from_name": o["from_name"], "from_before": o["from_before"], "from_after": o["from_after"],
+                    "from_capacity": o["from_capacity"], "before": x["before"], "after": x["after"], "capacity": x["capacity"], "periods": o["periods"]}
+    return None
+
+
 def options_report(prob, placements) -> dict:
     """Everything the panel shows: the diagnosis, the options per proved shortage, and what stays unproved."""
     d = diagnose(prob, placements)
     d["options"] = {c["teacher_id"]: options(prob, c) for c in d["causes"] if c["kind"] == "teacher_capacity"}
+    d["recommended"] = recommended(d)
     if d["unproved"]:
         d["note"] = ("รอบนี้ยังจัดได้ไม่ครบ " + (f"อีก {d['unproved']} คาบ " if d["proved_min"] else "") +
                      "ระบบยังพิสูจน์สาเหตุของส่วนนี้ไม่ได้ จึงไม่เดาสาเหตุ ลองจัดใหม่ด้วยเวลานานขึ้นอาจได้เพิ่ม")

@@ -1054,3 +1054,11 @@ dialog#mgdlg::backdrop{background:rgba(0,0,0,.45)}
 
 .cav.cavimg{background:#fff!important;border:1px solid var(--line);padding:3px;overflow:hidden}.cav.cavimg img{width:100%;height:100%;object-fit:contain;display:block}
 }
+
+/* the assistant's reading of a message: shown only when the box above the chat is ticked */
+#ai_log:not(.showwhy) .why{display:none}
+.whytoggle{display:flex;gap:8px;align-items:center;font-size:14px;margin:6px 0}
+
+.sfrec{border:2px solid var(--ok,#1a8a4a);border-radius:var(--r-md,12px);background:var(--paper,#fff);padding:14px 18px;margin:8px 0 12px}
+.sfrec h4{margin:8px 0 6px;font-size:18px}
+.sfrec .sfrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
