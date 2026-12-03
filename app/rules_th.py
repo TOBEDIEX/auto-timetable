@@ -459,11 +459,13 @@ def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str
         if re.search(r"สามัญ", c) and re.search(KW_JOINT + r"|รวมกัน|ร่วมกัน|เรียนร่วม", c):
             gids = [g[0] for g in groups]
             gids += [i for i in find_groups_short(prob, c) if i not in gids]
-            if len(gids) < 2:
-                need = need or "วิชาสามัญให้กลุ่มไหนเรียนรวมกันครับ (ระบุอย่างน้อย 2 กลุ่ม เช่น สทส.1/1 และ สทส.1/2)"
+            if re.search(r"เป็นคู่|ทุกคู่|จับคู่|ทุกกลุ่ม|ทุกห้อง", c):   # "every pair": the numbers in the sentence are only examples
+                gids = []
+            if len(gids) == 1:
+                need = need or "วิชาสามัญให้กลุ่มไหนเรียนรวมกับกลุ่มนี้ครับ (ระบุอีกกลุ่ม เช่น สทส.1/1 และ สทส.1/2) หรือไม่ระบุกลุ่มเลยเพื่อจับคู่ให้ทุกกลุ่ม (1/1+1/2, 1/3+1/4 ...)"
                 continue
-            actions.append({"action": "groups_joint_common", "groups": gids,
-                            **({"only_practice": False} if re.search(r"สามัญทั้งหมด|ทุกวิชาสามัญ|วิชาสามัญทุกวิชา", c) else {})})
+            actions.append({"action": "groups_joint_common", **({"groups": gids} if gids else {}),
+                            **({"only_practice": True} if re.search(r"มีแต่คาบปฏิบัติ|ไม่มีทฤษฎี|เฉพาะคาบปฏิบัติ|เฉพาะปฏิบัติ", c) else {})})
             continue
 
         # --- subject: periods / cancel / pin / forbid

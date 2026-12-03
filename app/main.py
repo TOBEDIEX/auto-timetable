@@ -1430,6 +1430,9 @@ async def assistant_status(_: dict = Depends(user)):
         last = [q for q in range(cfg.periods) if not cfg.is_break(q)]
         if last:   # the clock time comes from the uploaded timeslots, not a fixed 17:00
             ex.append(f"ปิดคาบหลัง {cfg.time_of(last[-1])} ทุกกลุ่ม")
+        from .conditions import pair_groups
+        if pair_groups(S.problem):   # groups 1/1 + 1/2, 1/3 + 1/4 ... can study the common subjects together
+            ex.append("กลุ่มเรียนที่เป็นคู่ (1/1 กับ 1/2, 1/3 กับ 1/4) เรียนวิชาสามัญรวมกัน")
         ex.append("ทำไมจัดตารางไม่ครบ")
     return {"llm": assistant.llm_available(), **assistant.llm_info(), "examples": ex}
 

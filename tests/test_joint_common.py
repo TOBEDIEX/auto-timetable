@@ -30,17 +30,21 @@ def _apply(prob, text):
 
 def test_common_subjects_become_joint_by_code_and_practice_only():
     prob = _prob()
-    clean, _ = _apply(prob, "สทส.1/1 กับ สทส.1/2 เรียนวิชาสามัญรวมกัน")
+    clean, _ = _apply(prob, "สทส.1/1 กับ สทส.1/2 เรียนวิชาสามัญที่มีแต่คาบปฏิบัติรวมกัน")
     codes = sorted({prob.courses[i].code for i in clean["course_ids"]})
-    assert codes == ["30000-1202", "30000-1221", "30000-1604", "30000-2002"]     # 30000-1501 has theory; 319xx are department subjects
-    assert all(prob.courses[i].joint == "JS:" + prob.courses[i].code for i in clean["course_ids"])
+    assert codes == ["30000-1202", "30000-1221", "30000-1604", "30000-2002"]     # only the practice-only ones; 30000-1501 has theory
+    assert all(prob.courses[i].joint.startswith("JS:" + prob.courses[i].code) for i in clean["course_ids"])
     assert not any(c.joint for c in prob.courses.values() if c.code.startswith("319") or c.code.startswith("31"))
 
 
-def test_all_common_subjects_when_asked():
+def test_all_common_subjects_by_default_and_every_pair_when_no_group_is_named():
     prob = _prob()
-    clean, _ = _apply(prob, "สทส.1/1 กับ สทส.1/2 เรียนวิชาสามัญทั้งหมดรวมกัน")
-    assert "30000-1501" in {prob.courses[i].code for i in clean["course_ids"]}
+    clean, _ = _apply(prob, "สทส.1/1 กับ สทส.1/2 เรียนวิชาสามัญรวมกัน")
+    assert "30000-1501" in {prob.courses[i].code for i in clean["course_ids"]}          # the judges' / the user's example: สังคมไทยในยุคดิจิทัล
+    assert not any(prob.courses[i].code.startswith("31") for i in clean["course_ids"])   # department subjects stay separate
+    prob = _prob()
+    clean, _ = _apply(prob, "กลุ่มเรียนที่เป็นคู่ (1/1 กับ 1/2, 1/3 กับ 1/4) เรียนวิชาสามัญรวมกัน")
+    assert clean["pairs"] == [["G02", "G03"], ["G04", "G05"]]                            # G01 (ชทส.1, no section) stays alone
 
 
 def test_revert_restores_and_one_teacher_counts_once_with_no_clash():
@@ -49,7 +53,7 @@ def test_revert_restores_and_one_teacher_counts_once_with_no_clash():
     assign_teachers(prob, seed=1, time_limit=10)
     for tag in {c.joint for c in prob.courses.values() if c.joint}:
         assert len({c.teacher_id for c in prob.courses.values() if c.joint == tag}) == 1
-    assert len(prob.joint_followers()) == 4
+    assert len(prob.joint_followers()) == 5          # the five common subjects of G02+G03 (30000-1501 included)
     t = next(c.teacher_id for c in prob.courses.values() if c.code == "30000-1202")
     assert prob.teacher_periods(t) < sum(c.periods for c in prob.courses.values() if c.teacher_id == t)
     run = run_agent(prob, "cpsat", 1, 20)
@@ -72,7 +76,9 @@ def test_the_way_people_actually_say_it():
         acts, need = rules_th.parse(prob, t)
         assert [(a["action"], a["groups"]) for a in acts] == [("groups_joint_common", ["G02", "G03"])], t
     acts, need = rules_th.parse(prob, "ให้เรียนวิชาสามัญรวมกัน")
-    assert not acts and "กลุ่มไหน" in need                                          # no groups named: it asks, it does not guess
+    assert [a["action"] for a in acts] == ["groups_joint_common"] and "groups" not in acts[0]   # no group named: every pair
+    acts, need = rules_th.parse(prob, "สทส 1/1 เรียนสามัญรวมกัน")
+    assert not acts and "กลุ่มไหน" in need                                          # one group only: it asks, it does not guess
     clean, _ = conditions.validate(prob, rules_th.parse(prob, "สทส 1/1 1/2 เรียนสามัญรวมกัน")[0][0])
     assert "{" not in clean["text"] and "สทส.1/1" in clean["text"]
 

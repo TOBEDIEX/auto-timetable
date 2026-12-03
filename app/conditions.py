@@ -227,6 +227,25 @@ def _int(v, lo, hi, what):
     return n, ""
 
 
+def pair_groups(prob: Problem, only: Optional[list] = None) -> list[list[str]]:
+    """Groups that study together in pairs: 1/1 + 1/2, 1/3 + 1/4 ... Groups of one college and level (same name before "ชั้น/ห้อง", same year) in room order.
+    `only` limits it to those groups (a leftover odd one stays alone and is left out)."""
+    buckets: dict = defaultdict(list)
+    for g in prob.groups.values():
+        if only is not None and g.id not in only:
+            continue
+        m = re.search(r"(\d+)\s*/\s*(\d+)", str(g.name))
+        if not m:
+            continue
+        pre = re.sub(r"[\s.]+", "", str(g.name)[:m.start()])
+        buckets[(pre, int(m.group(1)), str(g.name)[m.end():].strip())].append((int(m.group(2)), g.id))
+    out = []
+    for key in sorted(buckets):
+        ids = [i for _, i in sorted(buckets[key])]
+        out += [ids[k:k + 2] for k in range(0, len(ids) - 1, 2)]
+    return out
+
+
 def _need_courses(prob: Problem, a: dict, single: bool = False):
     if a.get("course_ids"):
         cs = [prob.courses[i] for i in a["course_ids"] if i in prob.courses]
@@ -467,40 +486,46 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
                 "text": f"วิชา {cs[0].subject} เรียนรวม {len(cs)} กลุ่ม ({names}) เวลาเดียวกัน ห้องเดียวกัน (รวม {total} คน)"
                         + ("" if rooms else f" · ยังไม่มีห้องชนิด {cs[0].room_type} ที่จุ {total} คน")}, ""
     if kind == "groups_joint_common":
-        # The common ("สามัญ") subjects of some groups: the general-education codes (20000/20001/30000/30001-xxxx; department subjects are 219/319...),
-        # and by default only those with practice hours and no theory (what the judges named). The groups study them together, one teacher.
-        only_practice = a.get("only_practice") is not False
-        gs = [g for g in (find_group(prob, r) for r in _refs(a, "groups", "group")) if g]
-        if len({g.id for g in gs}) < 2:
-            return None, "เรียนรวมวิชาสามัญต้องระบุกลุ่มเรียนอย่างน้อย 2 กลุ่ม (เช่น สทส.1/1 และ สทส.1/2)"
-        gids = sorted({g.id for g in gs})
-        by_key: dict = defaultdict(list)
-        for c in prob.courses.values():
-            if c.group_id in gids and c.periods and re.match(r"[23]000[01]", str(c.code or "")) and (not only_practice or (c.theory == 0 and (c.practice or 0) > 0)):
-                by_key[c.code or c.subject].append(c)
+        # The common ("สามัญ") subjects: the general-education codes (20000/20001/30000/30001-xxxx; department subjects are 219/319...).
+        # Groups are taken in pairs that study them together with one teacher: 1/1 + 1/2, 1/3 + 1/4, ... (named groups, or every group of a level).
+        only_practice = bool(a.get("only_practice"))   # asked for: only the ones with practice hours and no theory
+        named = [g for g in (find_group(prob, r) for r in _refs(a, "groups", "group")) if g]
+        if _refs(a, "groups", "group") and len({g.id for g in named}) < 2:
+            return None, "เรียนรวมวิชาสามัญต้องระบุกลุ่มเรียนอย่างน้อย 2 กลุ่ม (เช่น สทส.1/1 และ สทส.1/2) หรือไม่ระบุเลยเพื่อจับคู่ให้ทุกกลุ่ม"
+        sets = pair_groups(prob, sorted({g.id for g in named}) if named else None)
+        if not sets:
+            return None, "ไม่พบกลุ่มเรียนที่จับคู่ได้ (ชื่อกลุ่มต้องเป็นแบบ ชั้น/ห้อง เช่น สทส.1/1 และ สทส.1/2)"
         made, skipped = [], []
-        for key, cs in sorted(by_key.items()):
-            if len(cs) < 2:
-                continue   # only one of the groups studies it: nobody to study it with
-            label = cs[0].subject
-            if len({c.group_id for c in cs}) != len(cs):
-                skipped.append(f"{label} (กลุ่มหนึ่งลงทะเบียนซ้ำ)")
-            elif len({c.periods for c in cs}) > 1 or len({max(1, c.block) for c in cs}) > 1:
-                skipped.append(f"{label} (จำนวนคาบหรือความยาวช่วงเรียนไม่เท่ากัน)")
-            elif len({c.room_type for c in cs}) > 1:
-                skipped.append(f"{label} (ใช้ห้องต่างชนิดกัน)")
-            elif len({c.teacher_id for c in cs if c.teacher_id and not (c.candidates and c.auto_teacher)}) > 1:
-                skipped.append(f"{label} (ข้อมูลกำหนดครูต่างกัน ต้องเป็นครูคนเดียว)")
-            else:
-                made.append((key, cs))
+        for pair in sets:
+            by_key: dict = defaultdict(list)
+            for c in prob.courses.values():
+                if c.group_id in pair and c.periods and re.match(r"[23]000[01]", str(c.code or "")) and (not only_practice or (c.theory == 0 and (c.practice or 0) > 0)):
+                    by_key[c.code or c.subject].append(c)
+            for key, cs in sorted(by_key.items()):
+                if len(cs) < 2:
+                    continue   # only one of the pair studies it: nobody to study it with
+                label = cs[0].subject
+                if len({c.group_id for c in cs}) != len(cs):
+                    skipped.append(f"{label} (กลุ่มหนึ่งลงทะเบียนซ้ำ)")
+                elif len({c.periods for c in cs}) > 1 or len({max(1, c.block) for c in cs}) > 1:
+                    skipped.append(f"{label} (จำนวนคาบหรือความยาวช่วงเรียนไม่เท่ากัน)")
+                elif len({c.room_type for c in cs}) > 1:
+                    skipped.append(f"{label} (ใช้ห้องต่างชนิดกัน)")
+                elif len({c.teacher_id for c in cs if c.teacher_id and not (c.candidates and c.auto_teacher)}) > 1:
+                    skipped.append(f"{label} (ข้อมูลกำหนดครูต่างกัน ต้องเป็นครูคนเดียว)")
+                else:
+                    made.append((key, pair, cs))
         if not made:
-            return None, "ไม่พบวิชาสามัญ (รหัส 20000/20001/30000/30001" + (" และมีแต่คาบปฏิบัติ ไม่มีทฤษฎี" if only_practice else "") + ") ที่กลุ่มเหล่านี้ลงทะเบียนตรงกัน" + (f" · ข้ามเพราะ {'; '.join(skipped[:3])}" if skipped else "")
-        ids = sorted(c.id for _, cs in made for c in cs)
-        tags = {c.id: "JS:" + key for key, cs in made for c in cs}
-        names = ", ".join(sorted(g.name for g in (prob.groups[i] for i in gids)))
-        periods = sum(cs[0].periods for _, cs in made)
-        return {"action": kind, "groups": gids, "only_practice": only_practice, "course_ids": ids, "tags": tags, "key": f"{kind}:{','.join(gids)}",
-                "text": f"วิชาสามัญ ({len(made)} วิชา รวม {periods} คาบ/กลุ่ม" + (": มีแต่คาบปฏิบัติ ไม่มีทฤษฎี" if only_practice else "") + f") กลุ่ม {names} เรียนรวมกัน เวลาเดียวกัน ห้องเดียวกัน ครูคนเดียว"
+            return None, "ไม่พบวิชาสามัญ (รหัส 20000/20001/30000/30001" + (" และมีแต่คาบปฏิบัติ ไม่มีทฤษฎี" if only_practice else "") + ") ที่คู่กลุ่มเหล่านี้ลงทะเบียนตรงกัน" + (f" · ข้ามเพราะ {'; '.join(skipped[:3])}" if skipped else "")
+        ids = sorted(c.id for _, _, cs in made for c in cs)
+        tags = {c.id: "JS:" + key + "@" + "+".join(pair) for key, pair, cs in made for c in cs}
+        used = [pair for pair in sets if any(m[1] == pair for m in made)]
+        pairs_txt = ", ".join(" + ".join(prob.groups[g].name for g in pair) for pair in used)
+        periods = sum(cs[0].periods for _, _, cs in made)
+        subjects = len({k for k, _, _ in made})
+        return {"action": kind, "groups": sorted({g for pair in sets for g in pair}), "pairs": used, "only_practice": only_practice, "course_ids": ids, "tags": tags,
+                "key": f"{kind}:{'|'.join('+'.join(x) for x in used)}",
+                "text": f"วิชาสามัญ {subjects} วิชา" + (" (มีแต่คาบปฏิบัติ)" if only_practice else "") + f" เรียนรวมเป็นคู่ เวลาเดียวกัน ห้องเดียวกัน ครูคนเดียว: {pairs_txt} (รวม {periods} คาบต่อกลุ่ม)"
                         + (f" · ข้าม {len(skipped)} วิชา ({'; '.join(skipped[:2])})" if skipped else "")}, ""
     if kind == "course_teacher":
         # Handing courses to another teacher (from the "options when the timetable is incomplete" panel). A teacher who may already teach
