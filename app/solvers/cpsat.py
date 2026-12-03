@@ -623,7 +623,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     joined = set()
     if dres is None:
         full = max(3.0, (0.7 if len(units) > 500 else 0.4) * limit - (time.time() - started))
-        jp = lunch_pairs(prob, units) if not keep and not freeze and not use_dense else set()   # (the dense model runs a long subject around lunch itself)
+        jp = lunch_pairs(prob, units) if not keep and not freeze else set()
         if jp and (limit - (time.time() - started) < max(3.5, 0.5 * limit) or _dn.room_pressure(prob) >= DENSE_FIRST_AT - 0.05):
             jp = set()   # too little time, or rooms so full that the pieces cannot be held to two places: not worth the seconds
         A = None
@@ -644,7 +644,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
                 _say("join", n=len(pset))
                 jopts = join_options(prob, units, opts, pset)
                 t_j0 = time.time()
-                Aj, solverJ, stJ, vJ, lJ = classic_a(max(3.0, (0.2 if ti else 0.3) * full), None, jopts, pset)
+                Aj, solverJ, stJ, vJ, lJ = classic_a(max(2.0 if use_dense else 3.0, (0.2 if ti else 0.3) * full), None, jopts, pset)
                 notes.append(f"J{ti + 1}={solverJ.status_name(stJ)} {lJ}/{Aj.total_len} ({time.time() - started:.1f}s)")
                 good = stJ in ok and lJ >= required and lJ >= Aj.total_len
                 _say("join_done", ok=bool(good), n=len(pset), seconds=round(time.time() - t_j0, 1))

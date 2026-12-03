@@ -650,6 +650,8 @@ def auto_time_limit(prob: Problem, quality: str = "normal") -> float:
     More time = a more even, more compact timetable (the polishing phase uses all of it)."""
     n = len(prob.units())
     base = max(10, min(240, 10 + n / 8))
+    if any(c.joint for c in prob.courses.values()):
+        base = max(base, 45.0)   # common subjects held jointly by paired groups: room, time and teacher must agree for two groups at once; a small timetable can still be hard
     return float(min(600, max(10, base * QUALITY.get(quality, 1.0))))
 
 
