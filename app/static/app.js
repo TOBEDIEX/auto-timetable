@@ -180,7 +180,7 @@ function mountDashboards(id) {
   if (!sec) {
     sec = document.createElement("section"); sec.className = "panel cdash cdash-host"; sec.setAttribute("aria-label", "แดชบอร์ดภาพรวมของวิทยาลัย"); sec.hidden = true;
     sec.innerHTML = '<h3>แดชบอร์ดภาพรวมของวิทยาลัย</h3><div class="cdbody2 cdhost-body"></div>';
-    if (id === "overview") page.appendChild(sec);   // the upload form stays first for the administrator
+    if (id === "overview" || id === "manage") page.appendChild(sec);   // the form the administrator works in stays first
     else page.insertBefore(sec, page.firstChild);
   }
   paintCollegeDash(sec, sec.querySelector(".cdhost-body"));
