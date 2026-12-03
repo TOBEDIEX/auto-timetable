@@ -662,6 +662,12 @@ async def generate(request: Request, _: dict = Depends(admin)):
     if method not in ("greedy", "ga", "cpsat", "compare"):
         raise HTTPException(400, "วิธีไม่ถูกต้อง")
     _refuse_if_stopped("จัดตาราง")   # fatal: no timetable, and no "go on anyway"
+    with S.lock:   # data imported before the default existed gets it now (unless the administrator removed it)
+        n_before = len(S.conditions)
+        conditions_mod.default_conditions(S.problem, S.conditions)
+        added_default = len(S.conditions) > n_before
+    if added_default:
+        save_state()
     blocking = _blocking()
     if S.current_run() is None and blocking and not body.get("ack"):   # first timetable only: a deliberate "go on anyway"
         raise HTTPException(409, f"พบปัญหา {len(blocking)} ข้อที่ทำให้จัดไม่ครบ เช่น: {blocking[0]['message']} "
@@ -1536,6 +1542,8 @@ async def condition_remove(cid: str, _: dict = Depends(admin)):
             raise HTTPException(404, "ไม่พบเงื่อนไขนี้")
         assistant.revert_condition(S.problem, rec)
         S.conditions.remove(rec)
+        if rec.get("action") == "groups_joint_common" and "joint_common" not in S.problem.defaults_off:
+            S.problem.defaults_off.append("joint_common")   # the administrator took the default away: it stays away
         r = S.current_run()
         if r:
             _refresh_run(r)

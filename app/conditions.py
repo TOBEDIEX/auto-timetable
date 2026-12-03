@@ -249,7 +249,7 @@ def pair_groups(prob: Problem, only: Optional[list] = None) -> list[list[str]]:
 def default_conditions(prob: Problem, conds: list) -> None:
     """Conditions every official-format data set starts with (the organisers' rules). They are ordinary conditions: shown in the list, removable.
     Today: the common (สามัญ) subjects of paired groups (1/1+1/2, 1/3+1/4 ...) are studied together."""
-    if prob.source_format != "official":
+    if prob.source_format != "official" or "joint_common" in prob.defaults_off or any(c.get("action") == "groups_joint_common" for c in conds):
         return
     clean, _err = validate(prob, {"action": "groups_joint_common"})
     if clean:

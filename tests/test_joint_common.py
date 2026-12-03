@@ -122,3 +122,27 @@ def test_it_is_the_default_for_an_official_data_set_and_can_be_removed():
     r = c.delete(f"/api/conditions/{mine[0]['id']}")
     assert r.status_code == 200, r.text
     assert not any(x.joint for x in S.problem.courses.values())
+
+
+def test_data_imported_without_the_default_gets_it_when_generating_and_removal_sticks():
+    from fastapi.testclient import TestClient
+    from app.main import app, S
+    import time
+    c = TestClient(app)
+    assert c.post("/api/login", json={"username": "admin", "password": "admin1234"}).status_code == 200
+    files = [("files", (os.path.basename(f), open(f, "rb").read())) for f in sorted(glob.glob(D + "/*.csv"))]
+    assert c.post("/api/auto/import", files=files, data={"start": "false"}).status_code == 200
+    mine = [x for x in c.get("/api/conditions").json() if x["action"] == "groups_joint_common"][0]
+    assert c.delete(f"/api/conditions/{mine['id']}").status_code == 200
+    j = c.post("/api/generate", json={"method": "cpsat", "seed": 1, "time_limit": 5}).json()["job_id"]
+    while c.get(f"/api/jobs/{j}").json()["status"] == "running":
+        time.sleep(0.5)
+    assert not any(x["action"] == "groups_joint_common" for x in c.get("/api/conditions").json())     # removed on purpose: not put back
+    # an older data set (imported before the default existed): the first generate adds it
+    S.problem.defaults_off.clear()
+    assert not S.conditions
+    j = c.post("/api/generate", json={"method": "cpsat", "seed": 1, "time_limit": 5}).json()["job_id"]
+    assert any(x["action"] == "groups_joint_common" for x in c.get("/api/conditions").json())
+    while c.get(f"/api/jobs/{j}").json()["status"] == "running":
+        time.sleep(0.5)
+    assert sum(1 for x in S.problem.courses.values() if x.joint.startswith("JS:")) == 18

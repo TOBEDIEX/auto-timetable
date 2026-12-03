@@ -215,6 +215,7 @@ class Problem:
     notes: list = field(default_factory=list)  # things the importer noticed but could not model
     source_format: str = ""  # "official" = the 7-CSV competition format (enables output.csv export)
     skipped: list = field(default_factory=list)  # input rows the importer could not use (reported as incomplete, never hidden)
+    defaults_off: list = field(default_factory=list)  # default rules of the format that the administrator removed ("joint_common"): never put back
     meta: dict = field(default_factory=dict)  # the printed form's header: college, term, year, dates, signatories (settings table or the admin's form)
 
     def units(self) -> list[Unit]:
@@ -306,6 +307,7 @@ class Problem:
                          "theory": c.theory, "practice": c.practice, "credit": c.credit, "block_free": c.block_free} for c in self.courses.values()],
             "students": [{"id": s.id, "name": s.name, "group_id": s.group_id} for s in self.students.values()],
             "weights_hint": self.weights_hint, "notes": self.notes, "skipped": self.skipped, "meta": self.meta,
+            "defaults_off": list(self.defaults_off),
         }
 
     @classmethod
@@ -344,6 +346,7 @@ class Problem:
             p.students[s["id"]] = Student(s["id"], s["name"], s["group_id"])
         p.weights_hint = dict(d.get("weights_hint", {}))
         p.meta = dict(d.get("meta", {}))
+        p.defaults_off = list(d.get("defaults_off", []))
         p.notes = list(d.get("notes", []))
         p.skipped = list(d.get("skipped", []))
         return p
