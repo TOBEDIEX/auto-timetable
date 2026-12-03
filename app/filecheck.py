@@ -278,7 +278,9 @@ def crosscheck(files: list[tuple[str, bytes]], prob) -> list[dict]:
             if bad:
                 out.append(_finding("warn", 2, "student_group.csv", f"จำนวนผู้เรียนไม่ใช่ตัวเลขบวก {len(bad)} กลุ่ม: {_sample(bad)}", "ใช้ค่ามาตรฐาน 30 คน", code="bad_student_count"))
         h, rows, _ = found["subject"]
-        i_id, i_t, i_p = (official._col(h, k) for k in ("subject_id", "theory", "practice"))
+        i_id = official._col(h, "subject_id")
+        i_t = official._anycol(h, ("theory", "theory_hours", "ชั่วโมงทฤษฎี", "ทฤษฎี"))
+        i_p = official._anycol(h, ("practice", "practice_hours", "ชั่วโมงปฏิบัติ", "ปฏิบัติ"))
         zero = set()
         for r in rows:
             if i_id is None or i_id >= len(r) or not str(r[i_id]).strip():
@@ -299,7 +301,7 @@ def crosscheck(files: list[tuple[str, bytes]], prob) -> list[dict]:
             dups = len(keys) - len(set(keys))
             if dups:
                 out.append(_finding("warn", 2, "timeslot.csv", f"มีช่องเวลาซ้ำ {dups} แถว (วันและคาบเดียวกัน)", "ใช้แถวแรก", code="timeslot_dup"))
-        i_s, i_e = official._col(h, "start"), official._col(h, "end")
+        i_s, i_e = official._anycol(h, ("start", "start_time", "เริ่ม", "เวลาเริ่ม")), official._anycol(h, ("end", "end_time", "สิ้นสุด", "เวลาสิ้นสุด"))
         if i_d is not None and i_p is not None and i_s is not None and i_e is not None:   # two different periods of one day whose times overlap
             by_day = defaultdict(dict)
             for r in rows:

@@ -89,3 +89,12 @@ def test_practice_limit_per_day_is_a_rule_the_solver_keeps():
     conditions.revert_condition(prob, recs[0])    # undo puts the original data back
     assert prob.config.practice_cap == {}
     assert loader.Problem.from_dict(prob.to_dict()).config.practice_cap == {}
+
+
+def test_file_check_reads_the_new_hour_columns_too():
+    """The check page used to look only for `theory` / `practice`: with theory_hours / practice_hours it said every subject had 0 periods and stopped the run."""
+    from app import filecheck
+    files = _files()
+    prob, _ = loader.auto_load(files)
+    bad = [f for f in filecheck.crosscheck(files, prob) if f.get("code") == "subject_zero_hours"]
+    assert not bad, bad
