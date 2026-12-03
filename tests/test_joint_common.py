@@ -63,3 +63,39 @@ def test_revert_restores_and_one_teacher_counts_once_with_no_clash():
     assert by and all(len(s) == 1 for s in by.values())                          # same time, same room for both groups
     conditions.revert_condition(prob, recs[0])
     assert not any(c.joint for c in prob.courses.values())
+
+
+def test_the_way_people_actually_say_it():
+    prob = _prob()
+    for t in ["สทส.1/1 กับ สทส.1/2 เรียนวิชาสามัญรวมกัน", "สทส 1/1 1/2 เรียนสามัญรวมกัน", "กลุ่ม สทส.1/1 และ 1/2 ให้เรียนวิชาสามัญร่วมกัน",
+              "สทส 1/1 1/2 ให้ทำสามัญเรียนรวมกันไปเลย", "1/1 กับ 1/2 เรียนสามัญรวมกัน"]:
+        acts, need = rules_th.parse(prob, t)
+        assert [(a["action"], a["groups"]) for a in acts] == [("groups_joint_common", ["G02", "G03"])], t
+    acts, need = rules_th.parse(prob, "ให้เรียนวิชาสามัญรวมกัน")
+    assert not acts and "กลุ่มไหน" in need                                          # no groups named: it asks, it does not guess
+    clean, _ = conditions.validate(prob, rules_th.parse(prob, "สทส 1/1 1/2 เรียนสามัญรวมกัน")[0][0])
+    assert "{" not in clean["text"] and "สทส.1/1" in clean["text"]
+
+
+def test_output_csv_preview_does_not_call_a_joint_class_a_clash():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    c = TestClient(app)
+    assert c.post("/api/login", json={"username": "admin", "password": "admin1234"}).status_code == 200
+    files = [("files", (os.path.basename(f), open(f, "rb").read())) for f in sorted(glob.glob(D + "/*.csv"))]
+    assert c.post("/api/auto/import", files=files, data={"start": "false"}).status_code == 200
+    r = c.post("/api/assistant/chat", json={"messages": [{"role": "user", "content": "สทส 1/1 1/2 เรียนสามัญรวมกัน"}]}).json()
+    assert c.post("/api/assistant/apply", json={"actions": r["actions"]}).status_code == 200
+    j = c.post("/api/generate", json={"method": "cpsat", "seed": 1, "time_limit": 20}).json()["job_id"]
+    import time
+    while c.get(f"/api/jobs/{j}").json()["status"] == "running":
+        time.sleep(0.5)
+    d = c.get("/api/export/official/preview").json()
+    ck = {x["label"]: x for x in d["checks"]}
+    assert ck["ครูไม่ซ้อนคาบ"]["ok"] and ck["ห้องไม่ซ้อนคาบ"]["ok"] and ck["กลุ่มเรียนไม่ซ้อนคาบ"]["ok"]
+    by = {}
+    for g, _ts, day, per, sid, t, room in d["rows"]:
+        if g in ("G02", "G03") and sid.startswith("30000-") and sid in ("30000-1202", "30000-1221", "30000-1604", "30000-2002"):
+            by.setdefault((sid, g), set()).add((day, per, room))
+    for sid in ("30000-1202", "30000-1221", "30000-1604", "30000-2002"):
+        assert by[(sid, "G02")] == by[(sid, "G03")]                  # same day, same period, same room

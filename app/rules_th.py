@@ -96,6 +96,28 @@ def find_groups(prob, text):
     return out
 
 
+def find_groups_short(prob, text):
+    """Groups named the short way people talk: "สทส 1/1 1/2", "สทส.1/1 และ 1/2", "1/1 กับ 1/2" (a bare number takes the prefix of the group before it)."""
+    norm = lambda s: re.sub(r"[\s.]+", "", str(s))
+    out: list = []
+    prefix = ""
+    last = 0
+    for m in re.finditer(r"(?<![\d/])(\d{1,2}/\d{1,2})(?![\d/])", text):
+        tok = m.group(1)
+        pre = re.search(r"([ก-ฮะ-์A-Za-z]+)[\s.]*$", text[last:m.start()])
+        word = norm(pre.group(1)) if pre else ""
+        if word and word not in ("และ", "กับ", "หรือ", "กลุ่ม", "ห้อง", "กลุ่มเรียน"):
+            prefix = word
+        last = m.end()
+        cands = [g for g in prob.groups.values() if re.search(r"(?<![\d/])" + re.escape(tok) + r"(?![\d/])", str(g.name))]
+        if prefix:
+            cands = [g for g in cands if prefix in norm(g.name)] or cands
+        if len(cands) == 1 and cands[0].id not in out:
+            out.append(cands[0].id)
+            prefix = prefix or norm(cands[0].name).split(norm(tok))[0]
+    return out
+
+
 class Ask(str):
     """A follow-up question; `choices` are the answers the page may offer as buttons."""
     choices: list = []
@@ -434,8 +456,13 @@ def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str
             continue
 
         # --- "<group> และ <group> เรียนวิชาสามัญรวมกัน": the subjects with practice hours only, studied together, one teacher
-        if len(groups) >= 2 and re.search(r"สามัญ", c) and re.search(KW_JOINT + r"|รวมกัน", c):
-            actions.append({"action": "groups_joint_common", "groups": [g[0] for g in groups],
+        if re.search(r"สามัญ", c) and re.search(KW_JOINT + r"|รวมกัน|ร่วมกัน|เรียนร่วม", c):
+            gids = [g[0] for g in groups]
+            gids += [i for i in find_groups_short(prob, c) if i not in gids]
+            if len(gids) < 2:
+                need = need or "วิชาสามัญให้กลุ่มไหนเรียนรวมกันครับ (ระบุอย่างน้อย 2 กลุ่ม เช่น สทส.1/1 และ สทส.1/2)"
+                continue
+            actions.append({"action": "groups_joint_common", "groups": gids,
                             **({"only_practice": False} if re.search(r"สามัญทั้งหมด|ทุกวิชาสามัญ|วิชาสามัญทุกวิชา", c) else {})})
             continue
 

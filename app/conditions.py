@@ -500,7 +500,7 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         names = ", ".join(sorted(g.name for g in (prob.groups[i] for i in gids)))
         periods = sum(cs[0].periods for _, cs in made)
         return {"action": kind, "groups": gids, "only_practice": only_practice, "course_ids": ids, "tags": tags, "key": f"{kind}:{','.join(gids)}",
-                "text": f"วิชาสามัญ ({len(made)} วิชา รวม {periods} คาบ/กลุ่ม" + (": มีแต่คาบปฏิบัติ ไม่มีทฤษฎี" if only_practice else "") + ") กลุ่ม {names} เรียนรวมกัน เวลาเดียวกัน ห้องเดียวกัน ครูคนเดียว"
+                "text": f"วิชาสามัญ ({len(made)} วิชา รวม {periods} คาบ/กลุ่ม" + (": มีแต่คาบปฏิบัติ ไม่มีทฤษฎี" if only_practice else "") + f") กลุ่ม {names} เรียนรวมกัน เวลาเดียวกัน ห้องเดียวกัน ครูคนเดียว"
                         + (f" · ข้าม {len(skipped)} วิชา ({'; '.join(skipped[:2])})" if skipped else "")}, ""
     if kind == "course_teacher":
         # Handing courses to another teacher (from the "options when the timetable is incomplete" panel). A teacher who may already teach
