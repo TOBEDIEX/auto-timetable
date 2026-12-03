@@ -623,7 +623,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     joined = set()
     if dres is None:
         full = max(3.0, (0.7 if len(units) > 500 else 0.4) * limit - (time.time() - started))
-        jp = lunch_pairs(prob, units) if not keep and not freeze else set()
+        jp = lunch_pairs(prob, units) if not keep and not freeze and not use_dense else set()   # (the dense model runs a long subject around lunch itself)
         if jp and (limit - (time.time() - started) < max(3.5, 0.5 * limit) or _dn.room_pressure(prob) >= DENSE_FIRST_AT - 0.05):
             jp = set()   # too little time, or rooms so full that the pieces cannot be held to two places: not worth the seconds
         A = None
@@ -654,7 +654,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
                     opts, joined = jopts, set(pset)
                     break
         if A is None:
-            A, solverA, stA, a_vals, a_len = classic_a(max(3.0, 0.3 * limit) if use_dense else full)
+            A, solverA, stA, a_vals, a_len = classic_a(max(2.0, 0.15 * limit) if use_dense else full)   # a quick ordinary answer: the start and the number to beat
         if use_dense and a_len < sum(u.length for u in units) and not cancelled() and limit - (time.time() - started) > 6:   # (blocks with no possible start are not in A.total_len)
             notes.append(f"A={solverA.status_name(stA)} {a_len}/{A.total_len} ({time.time() - started:.1f}s) → ลองตัวจัดแบบตัดคาบเองและเลือกครูไปพร้อมกัน")
             a_pl = [Placement(u.course_id, u.index, d_, s_, u.length, "") for u in units for k_, (d_, s_) in enumerate(opts[u.uid].times)
