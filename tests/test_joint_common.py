@@ -146,3 +146,22 @@ def test_data_imported_without_the_default_gets_it_when_generating_and_removal_s
     while c.get(f"/api/jobs/{j}").json()["status"] == "running":
         time.sleep(0.5)
     assert sum(1 for x in S.problem.courses.values() if x.joint.startswith("JS:")) == 18
+
+
+def test_moving_a_common_subject_by_hand_moves_both_groups_together():
+    from app import editing
+    prob = _prob()
+    conds: list = []
+    conditions.default_conditions(prob, conds)
+    run = run_agent(prob, "cpsat", 1, 15)
+    pl = next(p for p in run.placements if prob.courses[p.course_id].code == "30000-1202" and prob.courses[p.course_id].group_id == "G02")
+    opts = editing.options_for(prob, run.placements, pl)
+    assert opts, "a joint class should be movable to at least one free slot"
+    day, start, room = opts[0]
+    new, errs = editing.move(prob, run.placements, pl.course_id, pl.index, day, start, room)
+    assert not errs, errs
+    same = [p for p in new if prob.courses[p.course_id].code == "30000-1202" and p.index == pl.index]
+    assert len(same) == 2 and {(p.day, p.start, p.room_id) for p in same} == {(day, start, room)}
+    v = verify(prob, new)
+    assert v["conflicts"] == 0
+    assert all(c["ok"] for c in v["checks"] if "เรียนรวม" in c["label"])

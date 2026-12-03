@@ -7,14 +7,25 @@ from typing import Optional
 from .model import DAY_SHORT, Placement, Problem
 
 
-def _occupancy(prob: Problem, placements: list[Placement], skip: Optional[Placement]):
+def _members(prob: Problem, placements: list[Placement], pl: Placement) -> list[Placement]:
+    """A joint class is one session for several groups: moving one of them moves all of them (same day, time and room)."""
+    tag = prob.courses[pl.course_id].joint
+    if not tag:
+        return [pl]
+    return [p for p in placements if p.index == pl.index and prob.courses[p.course_id].joint == tag]
+
+
+def _occupancy(prob: Problem, placements: list[Placement], skip):
+    skipped = {id(x) for x in (skip if isinstance(skip, (list, tuple, set)) else [skip] if skip is not None else [])}
     t_busy, g_busy, r_busy = set(), set(), set()
     t_day = defaultdict(int)
+    shared = prob.joint_followers()
     for pl in placements:
-        if pl is skip:
+        if id(pl) in skipped:
             continue
         c = prob.courses[pl.course_id]
-        t_day[(c.teacher_id, pl.day)] += pl.length
+        if c.id not in shared:
+            t_day[(c.teacher_id, pl.day)] += pl.length
         for (d, p) in pl.slots():
             t_busy.add((c.teacher_id, d, p))
             g_busy.add((c.group_id, d, p))
@@ -28,28 +39,34 @@ def find_unit(placements: list[Placement], course_id: str, index: int) -> Option
 
 def check_move(prob: Problem, placements: list[Placement], pl: Placement, day: int, start: int,
                room_id: Optional[str] = None):
-    """Return (room_id or None, [reasons it cannot be placed there])."""
+    """Return (room_id or None, [reasons it cannot be placed there]). A joint class moves as one: every group's block, one room."""
     cfg = prob.config
     c = prob.courses[pl.course_id]
-    t, g = prob.teachers[c.teacher_id], prob.groups[c.group_id]
+    members = _members(prob, placements, pl)
     errs: list[str] = []
     if not (0 <= day < cfg.days) or not cfg.can_start_block(start, pl.length):
         return None, ["ช่วงนี้ใส่บล็อกยาว %d คาบไม่ได้ (เกินวันหรือคร่อมพักกลางวัน)" % pl.length]
-    t_busy, g_busy, r_busy, t_day = _occupancy(prob, placements, pl)
+    t_busy, g_busy, r_busy, t_day = _occupancy(prob, placements, members)
     slots = [(day, start + i) for i in range(pl.length)]
-    for (d, p) in slots:
-        if (d, p) in t.unavailable:
-            errs.append(f"ครู {t.name} ไม่ว่าง {DAY_SHORT[d]}{p + 1}")
-        if (t.id, d, p) in t_busy:
-            errs.append(f"ครู {t.name} สอนวิชาอื่นอยู่ {DAY_SHORT[d]}{p + 1}")
-        if (g.id, d, p) in g_busy:
-            errs.append(f"กลุ่ม {g.name} มีเรียนวิชาอื่นอยู่ {DAY_SHORT[d]}{p + 1}")
-    if cfg.group_max_per_day:
-        g_load = sum(p.length for p in placements if p is not pl and p.day == day and prob.courses[p.course_id].group_id == g.id)
-        if g_load + pl.length > cfg.group_max_per_day:
-            errs.append(f"กลุ่ม {g.name} จะเรียนเกิน {cfg.group_max_per_day} คาบในวัน{DAY_SHORT[day]}")
-    if t_day[(t.id, day)] + pl.length > t.max_per_day:
-        errs.append(f"ครู {t.name} จะสอนเกิน {t.max_per_day} คาบในวัน{DAY_SHORT[day]}")
+    teachers = {}
+    for m in members:
+        mc = prob.courses[m.course_id]
+        t, g = prob.teachers[mc.teacher_id], prob.groups[mc.group_id]
+        teachers[t.id] = t
+        for (d, p) in slots:
+            if (d, p) in t.unavailable:
+                errs.append(f"ครู {t.name} ไม่ว่าง {DAY_SHORT[d]}{p + 1}")
+            if (t.id, d, p) in t_busy:
+                errs.append(f"ครู {t.name} สอนวิชาอื่นอยู่ {DAY_SHORT[d]}{p + 1}")
+            if (g.id, d, p) in g_busy:
+                errs.append(f"กลุ่ม {g.name} มีเรียนวิชาอื่นอยู่ {DAY_SHORT[d]}{p + 1}")
+        if cfg.group_max_per_day:
+            g_load = sum(p.length for p in placements if all(p is not x for x in members) and p.day == day and prob.courses[p.course_id].group_id == g.id)
+            if g_load + pl.length > cfg.group_max_per_day:
+                errs.append(f"กลุ่ม {g.name} จะเรียนเกิน {cfg.group_max_per_day} คาบในวัน{DAY_SHORT[day]}")
+    for t in teachers.values():   # a teacher who takes the joint class for two groups teaches it once
+        if t_day[(t.id, day)] + pl.length > t.max_per_day:
+            errs.append(f"ครู {t.name} จะสอนเกิน {t.max_per_day} คาบในวัน{DAY_SHORT[day]}")
     cand = [r for r in sorted(prob.compatible_rooms(c), key=lambda r: (r.capacity, r.id))
             if all((r.id, d, p) not in r_busy and (d, p) not in r.unavailable for d, p in slots)]
     if room_id:
@@ -83,5 +100,6 @@ def move(prob: Problem, placements: list[Placement], course_id: str, index: int,
     room, errs = check_move(prob, placements, pl, day, start, room_id)
     if errs:
         return placements, errs
-    new = [Placement(p.course_id, p.index, day, start, p.length, room) if p is pl else p for p in placements]
+    moving = {id(m) for m in _members(prob, placements, pl)}   # a joint class: all its groups go together, into the same room
+    new = [Placement(p.course_id, p.index, day, start, p.length, room) if id(p) in moving else p for p in placements]
     return new, []
