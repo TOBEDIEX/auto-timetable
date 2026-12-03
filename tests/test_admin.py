@@ -197,8 +197,10 @@ def test_maintenance_mode_keeps_everybody_but_the_administrator_out():
 def test_the_assistant_llm_can_be_switched_off_even_when_a_key_is_set(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x-not-a-real-key")
     monkeypatch.delenv("TT_LLM_BASE_URL", raising=False)
-    assert assistant.llm_configured() and assistant.llm_available()
+    assert assistant.llm_configured() and not assistant.llm_available()   # a key alone does not turn it on: the default is OFF
     c = _admin()
+    _set(c, llm_enabled=True)
+    assert assistant.llm_available()
     st = c.get("/api/admin/settings").json()["llm"]
     assert st["configured"] and "x-not-a-real-key" not in str(c.get("/api/admin/settings").json())      # the key itself is never shown
     _set(c, llm_enabled=False)

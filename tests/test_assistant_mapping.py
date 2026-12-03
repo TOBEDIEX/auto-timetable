@@ -42,6 +42,7 @@ def test_apply_changes_problem_and_revalidates():
 def test_llm_output_is_validated_not_trusted(monkeypatch):
     p = prob()
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(assistant, "llm_available", lambda: True)   # the default is OFF; this test is about what happens when it is on
     monkeypatch.setattr(assistant, "call_llm", lambda *a, **k: '[{"action":"teacher_unavailable","teacher":"NOPE","slots":"จ"},'
                         '{"action":"set_weight","key":"spread","value":3},{"action":"rm_rf"}]')
     r = assistant.propose(p, "อะไรก็ได้")
@@ -52,6 +53,7 @@ def test_llm_failure_falls_back_to_rules(monkeypatch):
     p = prob()
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
     def boom(*a, **k): raise RuntimeError("network down")
+    monkeypatch.setattr(assistant, "llm_available", lambda: True)
     monkeypatch.setattr(assistant, "call_llm", boom)
     r = assistant.propose(p, "เพิ่มน้ำหนักคาบว่างครู 10")
     assert r["actions"] and r["mode"].startswith("rule")

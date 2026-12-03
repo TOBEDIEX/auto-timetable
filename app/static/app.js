@@ -1030,7 +1030,7 @@ async function loadRules() {
 async function loadLlm() {
   try {
     const st = await api("/api/assistant/status");
-    $("#llmmode").textContent = st.llm ? `LLM (${st.model})` : "ไม่มี LLM: รับเฉพาะรูปแบบตายตัว";
+    $("#llmmode").textContent = st.llm ? `LLM (${st.model})` : "ใช้ตัวอ่านภาษาไทยในตัว (LLM ปิดอยู่)";
     $("#ai_chips").innerHTML = (st.examples || []).map((t) => `<button class="chip" type="button">${esc(t)}</button>`).join("");
     $$("#ai_chips .chip").forEach((c) => c.addEventListener("click", () => { $("#ai_text").value = c.textContent; $("#ai_text").focus(); }));
   } catch { /* ignore */ }
