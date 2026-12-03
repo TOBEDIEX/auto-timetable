@@ -866,7 +866,7 @@ async function loadScheduleInner() {
   const missingN = Math.max(0, m.demand_periods - m.placed_periods), shortfall = rep.shortfall || [];
   const cantCheck = v.checks.filter((c) => c.na || c.partial).map((c) => c.key === "room_fit" ? "ตรวจความจุห้องไม่ได้" : `ตรวจ${c.label}ไม่ได้`);
   const named = shortfall.slice(0, 2).map((s) => `${s.subject} (${s.group})${s.placed ? ` ขาด ${s.missing} คาบ` : " หายทั้งวิชา"}`).join(" · ") + (shortfall.length > 2 ? ` และอีก ${shortfall.length - 2} วิชา` : "");
-  const headline = [v.conflicts ? `พบคาบชน ${v.conflicts} จุด` : "ไม่พบคาบชน", missingN || skipped ? `ขาด ${missingN || skipped} คาบ` : "วางครบทุกคาบ", ...cantCheck].join(" · ");
+  const headline = [v.conflicts ? `พบคาบชน ${v.conflicts} จุด` : "ไม่พบคาบชน", missingN ? `ขาด ${missingN} คาบ` : skipped ? `ข้ามตอนอ่านไฟล์ ${skipped} รายการ` : "วางครบทุกคาบ", ...cantCheck].join(" · ");
   const headLevel = v.conflicts || missingN ? "bad" : cantCheck.length || skipped ? "warn" : "";
   $("#sum").innerHTML = [
     [headLevel, headLevel ? "!" : "✓", headline, (named ? `วิชาที่ได้รับผลกระทบ: ${named} · ` : "") + `ผ่านเงื่อนไขบังคับที่ตรวจได้ ${hardOk}/${hardAll} ข้อ` + (hardOk === hardAll && v.ok ? "" : " · ยังมีข้อที่ไม่ผ่าน ดูเมนู สรุปผล")],

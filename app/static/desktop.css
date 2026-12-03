@@ -410,3 +410,7 @@ dialog[open]::backdrop { backdrop-filter: blur(5px); }
   .two { grid-template-columns: minmax(0, 1fr); }
   .toast { max-width: calc(100vw - 40px); }
 }
+
+/* the template downloads: the label has a line of its own, the four buttons sit together under it */
+.import .hero-template { margin-top: 16px; }
+.import .hero-template > span { flex: 0 0 100%; }
