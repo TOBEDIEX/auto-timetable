@@ -414,3 +414,22 @@ dialog[open]::backdrop { backdrop-filter: blur(5px); }
 /* the template downloads: the label has a line of its own, the four buttons sit together under it */
 .import .hero-template { margin-top: 16px; }
 .import .hero-template > span { flex: 0 0 100%; }
+
+/* options when the timetable is incomplete */
+.shortbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:10px 0;padding:10px 16px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--bad-soft)}
+.shortbar span{font-size:15px;color:var(--ink)}
+dialog#sfdlg{border:1px solid var(--line);border-radius:var(--r-md);background:var(--paper);color:var(--ink);padding:0;width:min(860px,calc(100vw - 24px));max-height:92dvh}
+dialog#sfdlg::backdrop{background:rgba(0,0,0,.45)}
+.sfbox{display:flex;flex-direction:column;max-height:92dvh}.sfbody{padding:4px 20px 20px;overflow:auto}
+.sfbody h4{margin:18px 0 8px;font-size:17px}
+.sfcause{border-left:4px solid var(--bad);background:var(--bad-soft);padding:10px 14px;border-radius:8px;margin:8px 0}
+.sfopt{border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px;margin:10px 0;background:var(--paper)}
+.sfopt b{font-size:16px}.sfopt .sub{color:var(--ink2);font-size:14px;margin:4px 0}
+.sfopt select{max-width:100%;margin:6px 0}
+.sfno{border-left:4px solid var(--gold);background:var(--gold-soft);padding:8px 12px;border-radius:8px;margin:8px 0;font-size:15px}
+.sfconfirm{display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-size:15px}
+.sfres{border:2px solid var(--line);border-radius:var(--r-md);padding:14px;margin-top:14px}
+.sfres.ok{border-color:var(--ok)}.sfres.warn{border-color:var(--gold)}
+.sfres table{width:100%;border-collapse:collapse;font-size:14px}.sfres td,.sfres th{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}
+.sfrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.sfbad{color:var(--bad)}.sfgood{color:var(--ok)}

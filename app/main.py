@@ -19,8 +19,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import admin as adm, archives, assistant, editing, filecheck, loader, merge, official, sample, security, views
-from . import college_logos, explain, fontsel, manage, report_pdf, report_xlsx, rubric, severity, sources, store, users
+from . import admin as adm, archives, assistant, conditions as conditions_mod, editing, filecheck, loader, merge, official, sample, security, views
+from . import college_logos, explain, fontsel, manage, report_pdf, report_xlsx, rubric, severity, shortfall as sf, sources, store, users
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -70,6 +70,7 @@ class State:
         self.findings: list = []     # steps 2-3: cross-file problems and feasibility
         self.report_meta: dict = {}   # the printed form's header as the admin typed it (wins over what the settings table of the files said)
         self.conditions: list[dict] = []  # conditions the admin added by chat; each can be undone
+        self.drafts: dict = {}       # draft timetables from "see the options when it is incomplete": id -> {problem, conditions, run, option}; never saved, never the main timetable
         self.staged: list = []       # an incomplete competition set, kept so the missing files can be added one by one
         self.sources: list = []      # [(file name, bytes)] as uploaded (zips expanded): what step 2 can show and edit
         self.edited: set = set()     # names of files the admin changed in step 2
@@ -743,7 +744,7 @@ def _job_running() -> bool:
 
 
 def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = False, quick: bool = False,
-               keep: Optional[list] = None) -> str:
+               keep: Optional[list] = None, draft: Optional[dict] = None) -> str:
     running = [j for j in S.jobs.values() if j["status"] == "running"]
     if running and not replace:
         raise HTTPException(409, "มีงานจัดตารางกำลังทำงานอยู่")
@@ -757,7 +758,9 @@ def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = Fal
     S.jobs[job_id] = job
     ws = _ws()
     JOB_WS[job_id] = ws
-    prob, weights = S.problem, dict(S.weights)
+    prob, weights = (draft["problem"] if draft else S.problem), dict(S.weights)
+    if draft:
+        job["draft_id"] = draft["id"]
 
     def work():
         _CTX.set(ws)   # this thread works for ITS college, whatever the page shows now
@@ -765,6 +768,15 @@ def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = Fal
             def log(kind, text):
                 job["trace"].append({"step": kind, "text": text, "t": round(time.time() - job["started"], 1)})
             run = run_agent(prob, method, seed, tl, det, weights, job["cancel"], log, quick=quick, keep=keep)
+            if draft:   # a draft never touches the main timetable: the result waits beside it until the administrator uses it
+                with S.lock:
+                    if job.get("superseded") or draft["base"] is not S.problem or S.drafts.get(draft["id"]) is not draft:
+                        job["status"] = "cancelled"
+                        return
+                    draft["run"] = run
+                    job["run_id"] = run.id
+                    job["status"] = "cancelled" if job["cancel"].is_set() and not run.placements else "done"
+                return
             with S.lock:
                 if job.get("superseded") or prob is not S.problem:
                     return
@@ -1230,7 +1242,7 @@ async def job_status(job_id: str, _: dict = Depends(user)):
         raise HTTPException(404, "ไม่พบงาน")
     return {"id": j["id"], "status": j["status"], "trace": j["trace"], "run_id": j["run_id"], "error": j["error"],
             "elapsed": round(time.time() - j["started"], 1), "limit": j["limit"], "method": j["method"],
-            "changes": j.get("changes")}
+            "changes": j.get("changes"), "draft_id": j.get("draft_id")}
 
 
 @app.post("/api/jobs/{job_id}/cancel")
@@ -1611,6 +1623,109 @@ def _shortfall(r) -> list:
                         "periods": c.periods, "placed": n, "missing": c.periods - n})
     out.sort(key=lambda x: (x["placed"] > 0, -x["missing"], x["group"], x["subject"]))
     return out
+
+
+# ---------------------------------------------------------------- options when the timetable is incomplete (drafts)
+def _draft_sig() -> tuple:
+    """What a draft was made from: the data object, the conditions and the timetable on show. A change to any of them makes the draft stale."""
+    return (id(S.problem), tuple(c.get("id") for c in S.conditions), S.current)
+
+
+@app.get("/api/shortfall/options")
+async def shortfall_options(_: dict = Depends(admin)):
+    """Why the timetable is incomplete, proved from the data only, and the choices the administrator has. Changes nothing."""
+    r = _need_run()
+    rep = sf.options_report(S.problem, r.placements)
+    rep["conditions"] = len(S.conditions)
+    return rep
+
+
+@app.post("/api/shortfall/draft")
+async def shortfall_draft(request: Request, _: dict = Depends(admin)):
+    """Try one of the options on a COPY of the data (every condition kept) and keep the result as a draft beside the main timetable."""
+    import copy
+    body = await _json(request)
+    if not S.problem:
+        raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    _need_run()
+    _refuse_if_stopped("จัดตาราง")
+    if _job_running():
+        raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จ (หรือกดยกเลิก) ก่อน")
+    work = copy.deepcopy(S.problem)
+    conds = copy.deepcopy(S.conditions)
+    retry = bool(body.get("retry"))
+    if retry:
+        option = {"text": "จัดใหม่ด้วยข้อมูลเดิมและเวลาที่นานขึ้น (ไม่แก้ข้อมูล)", "retry": True}
+    else:
+        act = {"action": "course_teacher", "course_ids": body.get("course_ids") or [], "teacher": body.get("teacher"), "grant": bool(body.get("grant"))}
+        clean, err = conditions_mod.validate(work, act)
+        if not clean:
+            raise HTTPException(422, err)
+        if clean["grant"] and not body.get("confirm"):
+            raise HTTPException(422, "ครูคนนี้ยังไม่มีสิทธิ์สอนวิชานี้ในข้อมูล ต้องยืนยันก่อนว่าจะมอบหมายให้ครูคนนี้สอน")
+        recs, _skipped = conditions_mod.apply_conditions(work, [clean], conds)
+        if not recs:
+            raise HTTPException(422, "วิชานี้เป็นของครูคนนี้อยู่แล้ว")
+        option = {"text": recs[0]["text"], "grant": clean["grant"], "course_ids": clean["course_ids"], "teacher": clean["teacher"]}
+    draft_id = uuid.uuid4().hex[:8]
+    draft = {"id": draft_id, "problem": work, "conditions": conds, "option": option, "base": S.problem, "sig": _draft_sig(), "run": None, "summary": None}
+    tl = adm.clamp_limit(None, auto_time_limit(work, "normal") * (2 if retry else 1))
+    with S.lock:
+        S.drafts[draft_id] = draft
+        while len(S.drafts) > 3:
+            S.drafts.pop(next(iter(S.drafts)))
+    try:
+        # a fresh solve, not "keep the old blocks": with the old blocks held in place the solver did not use the room the change made
+        job_id = _start_job("cpsat", 7 if retry else 42, tl, False, draft=draft)
+    except HTTPException:
+        S.drafts.pop(draft_id, None)
+        raise
+    return {"job_id": job_id, "draft_id": draft_id, "option": option}
+
+
+@app.get("/api/shortfall/draft/{draft_id}")
+async def shortfall_draft_get(draft_id: str, _: dict = Depends(admin)):
+    d = S.drafts.get(draft_id)
+    if not d:
+        raise HTTPException(404, "ไม่พบฉบับร่างนี้ (อาจถูกทิ้งหรือข้อมูลเปลี่ยนไปแล้ว)")
+    if d["run"] is None:
+        return {"id": draft_id, "ready": False, "option": d["option"]}
+    if d["sig"] != _draft_sig():
+        return {"id": draft_id, "ready": True, "stale": True, "option": d["option"]}
+    if d["summary"] is None:
+        d["summary"] = sf.compare(S.problem, S.current_run(), d["problem"], d["run"], d["conditions"])
+    return {"id": draft_id, "ready": True, "stale": False, "option": d["option"], "summary": d["summary"]}
+
+
+@app.post("/api/shortfall/apply")
+async def shortfall_apply(request: Request, _: dict = Depends(admin)):
+    """The only place a draft becomes the main timetable: the administrator pressed "use this one"."""
+    body = await _json(request)
+    with S.lock:
+        d = S.drafts.get(str(body.get("draft_id", "")))
+        if not d or d["run"] is None:
+            raise HTTPException(404, "ไม่พบฉบับร่างนี้ หรือยังจัดไม่เสร็จ")
+        if _job_running():
+            raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จก่อน")
+        if d["sig"] != _draft_sig():
+            raise HTTPException(409, "ข้อมูลหรือตารางหลักเปลี่ยนไปหลังจากสร้างฉบับร่างนี้ กรุณาลองจัดใหม่")
+        S.problem = d["problem"]
+        S.conditions = d["conditions"]
+        S.runs[d["run"].id] = d["run"]
+        S.current = d["run"].id
+        while len(S.runs) > 10:
+            S.runs.pop(next(iter(S.runs)))
+        S.undo.clear()
+        S.drafts.clear()
+    _refresh_findings()
+    save_state()
+    return {"ok": True, "run_id": S.current, "conditions": S.conditions}
+
+
+@app.delete("/api/shortfall/draft/{draft_id}")
+async def shortfall_draft_drop(draft_id: str, _: dict = Depends(admin)):
+    S.drafts.pop(draft_id, None)
+    return {"ok": True}
 
 
 @app.get("/api/report")

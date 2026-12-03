@@ -121,6 +121,12 @@
       <label class="gskip"><input type="checkbox" id="gskip"> ไม่แสดงคู่มือนี้อีกเมื่อเข้าสู่ระบบ (เปิดดูได้จากปุ่ม ? ด้านบน)</label>
     </div>
   </dialog>
+  <dialog id="sfdlg" aria-labelledby="sf_title">
+    <div class="sfbox">
+      <div class="cdhead"><h3 id="sf_title">ทางเลือกเมื่อจัดตารางไม่ครบ</h3><button type="button" class="cdx" id="sf_close" aria-label="ปิด">×</button></div>
+      <div class="sfbody" id="sf_body"></div>
+    </div>
+  </dialog>
   <dialog id="cdlg" aria-labelledby="cd_title">
     <div class="cdbox">
       <div class="cdhead"><h3 id="cd_title">รายละเอียดรายวิชา</h3><button type="button" class="cdx" id="cd_close" aria-label="ปิด">×</button></div>
@@ -470,6 +476,10 @@
       <div id="schedbody" hidden>
         <div id="notice" class="notice" hidden role="status" aria-live="polite"></div>
         <div class="sum" id="sum"></div>
+        <div class="shortbar admin-only" id="shortbar" hidden>
+          <span id="shorttext"></span>
+          <button type="button" class="btn sm" id="shortbtn">ดูทางเลือกเมื่อจัดตารางไม่ครบ</button>
+        </div>
         <div class="subnav" id="subnav" role="tablist" aria-label="หมวดในหน้านี้">
           <button role="tab" data-s="grid" aria-selected="true">ตารางสอน</button>
           <button role="tab" data-s="report" aria-selected="false">สรุปผล</button>

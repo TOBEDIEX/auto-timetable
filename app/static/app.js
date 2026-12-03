@@ -873,6 +873,7 @@ async function loadScheduleInner() {
     full ? ["", "✓", `วางครบ ${m.demand_periods.toLocaleString()} คาบ`, "ทุกวิชามีคาบครบตามหลักสูตร"] : shortfall.length ? ["bad", "!", `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ`, shortfall.filter((s) => !s.placed).length ? `มี ${shortfall.filter((s) => !s.placed).length} วิชาที่ไม่มีในตารางเลย: ${shortfall.filter((s) => !s.placed).slice(0, 3).map((s) => `${s.subject} (${s.group})`).join(", ")}` : "ที่เหลือมีสาเหตุบอกไว้ในหมวดรายงาน"] : skipped ? ["warn", "!", `ยังไม่ครบ: ข้ามตอนอ่านไฟล์ ${skipped} รายการ`, "รายการที่ข้ามไม่อยู่ในตาราง ดูที่เมนู สรุปผล"] : ["warn", "!", `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ`, "ที่เหลือมีสาเหตุบอกไว้ในหมวดรายงาน"],
     ["", "⏱", m.latest_end ? `เลิกช้าสุด ${m.latest_end} น.` : "เลิกช้าสุด –", m.late_group_days ? `${m.late_group_days} วันเรียนของกลุ่มเลิกหลัง 16:00${m.late_forced_min ? " (เลี่ยงไม่ได้อย่างน้อย " + m.late_forced_min + ")" : ""}` : "ไม่มีวันเรียนที่เลิกหลัง 16:00"],
   ].map(([c, ic, t, s]) => `<div class="sumi ${c}"><i>${ic}</i><div><b>${esc(t)}</b><span>${esc(s)}</span></div></div>`).join("");
+  paintShortBar(missingN);
   $("#vstats").innerHTML = [
     [v.conflicts, "คาบที่ชนกัน", v.conflicts ? "bad" : "ok"],
     [`${m.placed_periods}/${m.demand_periods}`, "คาบที่วางได้", m.placed_periods < m.demand_periods ? "bad" : "ok"],
@@ -1790,3 +1791,103 @@ $("#pw_save").addEventListener("click", async () => {
     const was = pwForced; pwForced = false; $("#pwdlg").close(); toast("เปลี่ยนรหัสผ่านแล้ว", 4000); if (was) location.reload();
   } catch (e) { fail(e.message); } finally { $("#pw_save").disabled = false; }
 });
+
+
+/* ---------- options when the timetable is incomplete: why (proved), what to decide, a draft, and "use this one" ---------- */
+let sfDraft = null, sfPoll = 0;
+function paintShortBar(missingN) {
+  const bar = $("#shortbar"); if (!bar) return;
+  bar.hidden = !(missingN > 0 && me && me.role === "admin");
+  $("#shorttext").textContent = `ขาด ${missingN} คาบ ระบบอธิบายสาเหตุจากข้อมูลจริงและเสนอทางเลือกให้ผู้ดูแลตัดสินใจ`;
+}
+$("#shortbtn").addEventListener("click", openShortfall);
+$("#sf_close").addEventListener("click", closeShortfall);
+$("#sfdlg").addEventListener("cancel", () => { sfStop(); });
+function sfStop() { clearTimeout(sfPoll); sfPoll = 0; }
+function closeShortfall() { sfStop(); if (sfDraft && !sfDraft.used) api("/api/shortfall/draft/" + sfDraft.id, { method: "DELETE" }).catch(() => {}); sfDraft = null; $("#sfdlg").close(); }
+const sfCand = (x) => `${x.name}${x.dept ? ` (${x.dept})` : ""} · ภาระ ${x.before} → ${x.after} คาบ จากที่สอนได้ ${x.capacity}${x.fits ? "" : " · เกินเวลาว่าง"}`;
+async function openShortfall() {
+  const body = $("#sf_body"); body.innerHTML = '<p class="muted">กำลังตรวจจากข้อมูลจริง…</p>'; sfDraft = null;
+  if (!$("#sfdlg").open) $("#sfdlg").showModal();
+  let d; try { d = await api("/api/shortfall/options"); } catch (e) { body.innerHTML = `<div class="msg e">${esc(e.message)}</div>`; return; }
+  const causes = d.causes || [];
+  let h = `<p>ตอนนี้ตารางหลักขาด <b>${d.missing} คาบ</b> จาก ${d.demand} คาบ` + (d.proved_min ? ` · พิสูจน์ได้แล้วว่าขาดอย่างน้อย <b>${d.proved_min} คาบ</b> ไม่ว่าจัดแบบไหน` : "") + "</p>";
+  h += "<p class=\"sub muted\">ทุกอย่างด้านล่างเป็นฉบับร่าง ตารางหลักจะเปลี่ยนก็ต่อเมื่อกด “ใช้ฉบับนี้” เท่านั้น เงื่อนไขพิเศษที่ตั้งไว้แล้วยังคงใช้ทุกข้อ</p>";
+  causes.forEach((c) => { h += `<div class="sfcause"><b>สาเหตุที่พิสูจน์ได้</b><br>${esc(c.text)}</div>`; });
+  causes.filter((c) => c.kind === "teacher_capacity").forEach((c) => {
+    h += `<h4>ทางเลือกสำหรับครู ${esc(c.teacher)}</h4>`;
+    (d.options[c.teacher_id] || []).forEach((o, n) => {
+      const ok = !o.no_eligible && o.eligible.length;
+      h += `<div class="sfopt" data-opt="${esc(c.teacher_id)}:${n}"><b>${esc(o.text)}</b>
+        <div class="sub">ครู ${esc(o.from_name)}: ${o.from_before} → ${o.from_after} คาบ (สอนได้สูงสุด ${o.from_capacity}) · วิชา ${esc(o.subjects.join(", "))}</div>`;
+      if (ok) {
+        h += `<label>เลือกครูที่มีสิทธิ์สอนวิชานี้ใน teach.csv<br><select class="sf_t">${o.eligible.map((x) => `<option value="${esc(x.teacher_id)}">${esc(sfCand(x))}</option>`).join("")}</select></label>`;
+      } else {
+        h += `<div class="sfno"><b>ไม่มีครูทดแทน</b> ไม่มีครูคนอื่นมีสิทธิ์สอนวิชานี้ตามข้อมูล (teach.csv) ระบบจึงไม่โอนให้เอง</div>`;
+        if (o.grantable.length) h += `<details><summary>ถ้ากติกาอนุญาตให้แก้ข้อมูล: เพิ่มครูที่สอนได้จริง</summary>
+          <label>เลือกครูที่จะให้สอน (แสดงภาระก่อนและหลังรับงาน)<br><select class="sf_t">${o.grantable.map((x) => `<option value="${esc(x.teacher_id)}">${esc(sfCand(x))}</option>`).join("")}</select></label>
+          <label class="sfconfirm"><input type="checkbox" class="sf_ok"><span>ยืนยันว่าจะมอบหมายวิชานี้ทั้ง ${o.groups.length} กลุ่ม (${esc(o.groups.join(", "))}) ให้ครูคนนี้ ทั้งที่ข้อมูลยังไม่มีสิทธิ์นี้ ระบบจะบันทึกไว้ในรายการเงื่อนไข และยกเลิกได้</span></label></details>`;
+      }
+      if (ok || o.grantable.length) h += `<div class="sfrow"><button type="button" class="btn sm primary sf_try" data-grant="${ok ? 0 : 1}">ลองจัดใหม่</button></div>`;
+      h += "</div>";
+    });
+    if (!(d.options[c.teacher_id] || []).length) h += '<div class="sfno">ไม่พบชุดวิชาที่โอนแล้วแก้ปัญหานี้ได้ ต้องแก้ที่ข้อมูล</div>';
+  });
+  if (d.unproved) h += `<div class="sfno"><b>รอบนี้ยังจัดได้ไม่ครบ</b>${d.proved_min ? ` (ส่วนที่เหลืออีก ${d.unproved} คาบ)` : ""} · ${esc(d.note)}<div class="sfrow"><button type="button" class="btn sm sf_retry">ลองจัดใหม่ด้วยเวลานานขึ้น (ไม่แก้ข้อมูล)</button></div></div>`;
+  if (!causes.length && !d.unproved) h += '<div class="sfno">ไม่พบส่วนที่ขาด</div>';
+  h += '<div id="sf_draft"></div>';
+  body.innerHTML = h;
+  window._sfOpts = d.options;
+  $$(".sf_try", body).forEach((b) => b.addEventListener("click", () => {
+    const box = b.closest(".sfopt"), [tid, n] = box.dataset.opt.split(":"), o = window._sfOpts[tid][+n];
+    const sel = box.querySelector(".sf_t"), grant = b.dataset.grant === "1";
+    if (grant && !box.querySelector(".sf_ok").checked) { toast("ต้องติ๊กยืนยันการมอบหมายก่อน"); return; }
+    sfRun({ course_ids: o.course_ids, teacher: sel.value, grant, confirm: grant });
+  }));
+  $$(".sf_retry", body).forEach((b) => b.addEventListener("click", () => sfRun({ retry: true })));
+}
+async function sfRun(payload) {
+  const out = $("#sf_draft"); sfStop();
+  if (sfDraft && !sfDraft.used) api("/api/shortfall/draft/" + sfDraft.id, { method: "DELETE" }).catch(() => {});
+  out.innerHTML = '<div class="sfres"><b id="sf_prog">กำลังจัดฉบับร่าง…</b> <button type="button" class="btn sm" id="sf_cancel">ยกเลิก</button></div>'; out.scrollIntoView({ block: "nearest" });
+  let r; try { r = await api("/api/shortfall/draft", { json: payload }); } catch (e) { out.innerHTML = `<div class="msg e">${esc(e.message)}</div>`; return; }
+  sfDraft = { id: r.draft_id, job: r.job_id, used: false };
+  $("#sf_cancel").addEventListener("click", () => api(`/api/jobs/${r.job_id}/cancel`, { method: "POST" }).catch(() => {}));
+  (async function tick() {
+    try {
+      const j = await api("/api/jobs/" + r.job_id);
+      if (j.status === "running") { const p = $("#sf_prog"); if (p) p.textContent = `กำลังจัดฉบับร่าง… ${Math.round(j.elapsed)} / ${Math.round(j.limit)} วินาที`; sfPoll = setTimeout(tick, 1000); return; }
+      if (j.status === "error") { out.innerHTML = `<div class="msg e">เกิดข้อผิดพลาด: ${esc(j.error)}</div>`; return; }
+      if (j.status === "cancelled" && !j.run_id) { out.innerHTML = '<div class="sfno">ยกเลิกแล้ว ไม่มีฉบับร่าง</div>'; return; }
+      sfShow(await api("/api/shortfall/draft/" + r.draft_id));
+    } catch (e) { out.innerHTML = `<div class="msg e">${esc(e.message)}</div>`; }
+  })();
+}
+const SF_ST = { ok: "ผ่าน", violate: "ไม่ผ่าน", na: "ตรวจไม่ได้" };
+function sfShow(d) {
+  const out = $("#sf_draft");
+  if (d.stale) { out.innerHTML = '<div class="sfno">ข้อมูลหรือตารางหลักเปลี่ยนไปแล้ว ฉบับร่างนี้ใช้ไม่ได้ กรุณาลองจัดใหม่</div>'; return; }
+  const s = d.summary, better = s.placed_after > s.placed_before, worse = s.placed_after < s.placed_before;
+  const cls = s.missing_after === 0 && !s.conflicts_after ? "ok" : "warn";
+  const changed = s.rubric.filter((i) => i.change !== "same");
+  let h = `<div class="sfres ${cls}"><h4 style="margin-top:0">ฉบับร่าง: ${esc(d.option.text)}</h4>
+    <p><b>ฉบับร่างวางได้ ${s.placed_after} / ${s.demand} คาบ</b> · ตารางหลักตอนนี้ ${s.placed_before} / ${s.demand} คาบ
+    <span class="${better ? "sfgood" : worse ? "sfbad" : ""}">(${better ? "เพิ่ม " + (s.placed_after - s.placed_before) + " คาบ" : worse ? "ลด " + (s.placed_before - s.placed_after) + " คาบ" : "เท่าเดิม"})</span>
+    · คาบชน ${s.conflicts_after} จุด · ใช้เวลา ${s.seconds} วินาที</p>`;
+  if (s.outside_teach_csv.length) h += `<div class="sfno"><b>ใช้สิทธิ์นอก teach.csv:</b> ${s.outside_teach_csv.map(esc).join("; ")}</div>`;
+  h += `<p><b>กลุ่มเรียนที่ได้รับผลกระทบ ${s.groups_total} กลุ่ม</b> (ฉบับร่างจัดใหม่ทั้งตาราง บล็อกที่ต่างจากตารางหลัก ${s.blocks_changed} จาก ${s.blocks_total}): ${s.groups.slice(0, 8).map((g) => `${esc(g.group)} (${g.blocks_changed})`).join(", ") || "ไม่มี"}</p>`;
+  h += `<p><b>เงื่อนไขที่ยังใช้อยู่ ${s.conditions_kept.length} ข้อ</b> (ตรวจแล้วตามผลตรวจด้านล่าง):</p><ul>${s.conditions_kept.map((t) => `<li>${esc(t)}</li>`).join("") || "<li>ไม่มี</li>"}</ul>`;
+  h += `<p><b>ผลตรวจแต่ละข้อ</b></p><table>${s.checks.map((c) => `<tr><td>${esc(c.label)}</td><td class="${c.na ? "" : c.ok ? "sfgood" : "sfbad"}">${c.na ? "ตรวจไม่ได้" : c.ok ? "ผ่าน" : "ไม่ผ่าน " + c.count}</td></tr>`).join("")}</table>`;
+  if (changed.length) h += `<p style="margin-top:12px"><b>เกณฑ์กรรมการที่เปลี่ยนจากตารางหลัก</b></p><table>${changed.map((i) => `<tr><td>ข้อ ${i.n}</td><td>${esc(i.text)}</td><td>${SF_ST[i.before]} → <b class="${i.change === "better" ? "sfgood" : "sfbad"}">${SF_ST[i.after]}</b></td></tr>`).join("")}</table>`;
+  if (s.rubric_counts) h += `<p class="muted" style="font-size:14px">เกณฑ์กรรมการในฉบับร่าง: ผ่าน ${s.rubric_counts.ok} · ไม่ผ่าน ${s.rubric_counts.violate} · ตรวจไม่ได้ ${s.rubric_counts.na}</p>`;
+  if (s.still_missing.length) h += `<p class="sfbad"><b>ยังขาด ${s.missing_after} คาบ:</b> ${s.still_missing.slice(0, 5).map((m) => `${esc(m.subject)} (${esc(m.group)}) ขาด ${m.missing}`).join(" · ")}</p>`;
+  h += `<div class="sfrow"><button type="button" class="btn primary" id="sf_use">ใช้ฉบับนี้</button><button type="button" class="btn" id="sf_drop">ทิ้งฉบับร่าง</button></div>
+    <p class="muted" style="font-size:14px">${worse ? "ฉบับนี้วางได้น้อยกว่าตารางหลัก " : ""}กด “ใช้ฉบับนี้” แล้วตารางหลักจะเปลี่ยนเป็นฉบับนี้ ถ้าไม่กด ตารางหลักไม่เปลี่ยนเลย</p></div>`;
+  out.innerHTML = h;
+  $("#sf_drop").addEventListener("click", async () => { await api("/api/shortfall/draft/" + d.id, { method: "DELETE" }).catch(() => {}); sfDraft = null; out.innerHTML = '<div class="sfno">ทิ้งฉบับร่างแล้ว ตารางหลักไม่เปลี่ยน</div>'; });
+  $("#sf_use").addEventListener("click", async () => {
+    if (!confirm(`ใช้ฉบับร่างนี้เป็นตารางหลัก?\nวางได้ ${s.placed_after}/${s.demand} คาบ (เดิม ${s.placed_before}/${s.demand})`)) return;
+    try { await api("/api/shortfall/apply", { json: { draft_id: d.id } }); } catch (e) { toast(e.message, 7000); return; }
+    sfDraft.used = true; closeShortfall(); toast("ใช้ฉบับร่างเป็นตารางหลักแล้ว"); await loadSchedule();
+  });
+}

@@ -23,7 +23,7 @@ from .model import DAY_NAMES, DAY_SHORT, Placement, Problem, is_computer_dept
 
 # Facts the administrator tells the system (who is head, who advises a class, which room is a computer room) and rules built on them.
 FACT_KINDS = ("teacher_role", "group_advisor", "room_type", "subject_type")
-RULE_KINDS = ("teacher_hours", "teacher_every_day", "subject_advisor_only", "subject_joint", "group_practice_limit")
+RULE_KINDS = ("teacher_hours", "teacher_every_day", "subject_advisor_only", "subject_joint", "group_practice_limit", "course_teacher")
 # Wishes ("ถ้าเป็นไปได้"): the solver tries to honour them but never at the price of an unplaced class or a broken hard rule.
 SOFT_KINDS = ("teacher_avoid", "soft_end", "teachers_even", "subject_same_teacher")
 NEW_KINDS = FACT_KINDS + RULE_KINDS + SOFT_KINDS
@@ -466,6 +466,26 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         return {"action": kind, "course_ids": ids, "tag": tag, "key": f"{kind}:{','.join(ids)}",
                 "text": f"วิชา {cs[0].subject} เรียนรวม {len(cs)} กลุ่ม ({names}) เวลาเดียวกัน ห้องเดียวกัน (รวม {total} คน)"
                         + ("" if rooms else f" · ยังไม่มีห้องชนิด {cs[0].room_type} ที่จุ {total} คน")}, ""
+    if kind == "course_teacher":
+        # Handing courses to another teacher (from the "options when the timetable is incomplete" panel). A teacher who may already teach
+        # them just takes over; one who may not needs grant=true, which writes that right into the data and says so in the condition.
+        t = find_teacher(prob, a.get("teacher"))
+        if t is None:
+            return None, f"ไม่พบครู '{a.get('teacher')}'"
+        cs = [prob.courses[i] for i in (a.get("course_ids") or []) if i in prob.courses]
+        if not cs or len(cs) != len(set(a.get("course_ids") or [])):
+            return None, "ไม่พบรายวิชาที่จะโอน"
+        if any(c.joint for c in cs) and len({c.group_id for c in cs}) > 1 and len([c for c in cs if c.joint == cs[0].joint]) > 1:
+            return None, "วิชาเรียนรวมต้องใช้ครูคนละคนในแต่ละกลุ่ม โอนทั้งหมดให้ครูคนเดียวไม่ได้"
+        lack = [c for c in cs if c.candidates and t.id not in c.candidates]
+        grant = bool(a.get("grant"))
+        if lack and not grant:
+            return None, f"ครู {t.name} ไม่มีสิทธิ์สอน {_course_label(prob, lack)} ตามข้อมูล (teach.csv) ต้องยืนยันการเพิ่มสิทธิ์สอนก่อน"
+        ids = sorted(c.id for c in cs)
+        what = _course_label(prob, cs)
+        extra = f" · เพิ่มสิทธิ์สอนนอก teach.csv ({len(lack)} รายการ)" if lack else ""
+        return {"action": kind, "course_ids": ids, "teacher": t.id, "grant": bool(lack), "key": f"{kind}:{','.join(ids)}",
+                "text": f"โอนวิชา {what} รวม {sum(c.periods for c in cs)} คาบ ให้ครู {t.name}{extra}"}, ""
     # subject_advisor_only
     cs, err = _need_courses(prob, a, single=False)
     if err:
@@ -567,6 +587,14 @@ def _apply_new(prob: Problem, c: dict, rec: dict) -> Optional[dict]:
             return None
         for i in c["teachers"]:
             prob.teachers[i].every_day = True
+    elif kind == "course_teacher":
+        rec["changes"] = [[i, list(prob.courses[i].candidates), prob.courses[i].teacher_id, prob.courses[i].auto_teacher, prob.courses[i].advisor_only] for i in c["course_ids"]]
+        rec["teacher"], rec["grant"] = c["teacher"], c.get("grant", False)
+        for i in c["course_ids"]:
+            course = prob.courses[i]
+            if course.candidates and c["teacher"] not in course.candidates:
+                course.candidates = list(course.candidates) + [c["teacher"]]
+            course.teacher_id, course.auto_teacher = c["teacher"], False   # fixed: the assignment step leaves it alone
     else:  # subject_advisor_only
         rec["changes"] = [[i, list(prob.courses[i].candidates), prob.courses[i].teacher_id, prob.courses[i].auto_teacher, prob.courses[i].advisor_only] for i in c["course_ids"]]
         for i in c["course_ids"]:
@@ -609,7 +637,7 @@ def _revert_new(prob: Problem, rec: dict) -> None:
             prob.config.soft_end = ch[0]
         elif kind == "teacher_avoid" and ch[0] in prob.teachers:
             prob.teachers[ch[0]].avoid -= {tuple(x) for x in ch[1]}
-        elif kind == "subject_advisor_only" and ch[0] in prob.courses:
+        elif kind in ("subject_advisor_only", "course_teacher") and ch[0] in prob.courses:
             c = prob.courses[ch[0]]
             c.candidates, c.teacher_id, c.auto_teacher, c.advisor_only = list(ch[1]), ch[2], ch[3], ch[4]
 
@@ -643,6 +671,8 @@ def _impact_new(prob: Problem, placements: list[Placement], a: dict) -> list[Pla
             if (c.practice or 0) > 0 and pl.day in a["day_idx"]:
                 by[(c.group_id, pl.day)][c.id].append(pl)
         return [pl for cs in by.values() if len(cs) > a["limit"] for pls in cs.values() for pl in pls]
+    if kind == "course_teacher":
+        return [pl for pl in placements if pl.course_id in a["course_ids"] and prob.courses[pl.course_id].teacher_id != a["teacher"]]
     if kind == "subject_advisor_only":
         return [pl for pl in placements if pl.course_id in a["course_ids"] and prob.courses[pl.course_id].teacher_id not in a["plan"][pl.course_id]]
     if kind == "subject_joint":
