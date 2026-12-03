@@ -173,6 +173,18 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSide(
 
 /* ---------- routing ---------- */
 const PAGES = { home: "หน้าแรก", overview: "นำเข้าข้อมูล", manage: "จัดการข้อมูล", colleges: "วิทยาลัย", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน", admin: "ผู้ดูแลระบบ" };
+/* the college dashboard on every page of a college: first page, colleges, import, manage data (the summary page has its own at the top) */
+function mountDashboards(id) {
+  const page = document.getElementById(id); if (!page || !["home", "colleges", "overview", "manage"].includes(id)) return;
+  let sec = page.querySelector(":scope > .cdash-host");
+  if (!sec) {
+    sec = document.createElement("section"); sec.className = "panel cdash cdash-host"; sec.setAttribute("aria-label", "แดชบอร์ดภาพรวมของวิทยาลัย"); sec.hidden = true;
+    sec.innerHTML = '<h3>แดชบอร์ดภาพรวมของวิทยาลัย</h3><div class="cdbody2 cdhost-body"></div>';
+    if (id === "overview") page.appendChild(sec);   // the upload form stays first for the administrator
+    else page.insertBefore(sec, page.firstChild);
+  }
+  paintCollegeDash(sec, sec.querySelector(".cdhost-body"));
+}
 function route() {
   const h = location.hash.slice(1);
   const id = h.startsWith("manual") ? "manual" : (PAGES[h] ? h : "overview");   // "#manual-3" = a section of the manual
@@ -186,6 +198,7 @@ function route() {
   closeSide(); admStop(); if (id === "admin") admOpen();
   if (me && me.role === "admin") syncStepLocks();   // the six steps belong to the working pages, not the manual
   paintMenu();
+  mountDashboards(id);
   if (id === "manage") loadManage();
   if (id === "home") loadHome();
   else if (id !== "overview" && id !== "colleges" && id !== "schedule" && collegeId()) loadOverview();   // the college card in the menu is filled on every page (the schedule page refreshes it itself)
@@ -1925,10 +1938,12 @@ function cdHeat(d, kind) {
   });
   return h + "</div>";
 }
-async function paintCollegeDash() {
-  const box = $("#cdbody"); if (!box) return;
-  let d; try { d = await api("/api/dashboard/college"); } catch { $("#cdash").hidden = true; return; }
-  $("#cdash").hidden = false;
+async function paintCollegeDash(sec = $("#cdash"), box = $("#cdbody")) {   // the same dashboard is shown on every page of a college (see mountDashboards)
+  if (!sec || !box) return;
+  if (!collegeId()) { sec.hidden = true; return; }
+  let d; try { d = await api("/api/dashboard/college"); } catch { sec.hidden = true; return; }
+  sec.hidden = false;
+  const nr = !!d.no_run;   // data is in but no timetable yet: what is known from the data alone
   const pct = d.demand ? Math.round(100 * d.placed / d.demand) : 0, miss = d.demand - d.placed;
   const ru = d.rubric, rTot = ru ? ru.ok + ru.violated + ru.unavoidable + ru.na : 0;
   const RC = { ok: "var(--ok)", bad: "var(--bad)", warn: "var(--gold)", na: "var(--line)" };
@@ -1937,23 +1952,24 @@ async function paintCollegeDash() {
   const full = d.teachers.filter((t) => t.wanted > t.capacity).length;
   box.innerHTML = `
     <div class="cd-row">
-      <div class="cd-card" style="--d:0s"><h4>ความครบของคาบ</h4>${cdRing([{ v: pct, c: miss ? RC.warn : RC.ok }], pct, "%", `วางได้ ${pct}%`, `วางได้ ${d.placed} จาก ${d.demand} คาบ${miss ? ` · ขาด ${miss} คาบ` : " · ครบทุกคาบ"}`)}</div>
-      <div class="cd-card" style="--d:.1s"><h4>เกณฑ์กรรมการ</h4>${ru ? cdRing([{ v: rPct(ru.ok), c: RC.ok }, { v: rPct(ru.unavoidable), c: RC.warn }, { v: rPct(ru.violated), c: RC.bad }, { v: rPct(ru.na), c: RC.na }], ru.ok, ` / ${rTot}`, `ผ่าน ${ru.ok} จาก ${rTot} ข้อ`, `ผ่าน ${ru.ok} · ไม่ผ่าน ${ru.violated} · เลี่ยงไม่ได้ตามข้อมูล ${ru.unavoidable} · ตรวจไม่ได้ ${ru.na}`)
+      <div class="cd-card" style="--d:0s"><h4>ความครบของคาบ</h4>${nr ? `<p class="muted" style="margin:0">ยังไม่ได้จัดตาราง · ต้องวางทั้งหมด <b>${d.demand}</b> คาบ กดจัดตารางเพื่อดูผล</p>` : cdRing([{ v: pct, c: miss ? RC.warn : RC.ok }], pct, "%", `วางได้ ${pct}%`, `วางได้ ${d.placed} จาก ${d.demand} คาบ${miss ? ` · ขาด ${miss} คาบ` : " · ครบทุกคาบ"}`)}</div>
+      <div class="cd-card" style="--d:.1s"><h4>เกณฑ์กรรมการ</h4>${nr ? '<p class="muted" style="margin:0">ตรวจให้หลังจัดตาราง</p>' : ru ? cdRing([{ v: rPct(ru.ok), c: RC.ok }, { v: rPct(ru.unavoidable), c: RC.warn }, { v: rPct(ru.violated), c: RC.bad }, { v: rPct(ru.na), c: RC.na }], ru.ok, ` / ${rTot}`, `ผ่าน ${ru.ok} จาก ${rTot} ข้อ`, `ผ่าน ${ru.ok} · ไม่ผ่าน ${ru.violated} · เลี่ยงไม่ได้ตามข้อมูล ${ru.unavoidable} · ตรวจไม่ได้ ${ru.na}`)
         + `<div class="cd-legend"><span><i style="background:${RC.ok}"></i>ผ่าน</span><span><i style="background:${RC.warn}"></i>เลี่ยงไม่ได้</span><span><i style="background:${RC.bad}"></i>ไม่ผ่าน</span><span><i style="background:${RC.na}"></i>ตรวจไม่ได้</span></div>` : '<p class="muted">ยังไม่มีผลตรวจ</p>'}</div>
       <div class="cd-card" style="--d:.2s"><h4>ในหนึ่งสัปดาห์</h4><div class="cd-stats">
         <div class="cd-stat"><b data-count="${d.groups}">0</b><span>กลุ่มเรียน</span></div><div class="cd-stat"><b data-count="${d.teachers_n}">0</b><span>ครู</span></div>
-        <div class="cd-stat"><b data-count="${d.rooms}">0</b><span>ห้อง</span></div><div class="cd-stat"><b data-count="${d.placed}">0</b><span>คาบที่วางแล้ว</span></div></div></div>
+        <div class="cd-stat"><b data-count="${d.rooms}">0</b><span>ห้อง</span></div><div class="cd-stat"><b data-count="${nr ? d.demand : d.placed}">0</b><span>${nr ? "คาบที่ต้องวาง" : "คาบที่วางแล้ว"}</span></div></div></div>
     </div>
     <div class="cd-card" style="--d:.15s"><h4>ภาระของครูแต่ละคน เทียบกับเวลาที่สอนได้</h4>
-      <div class="cd-bars">${top.map((t, i) => { const over = t.wanted > t.capacity, w = Math.round(100 * t.periods / maxCap), cp = Math.round(100 * t.capacity / maxCap);
+      <div class="cd-bars">${top.map((t, i) => { const over = t.wanted > t.capacity, w = Math.round(100 * (nr ? t.wanted : t.periods) / maxCap), cp = Math.round(100 * t.capacity / maxCap);
         return `<div class="cd-bar${over ? " full" : ""}" title="${esc(t.name)}: ได้ ${t.periods} คาบ จากที่ถูกกำหนด ${t.wanted} · สอนได้สูงสุด ${t.capacity}"><span class="nm">${esc(t.name)}</span>
           <span class="cd-track"><i style="width:${w}%;--d:${Math.min(i, 20) * 0.04}s;background:${over ? "var(--bad)" : t.periods / Math.max(1, t.capacity) > 0.8 ? "var(--gold)" : "var(--brand)"}"></i><u style="left:${cp}%"></u></span>
           <span class="v">${t.periods}/${t.wanted > t.capacity ? t.wanted : t.capacity}</span></div>`; }).join("")}</div>
       <p class="cd-note">แท่ง = คาบที่ได้สอนในตารางนี้ · เส้นดำ = เวลาสอนได้สูงสุดของครู · แดง = ครูที่ถูกกำหนดคาบมากกว่าเวลาที่มี (${full} คน) ตัวเลขท้ายแถว = คาบที่ได้ / ที่ถูกกำหนด (แดง) หรือ / เวลาสอนได้สูงสุด${d.teachers.length > top.length ? ` · แสดง ${top.length} คนแรกจาก ${d.teachers.length}` : ""}</p></div>
-    <div class="cd-card" style="--d:.25s"><h4>ช่วงเวลาไหนแน่น</h4>
+    <div class="cd-card cd-heatcard" style="--d:.25s"><h4>ช่วงเวลาไหนแน่น</h4>
       <div class="cd-tabs" role="group" aria-label="เลือกมุมมองฮีทแมพ"><button type="button" data-k="groups" aria-pressed="true">กลุ่มเรียนที่มีเรียน</button><button type="button" data-k="teachers" aria-pressed="false">ครูที่กำลังสอน</button><button type="button" data-k="rooms" aria-pressed="false">ห้องที่ถูกใช้</button></div>
-      <div id="cd_heat"></div><p class="cd-note">แต่ละช่อง = จำนวนที่ใช้อยู่ในคาบนั้น (สีเข้ม = ใช้มากเมื่อเทียบกับทั้งหมด) · ลายเฉียง = พัก</p></div>`;
-  const paint = (k) => { $("#cd_heat").innerHTML = cdHeat(d, k); $$(".cd-tabs button", box).forEach((b) => b.setAttribute("aria-pressed", b.dataset.k === k ? "true" : "false")); };
+      <div class="cd-heatbox"></div><p class="cd-note">แต่ละช่อง = จำนวนที่ใช้อยู่ในคาบนั้น (สีเข้ม = ใช้มากเมื่อเทียบกับทั้งหมด) · ลายเฉียง = พัก</p></div>`;
+  const paint = (k) => { $(".cd-heatbox", box).innerHTML = cdHeat(d, k); $$(".cd-tabs button", box).forEach((b) => b.setAttribute("aria-pressed", b.dataset.k === k ? "true" : "false")); };
+  if (nr) { $(".cd-heatcard", box).remove(); cdCount(box); return; }
   paint("groups"); $$(".cd-tabs button", box).forEach((b) => b.addEventListener("click", () => paint(b.dataset.k)));
   cdCount(box);
 }

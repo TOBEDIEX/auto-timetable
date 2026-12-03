@@ -1602,7 +1602,13 @@ async def dashboard(view: str = "group", id: str = "", day: int = -1, _: dict = 
 @app.get("/api/dashboard/college")
 async def dashboard_college(_: dict = Depends(user)):
     """The dashboard at the top of the summary page (the whole college, from the timetable that is on show)."""
-    r = _need_run()
+    if not S.problem:
+        raise HTTPException(404, "ยังไม่มีข้อมูลวิทยาลัย")
+    r = S.current_run()
+    if not r:   # data but no timetable yet: the dashboard shows what the data alone says (periods to place, each teacher's load against time)
+        d = views.college_dash(S.problem, [], None)
+        d["no_run"] = True
+        return d
     rub = _rubric(r)
     return views.college_dash(S.problem, list(r.placements), (rub.get("summary") or None))
 
