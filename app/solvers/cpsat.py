@@ -588,11 +588,11 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     dense_final = None
     proved = {"no": False}
 
-    def dense_try(budget: float, why: str, beat: Optional[int] = None, hint_pl: Optional[list] = None, hint_t: Optional[dict] = None):
+    def dense_try(budget: float, why: str, beat: Optional[int] = None, hint_pl: Optional[list] = None, hint_t: Optional[dict] = None, seed_add: int = 0):
         """The dense model (sessions of free length, teacher chosen with the time). Adopted when it places EVERY period, or, with `beat`
         (the periods the ordinary model placed), when it places more than that: it then starts from `hint_pl` and may move all of it."""
         _say("dense", why=why)
-        r = _dn.solve_dense(prob, units, opts, fixed, budget, workers, seed, cancel, tidy_seconds=min(12.0, 0.2 * limit if beat is not None else 0.1 * limit),
+        r = _dn.solve_dense(prob, units, opts, fixed, budget, workers, seed + seed_add, cancel, tidy_seconds=min(12.0, 0.2 * limit if beat is not None else 0.1 * limit),
                             hint=hint_pl, maximize=beat is not None, hint_teachers=hint_t)
         proved["no"] = r is not None and beat is None and r.status == "INFEASIBLE"   # no complete timetable exists: more tries cannot find one
         if r is not None:
@@ -644,7 +644,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
                 _say("join", n=len(pset))
                 jopts = join_options(prob, units, opts, pset)
                 t_j0 = time.time()
-                Aj, solverJ, stJ, vJ, lJ = classic_a(max(2.0 if use_dense else 3.0, (0.2 if ti else 0.3) * full), None, jopts, pset)
+                Aj, solverJ, stJ, vJ, lJ = classic_a(min(3.0, max(2.0, 0.3 * full)) if use_dense else max(3.0, (0.2 if ti else 0.3) * full), None, jopts, pset)
                 notes.append(f"J{ti + 1}={solverJ.status_name(stJ)} {lJ}/{Aj.total_len} ({time.time() - started:.1f}s)")
                 good = stJ in ok and lJ >= required and lJ >= Aj.total_len
                 _say("join_done", ok=bool(good), n=len(pset), seconds=round(time.time() - t_j0, 1))
@@ -654,26 +654,26 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
                     opts, joined = jopts, set(pset)
                     break
         if A is None:
-            A, solverA, stA, a_vals, a_len = classic_a(max(2.0, 0.15 * limit) if use_dense else full)   # a quick ordinary answer: the start and the number to beat
+            A, solverA, stA, a_vals, a_len = classic_a(min(4.0, max(2.0, 0.15 * limit)) if use_dense else full)   # a quick ordinary answer: the start and the number to beat
         if use_dense and a_len < sum(u.length for u in units) and not cancelled() and limit - (time.time() - started) > 6:   # (blocks with no possible start are not in A.total_len)
             notes.append(f"A={solverA.status_name(stA)} {a_len}/{A.total_len} ({time.time() - started:.1f}s) → ลองตัวจัดแบบตัดคาบเองและเลือกครูไปพร้อมกัน")
             a_pl = [Placement(u.course_id, u.index, d_, s_, u.length, "") for u in units for k_, (d_, s_) in enumerate(opts[u.uid].times)
                     if a_vals and a_vals.get((u.uid, k_))] if a_vals else None
-            dres = dense_try(min(0.55 * limit, limit - (time.time() - started) - 3), "incomplete", beat=a_len, hint_pl=a_pl)
+            dres = dense_try(min(0.4 * limit, limit - (time.time() - started) - 3), "incomplete", beat=a_len, hint_pl=a_pl)
             # not complete yet and time is left: go on from what it found (every placed period may move) until it is complete or the
             # time left is only what the polish and the rooms need
-            for _round in range(4):
+            for _round in range(5):
                 if dres is None or dres.placed >= dres.demand or cancelled():
                     break
                 time_left = limit - (time.time() - started)
-                if time_left < 8:
+                if time_left < 7:
                     break
                 prev = dres
-                nxt = dense_try(min(0.7 * time_left, time_left - 4), "improve", beat=prev.placed,
-                                hint_pl=[Placement(u.course_id, u.index, d_, s_, u.length, "") for u, d_, s_ in prev.timed], hint_t=prev.teachers)
-                if nxt is None:
-                    break
-                dres = nxt
+                nxt = dense_try(min(0.5 * time_left, time_left - 4), "improve", beat=prev.placed,
+                                hint_pl=[Placement(u.course_id, u.index, d_, s_, u.length, "") for u, d_, s_ in prev.timed], hint_t=prev.teachers,
+                                seed_add=101 * (_round + 1))   # another seed each round: a different part of the search space
+                if nxt is not None:
+                    dres = nxt
             left = full - (time.time() - started)
             if dres is None and not cancelled() and not proved["no"] and left > 3:
                 # it could not do better: go on with the ordinary model for what is left, keeping the better of the two answers

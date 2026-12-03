@@ -356,6 +356,8 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
     snap = snapshot(sv)
     # second step: the same answer is kept as the hint and the number of sessions is lowered for a few seconds (fewer, longer sessions)
     left = float(time_limit) - (time.time() - t0)
+    if maximize and sum(snap_placed(snap)) < demand:
+        tidy_seconds = min(tidy_seconds, 1.0)   # not everything is placed yet: the seconds are worth more as another search than as fewer sessions
     if tidy_seconds > 0 and left > 3 and starts_all and not (cancel is not None and cancel.is_set()):
         if maximize and placed_expr:
             m.add(sum(placed_expr) >= sum(snap_placed(snap)))   # fewer sessions, but never fewer placed periods
