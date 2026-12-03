@@ -105,3 +105,20 @@ def test_output_csv_preview_does_not_call_a_joint_class_a_clash():
             by.setdefault((sid, g), set()).add((day, per, room))
     for sid in ("30000-1202", "30000-1221", "30000-1604", "30000-2002"):
         assert by[(sid, "G02")] == by[(sid, "G03")]                  # same day, same period, same room
+
+
+def test_it_is_the_default_for_an_official_data_set_and_can_be_removed():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    c = TestClient(app)
+    assert c.post("/api/login", json={"username": "admin", "password": "admin1234"}).status_code == 200
+    files = [("files", (os.path.basename(f), open(f, "rb").read())) for f in sorted(glob.glob(D + "/*.csv"))]
+    assert c.post("/api/auto/import", files=files, data={"start": "false"}).status_code == 200      # no condition typed by anybody
+    conds = c.get("/api/conditions").json()
+    mine = [x for x in conds if x["action"] == "groups_joint_common"]
+    assert len(mine) == 1 and "เรียนรวมเป็นคู่" in mine[0]["text"]
+    from app.main import S
+    assert sum(1 for x in S.problem.courses.values() if x.joint.startswith("JS:")) == 18          # 9 subjects x 2 groups
+    r = c.delete(f"/api/conditions/{mine[0]['id']}")
+    assert r.status_code == 200, r.text
+    assert not any(x.joint for x in S.problem.courses.values())

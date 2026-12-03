@@ -857,6 +857,7 @@ def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", qual
         S.current = None
         S.undo.clear()
         S.conditions = []
+        conditions_mod.default_conditions(prob, S.conditions)   # the organisers' rule: common subjects are studied by pairs of groups, from the start
         S.file_report = files or []
         S.findings = findings or []
         S.sources, S.edited = list(raw or []), set(edited or ())
