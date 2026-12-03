@@ -98,3 +98,25 @@ def test_file_check_reads_the_new_hour_columns_too():
     prob, _ = loader.auto_load(files)
     bad = [f for f in filecheck.crosscheck(files, prob) if f.get("code") == "subject_zero_hours"]
     assert not bad, bad
+
+
+def test_import_tells_which_file_to_fix_for_the_scout_subject_and_departments():
+    from app import filecheck
+    files = _files()
+    # a scout subject in group G1 whose advisor (T1) is not allowed to teach it, and no field in room.csv
+    files = [(n, b + ("S9,กิจกรรมลูกเสือวิสามัญ,0,2,0\n".encode() if n == "subject.csv" else b"G1,S9,0,2,0\n" if n == "register.csv" else b"T2,S9\n" if n == "teach.csv" else b"")) for n, b in files]
+    prob, _ = loader.auto_load(files)
+    codes = {f.get("code"): f for f in filecheck.crosscheck(files, prob)}
+    assert "scout_no_field" in codes and "room.csv" == codes["scout_no_field"]["file"]
+    assert "scout_advisor_cannot_teach" in codes and "teach.csv" == codes["scout_advisor_cannot_teach"]["file"]
+    info = [f for f in filecheck.crosscheck(files, prob) if "แผนกครู" in f["message"]]
+    assert info and "ถือเป็นแผนกคอมพิวเตอร์: เทคโนโลยีสารสนเทศ" in info[0]["message"]
+
+
+def test_computer_department_is_matched_by_what_it_is_called():
+    from app.model import is_computer_dept
+    assert all(is_computer_dept(x) for x in ("คอมพิวเตอร์ธุรกิจ", "เทคโนโลยีสารสนเทศ", "IT"))
+    assert not any(is_computer_dept(x) for x in ("ครูต่างแผนก", "ช่างยนต์", ""))
+    prob, _ = loader.auto_load(_files())
+    a = _chat(prob, "ครูแผนกคอมพิวเตอร์ต้องสอนทุกวัน")["actions"]
+    assert a and a[0]["action"] == "teacher_every_day" and a[0]["teachers"] == ["T1"]

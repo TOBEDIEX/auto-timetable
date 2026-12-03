@@ -13,7 +13,7 @@ import re
 import statistics
 from collections import defaultdict
 
-from .model import DAY_NAMES, Placement, Problem
+from .model import DAY_NAMES, Placement, Problem, is_computer_dept
 from .solvers.common import is_lunch_straddle
 
 SHEET = {
@@ -194,15 +194,24 @@ def evaluate(prob: Problem, placements: list[Placement], verification: dict, met
         items[-1]["detail"] += same_note
 
     # ---- 13: teachers of the computer department teach every day
-    comp = [t for t in teachers if "คอม" in (getattr(t, "dept", "") or "")]
-    if not comp:
-        items.append(_item(13, "na", "ตรวจไม่ได้: ไฟล์ไม่ได้บอกแผนกของครู (ไม่รู้ว่าใครเป็นครูแผนกคอมพิวเตอร์)"))
+    comp = [t for t in teachers if is_computer_dept(getattr(t, "dept", ""))]
+    depts = defaultdict(int)
+    for t in teachers:
+        if getattr(t, "dept", ""):
+            depts[t.dept] += 1
+    if not comp and not depts:
+        items.append(_item(13, "na", "ตรวจไม่ได้: ไฟล์ไม่มีข้อมูลแผนกของครูเลย (ไม่มีคอลัมน์ แผนก/department หรือเป็นค่าว่างทั้งหมด) ต้องแก้ที่ไฟล์ teacher.csv"))
+    elif not comp:
+        items.append(_item(13, "na", "ตรวจไม่ได้: ไฟล์มีข้อมูลแผนก (" + ", ".join(f"{k} {v} คน" for k, v in list(depts.items())[:4]) +
+                           ") แต่ไม่มีแผนกไหนที่ระบบจับคู่กับ “คอมพิวเตอร์” ได้ (ชื่อแผนกต้องมีคำว่า คอมพิวเตอร์ / สารสนเทศ / IT) ถ้าแผนกใดคือแผนกคอมพิวเตอร์ ให้พิมพ์ในหน้าเงื่อนไขว่า “ครู… เป็นแผนกคอมพิวเตอร์”"))
     else:
         days_of = defaultdict(set)
         for p in placements:
             days_of[prob.courses[p.course_id].teacher_id].add(p.day)
         bad = [f"{t.name} สอน {len(days_of[t.id])}/{cfg.days} วัน" for t in comp if len(days_of[t.id]) < cfg.days]
-        items.append(_item(13, "violate" if bad else "ok", ("; ".join(bad)) if bad else f"ครูแผนกคอมพิวเตอร์ {len(comp)} คนสอนครบทุกวัน"))
+        names = sorted({t.dept for t in comp})
+        how = f" (อ่านจากคอลัมน์แผนก: {', '.join(names)} ถือเป็นแผนกคอมพิวเตอร์)" if any("คอม" not in n for n in names) else ""
+        items.append(_item(13, "violate" if bad else "ok", (("; ".join(bad)) if bad else f"ครูแผนกคอมพิวเตอร์ {len(comp)} คนสอนครบทุกวัน") + how))
 
     # ---- 14: a teacher's wish for free time ("ถ้าเป็นไปได้"): the wishes the admin entered (condition teacher_avoid), else the sheet's example
     wished = [t for t in teachers if t.avoid]

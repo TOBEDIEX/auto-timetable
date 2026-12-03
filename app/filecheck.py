@@ -318,8 +318,44 @@ def crosscheck(files: list[tuple[str, bytes]], prob) -> list[dict]:
                 out.append(_finding("warn", 2, "timeslot.csv", f"เวลาของคาบซ้อนกัน {len(clash)} จุด: " + "; ".join(clash[:3]),
                                     "แก้เวลาเริ่ม/จบในไฟล์ให้คาบไม่ทับกัน (ระบบใช้เลขคาบในการจัด ไม่ได้ใช้เวลา แต่ตารางที่พิมพ์จะแสดงเวลาที่ซ้อนกัน)", code="timeslot_overlap"))
 
+    out += readiness(prob)
     # feasibility on the merged data (any format): can this ever fit?
     out += feasibility(prob)
+    return out
+
+
+def readiness(prob) -> list[dict]:
+    """What the scoring sheet needs that the files may not give, told at import so the organiser knows WHICH file to fix:
+    a field for the scout subject, an advisor who is allowed to teach it, and which department is the computer one."""
+    from .model import is_computer_dept
+    out: list[dict] = []
+    scouts = [c for c in prob.courses.values() if "ลูกเสือ" in (c.subject or "")]
+    if scouts:
+        if not any("สนาม" in (r.type + r.name) for r in prob.rooms.values()):
+            names = sorted({c.subject for c in scouts})
+            out.append(_finding("warn", 2, "room.csv", f"วิชาลูกเสือ ({', '.join(names[:2])}) ต้องเรียนที่สนาม แต่ room.csv ไม่มีห้องที่ชนิดหรือชื่อเป็น “สนาม”",
+                                "เพิ่มห้องสนามใน room.csv (ชนิด สนาม) หรือพิมพ์ในหน้าเงื่อนไขว่า “ห้อง … เป็นสนาม” ไม่งั้นตรวจข้อสนามไม่ได้ และวิชาลูกเสือจะลงห้องเรียนทั่วไป", code="scout_no_field"))
+        bad = []
+        for c in scouts:
+            g = prob.groups.get(c.group_id)
+            adv = list(g.advisors) if g else []
+            if not adv:
+                bad.append(f"{c.subject} ({g.name if g else c.group_id}): ไม่รู้ครูที่ปรึกษา")
+            elif not any(a in (c.candidates or []) for a in adv):
+                who = ", ".join(prob.teachers[a].name for a in adv if a in prob.teachers)
+                have = ", ".join(prob.teachers[t].name for t in (c.candidates or [])[:2] if t in prob.teachers) or "ไม่มี"
+                bad.append(f"{c.subject} ({g.name if g else c.group_id}): ครูที่ปรึกษา {who} ไม่อยู่ใน teach.csv ของวิชานี้ (มีแต่ {have})")
+        if bad:
+            out.append(_finding("warn", 2, "teach.csv", f"วิชาลูกเสือ {len(bad)} รายการที่ครูที่ปรึกษาสอนไม่ได้ตามข้อมูล: " + "; ".join(bad[:3]),
+                                "เพิ่มแถวครูที่ปรึกษาของวิชานั้นใน teach.csv ไม่งั้นข้อ “ครูผู้สอนต้องเป็นครูที่ปรึกษา” เป็นไปไม่ได้ ระบบจะไม่ให้ครูอื่นสอนแทนเอง", code="scout_advisor_cannot_teach"))
+    depts: dict = {}
+    for t in prob.teachers.values():
+        if t.dept:
+            depts[t.dept] = depts.get(t.dept, 0) + 1
+    if depts:
+        comp = sorted(d for d in depts if is_computer_dept(d))
+        out.append(_finding("info", 2, "teacher.csv", "แผนกครูที่อ่านได้: " + ", ".join(f"{d} {n} คน" for d, n in list(depts.items())[:5]) +
+                            (f" · ถือเป็นแผนกคอมพิวเตอร์: {', '.join(comp)}" if comp else " · ไม่มีแผนกที่ชื่อเข้ากับ คอมพิวเตอร์/สารสนเทศ/IT จึงตรวจข้อ “ครูแผนกคอมพิวเตอร์สอนทุกวัน” ไม่ได้")))
     return out
 
 

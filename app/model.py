@@ -5,6 +5,7 @@ Time is a grid of (day, period) slots. Lunch is a break period (`break_after`, d
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -191,6 +192,15 @@ def piece_lengths(periods: int, block: int) -> list[int]:
         a = (total + 1) // 2
         out = [block] * (n_full - 1) + [a, total - a]
     return out
+
+
+_COMPUTER_DEPT = ("คอม", "สารสนเทศ", "ไอที", "ดิจิทัล")   # what a college may call the computer department
+
+
+def is_computer_dept(name: str) -> bool:
+    """"แผนกคอมพิวเตอร์" is written many ways in the files: คอมพิวเตอร์ธุรกิจ, เทคโนโลยีสารสนเทศ, IT ..."""
+    n = str(name or "").lower()
+    return any(w in n for w in _COMPUTER_DEPT) or re.search(r"(?<![a-z])it(?![a-z])", n) is not None
 
 
 @dataclass

@@ -1597,12 +1597,28 @@ def _rubric(r) -> dict:
         return {"items": [], "summary": None}
 
 
+def _shortfall(r) -> list:
+    """Subjects that do not have all their periods in the timetable, whole-missing ones first: what the summary names in its first line."""
+    got: dict = {}
+    for pl in r.placements:
+        got[pl.course_id] = got.get(pl.course_id, 0) + pl.length
+    out = []
+    for c in S.problem.courses.values():
+        n = got.get(c.id, 0)
+        if n < c.periods:
+            g = S.problem.groups.get(c.group_id)
+            out.append({"course_id": c.id, "subject": c.subject or c.code or c.id, "code": c.code, "group": g.name if g else c.group_id,
+                        "periods": c.periods, "placed": n, "missing": c.periods - n})
+    out.sort(key=lambda x: (x["placed"] > 0, -x["missing"], x["group"], x["subject"]))
+    return out
+
+
 @app.get("/api/report")
 async def report(_: dict = Depends(user)):
     r = _need_run()
     return {"run": {"id": r.id, "method": r.method, "seed": r.seed, "seconds": r.seconds, "params": r.params},
             "verification": r.verification, "metrics": r.metrics, "comparison": r.comparison,
-            "unplaced": r.unplaced, "trace": r.trace,
+            "unplaced": r.unplaced, "trace": r.trace, "shortfall": _shortfall(r),
             "rubric": _rubric(r),
             "perf": {"seconds": r.seconds, "blocks": len(r.placements), "runs": S.stats["runs"], "errors": S.stats["errors"],
                      "recent_seconds": S.stats["seconds"]}}

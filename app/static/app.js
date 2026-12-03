@@ -240,7 +240,20 @@ async function boot() {
   loadRules(); if (collegeId()) { loadLlm(); loadConditions(); }
   route();
   await landing();
+  paintSideEmpty();
   loadGuide();
+}
+/* the side card when no college is open: say "no college chosen" (not "no data") whenever the system already holds one, and offer the way back in */
+async function paintSideEmpty() {
+  const box = $(".sideempty"); if (!box || collegeId()) return;
+  let l = []; try { l = (await api("/api/colleges")).colleges || []; } catch { return; }
+  if (!l.length) return;   // really nothing imported: the original wording stays
+  let last = ""; try { last = localStorage.getItem("tt_last_college") || ""; } catch { /* no storage */ }
+  const pick = l.find((c) => String(c.id) === last) || [...l].sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+  box.textContent = "ยังไม่ได้เลือกวิทยาลัย ข้อมูลที่นำเข้าไว้แล้วยังอยู่ครบ (ไม่ต้องนำเข้าซ้ำ) ";
+  const b = document.createElement("button"); b.type = "button"; b.className = "btn"; b.textContent = `เปิดตารางเดิม (${pick.name})`;
+  b.onclick = () => openCollege(pick.id);
+  box.append(document.createElement("br"), b);
 }
 
 /* ---------- overview ---------- */
@@ -850,9 +863,14 @@ async function loadScheduleInner() {
   const m = rep.metrics, v = rep.verification;
   const { full, skipped } = completeness(rep);
   const hardChecks = v.checks.filter((c) => c.key !== "coverage" && !c.na && !c.partial), hardOk = hardChecks.filter((c) => c.ok).length, hardAll = hardChecks.length;
+  const missingN = Math.max(0, m.demand_periods - m.placed_periods), shortfall = rep.shortfall || [];
+  const cantCheck = v.checks.filter((c) => c.na || c.partial).map((c) => c.key === "room_fit" ? "ตรวจความจุห้องไม่ได้" : `ตรวจ${c.label}ไม่ได้`);
+  const named = shortfall.slice(0, 2).map((s) => `${s.subject} (${s.group})${s.placed ? ` ขาด ${s.missing} คาบ` : " หายทั้งวิชา"}`).join(" · ") + (shortfall.length > 2 ? ` และอีก ${shortfall.length - 2} วิชา` : "");
+  const headline = [v.conflicts ? `พบคาบชน ${v.conflicts} จุด` : "ไม่พบคาบชน", missingN || skipped ? `ขาด ${missingN || skipped} คาบ` : "วางครบทุกคาบ", ...cantCheck].join(" · ");
+  const headLevel = v.conflicts || missingN ? "bad" : cantCheck.length || skipped ? "warn" : "";
   $("#sum").innerHTML = [
-    v.conflicts ? ["bad", "!", `ไม่ผ่านเงื่อนไขบังคับ ${v.conflicts} จุด`, "ดูรายละเอียดที่เมนู สรุปผล"] : ["", "✓", "ไม่มีคาบชนกัน", `ผ่านเงื่อนไขบังคับ ${hardOk}/${hardAll} ข้อ` + (v.checks.some((c) => c.na || c.partial) ? " (บางข้อตรวจไม่ครบ)" : "") + (hardOk === hardAll && v.ok ? "" : " · ยังมีข้อที่ไม่ผ่าน ดูเมนู สรุปผล")],
-    full ? ["", "✓", `วางครบ ${m.demand_periods.toLocaleString()} คาบ`, "ทุกวิชามีคาบครบตามหลักสูตร"] : skipped ? ["warn", "!", `ยังไม่ครบ: ข้ามตอนอ่านไฟล์ ${skipped} รายการ`, "รายการที่ข้ามไม่อยู่ในตาราง ดูที่เมนู สรุปผล"] : ["warn", "!", `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ`, "ที่เหลือมีสาเหตุบอกไว้ในหมวดรายงาน"],
+    [headLevel, headLevel ? "!" : "✓", headline, (named ? `วิชาที่ได้รับผลกระทบ: ${named} · ` : "") + `ผ่านเงื่อนไขบังคับที่ตรวจได้ ${hardOk}/${hardAll} ข้อ` + (hardOk === hardAll && v.ok ? "" : " · ยังมีข้อที่ไม่ผ่าน ดูเมนู สรุปผล")],
+    full ? ["", "✓", `วางครบ ${m.demand_periods.toLocaleString()} คาบ`, "ทุกวิชามีคาบครบตามหลักสูตร"] : shortfall.length ? ["bad", "!", `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ`, shortfall.filter((s) => !s.placed).length ? `มี ${shortfall.filter((s) => !s.placed).length} วิชาที่ไม่มีในตารางเลย: ${shortfall.filter((s) => !s.placed).slice(0, 3).map((s) => `${s.subject} (${s.group})`).join(", ")}` : "ที่เหลือมีสาเหตุบอกไว้ในหมวดรายงาน"] : skipped ? ["warn", "!", `ยังไม่ครบ: ข้ามตอนอ่านไฟล์ ${skipped} รายการ`, "รายการที่ข้ามไม่อยู่ในตาราง ดูที่เมนู สรุปผล"] : ["warn", "!", `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ`, "ที่เหลือมีสาเหตุบอกไว้ในหมวดรายงาน"],
     ["", "⏱", m.latest_end ? `เลิกช้าสุด ${m.latest_end} น.` : "เลิกช้าสุด –", m.late_group_days ? `${m.late_group_days} วันเรียนของกลุ่มเลิกหลัง 16:00${m.late_forced_min ? " (เลี่ยงไม่ได้อย่างน้อย " + m.late_forced_min + ")" : ""}` : "ไม่มีวันเรียนที่เลิกหลัง 16:00"],
   ].map(([c, ic, t, s]) => `<div class="sumi ${c}"><i>${ic}</i><div><b>${esc(t)}</b><span>${esc(s)}</span></div></div>`).join("");
   $("#vstats").innerHTML = [
@@ -1058,7 +1076,7 @@ function renderTests(rep) {
   const secs = (p.recent_seconds || []).length ? Math.max(...p.recent_seconds) : rep.run.seconds;
   const cards = [
     ["ชนกันหรือไม่", clashes ? "bad" : "ok", clashes ? `พบ ${clashes} จุด` : "ไม่พบ", "ครู ห้อง และกลุ่มเรียน ไม่มีใครอยู่ที่ซ้อนกัน"],
-    ["ผ่านเงื่อนไขบังคับหรือไม่", okHard === hard.length ? "ok" : "bad", `${okHard}/${hard.length} ข้อ`, "ตรวจโดยตัวตรวจอิสระที่ไม่ใช้โค้ดร่วมกับตัวจัดตาราง" + (unchecked ? ` · ตรวจไม่ครบ ${unchecked} ข้อ (ไฟล์ไม่มีข้อมูลความจุห้องบางห้องหรือทุกห้อง)` : "")],
+    ["ผ่านเงื่อนไขบังคับหรือไม่", okHard === hard.length ? (unchecked ? "warn" : "ok") : "bad", `${okHard}/${hard.length} ข้อที่ตรวจได้`, "ตรวจโดยตัวตรวจอิสระที่ไม่ใช้โค้ดร่วมกับตัวจัดตาราง" + (unchecked ? ` · ตรวจไม่ครบ ${unchecked} ข้อ (ไฟล์ไม่มีข้อมูลความจุห้องบางห้องหรือทุกห้อง)` : "")],
     ["ชั่วโมงเรียนครบหรือไม่", full ? "ok" : "warn", `${m.placed_periods.toLocaleString()}/${m.demand_periods.toLocaleString()} คาบ`, full ? "ทุกวิชามีคาบครบตามหลักสูตร" : skipped ? `ไม่ครบ: ข้ามตอนอ่านไฟล์ ${skipped} รายการ (ดูผลตรวจสอบด้านล่าง)` : "ที่ขาดมีสาเหตุบอกในรายการวางไม่ได้"],
     ["ใช้เวลาและเสถียรหรือไม่", p.errors ? "warn" : "ok", `${rep.run.seconds} วินาที`, `จัดสำเร็จ ${p.runs ?? 1} ครั้งในรอบนี้ เกิดข้อผิดพลาด ${p.errors ?? 0} ครั้ง (นานสุด ${secs} วินาที)`],
   ];

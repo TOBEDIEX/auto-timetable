@@ -19,7 +19,7 @@ from collections import defaultdict
 from typing import Optional
 
 from .loader import _fz, parse_slots
-from .model import DAY_NAMES, DAY_SHORT, Placement, Problem
+from .model import DAY_NAMES, DAY_SHORT, Placement, Problem, is_computer_dept
 
 # Facts the administrator tells the system (who is head, who advises a class, which room is a computer room) and rules built on them.
 FACT_KINDS = ("teacher_role", "group_advisor", "room_type", "subject_type")
@@ -274,7 +274,8 @@ def select_teachers(prob: Problem, who) -> tuple[list, str, str]:
     for key, attr, label in (("role", "role", "ครูตำแหน่ง"), ("dept", "dept", "ครูแผนก")):
         if who.get(key):
             k = _fz(str(who[key]))
-            ts = [t for t in prob.teachers.values() if k and (k in _fz(getattr(t, attr)) or (key == "role" and k in _fz(t.dept)))]
+            ts = [t for t in prob.teachers.values() if k and (k in _fz(getattr(t, attr)) or (key == "role" and k in _fz(t.dept))
+                                                              or (key == "dept" and is_computer_dept(str(who[key])) and is_computer_dept(t.dept)))]
             if not ts:
                 have = sorted({getattr(t, attr) for t in prob.teachers.values() if getattr(t, attr)})
                 return [], "", (f"ยังไม่มีครูที่{label[3:]} '{who[key]}' ในข้อมูล บอกก่อนว่าใครเป็น (เช่น ครูสมศรีเป็น{who[key]})"
