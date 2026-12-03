@@ -1901,7 +1901,8 @@ async function sfRun(payload, auto = false) {
       const dd = await api("/api/shortfall/draft/" + r.draft_id);
       const sm = dd.summary;
       if (auto && !dd.stale && sm && sm.placed_after >= sm.placed_before && !sm.conflicts_after) {   // the agreed method: use it, then show the final table
-        await api("/api/shortfall/apply", { json: { draft_id: dd.id } });
+        const ap = await api("/api/shortfall/apply", { json: { draft_id: dd.id } });
+        try { sessionStorage.setItem("tt_sf_offered", String(ap.run_id)); } catch { /* ignore */ }   // the method was just chosen: not offered again for the timetable it made
         sfDraft.used = true; closeShortfall(); toast(`ใช้วิธีนี้แล้ว วางได้ ${sm.placed_after}/${sm.demand} คาบ`, 6000); await loadSchedule(); goTab("grid"); return;
       }
       if (auto) out.insertAdjacentHTML("beforebegin", '<div class="sfno">ฉบับร่างนี้ไม่ได้ผลดีกว่าตารางหลัก จึงยังไม่เปลี่ยนตารางหลัก ดูรายละเอียดด้านล่างแล้วเลือกเอง</div>');
@@ -1933,7 +1934,8 @@ function sfShow(d) {
   $("#sf_drop").addEventListener("click", async () => { await api("/api/shortfall/draft/" + d.id, { method: "DELETE" }).catch(() => {}); sfDraft = null; out.innerHTML = '<div class="sfno">ทิ้งฉบับร่างแล้ว ตารางหลักไม่เปลี่ยน</div>'; });
   $("#sf_use").addEventListener("click", async () => {
     if (!confirm(`ใช้ฉบับร่างนี้เป็นตารางหลัก?\nวางได้ ${s.placed_after}/${s.demand} คาบ (เดิม ${s.placed_before}/${s.demand})`)) return;
-    try { await api("/api/shortfall/apply", { json: { draft_id: d.id } }); } catch (e) { toast(e.message, 7000); return; }
+    let ap; try { ap = await api("/api/shortfall/apply", { json: { draft_id: d.id } }); } catch (e) { toast(e.message, 7000); return; }
+    try { sessionStorage.setItem("tt_sf_offered", String(ap.run_id)); } catch { /* ignore */ }
     sfDraft.used = true; closeShortfall(); toast("ใช้ฉบับร่างเป็นตารางหลักแล้ว"); await loadSchedule();
   });
 }
