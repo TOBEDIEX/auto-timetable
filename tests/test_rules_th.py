@@ -97,6 +97,7 @@ def test_chat_without_llm_answers_why_from_the_facts_and_explains_when_lost(prob
 def test_llm_failure_falls_back_to_the_rules(prob, monkeypatch):
     monkeypatch.setenv("TT_LLM_BASE_URL", "https://llm.invalid/v1")
     monkeypatch.setenv("TT_LLM_API_KEY", "k")
+    monkeypatch.setattr(assistant, "llm_available", lambda: assistant.llm_configured())   # the admin switch is OFF by default
 
     def post(url, **kw):
         return httpx.Response(401, request=httpx.Request("POST", url), json={"error": "bad key"})

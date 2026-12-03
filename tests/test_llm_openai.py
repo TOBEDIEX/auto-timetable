@@ -17,6 +17,7 @@ def env(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setenv("TT_LLM_BASE_URL", "https://llm.example.invalid/openai/v1/")
     monkeypatch.setenv("TT_LLM_API_KEY", "k")
+    monkeypatch.setattr(assistant, "llm_available", lambda: assistant.llm_configured())   # the admin switch is OFF by default; these tests are about the LLM path
 
 
 def _mock(monkeypatch, content, seen):

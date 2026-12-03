@@ -1222,14 +1222,17 @@ function currentView() {
   if (vis("#sec-settings")) { const sv = $("#sec-settings").dataset.sview; return (sv === "all" ? wantSview : sv) === "gen" ? "generate" : "conditions"; }
   if (vis("#sec-report")) return "report";
   if (vis("#sec-find")) return "find";
-  return $("#exportmenu") && $("#exportmenu").open ? "export" : "timetable";
+  return "timetable";
 }
 function paintMenu() {
   const menu = $("#menu"); if (!menu) return;
   const cur = currentView();
   $$("#menu a[data-v]").forEach((a) => {
     const v = a.dataset.v, n = VIEW_STEP[v];
-    if (v === cur) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    if (v === cur) {
+      a.setAttribute("aria-current", "page");
+      if (document.body.dataset.page === "schedule") $("#pagetitle").textContent = a.querySelector(".ml").textContent;
+    } else a.removeAttribute("aria-current");
     const lock = n !== undefined && stepLocked(n);
     a.classList.toggle("locked", lock); a.classList.toggle("stopped", lock && stepInfo.stop && n >= 4);
     a.setAttribute("aria-disabled", String(lock));
