@@ -588,12 +588,12 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     dense_final = None
     proved = {"no": False}
 
-    def dense_try(budget: float, why: str, beat: Optional[int] = None, hint_pl: Optional[list] = None):
+    def dense_try(budget: float, why: str, beat: Optional[int] = None, hint_pl: Optional[list] = None, hint_t: Optional[dict] = None):
         """The dense model (sessions of free length, teacher chosen with the time). Adopted when it places EVERY period, or, with `beat`
         (the periods the ordinary model placed), when it places more than that: it then starts from `hint_pl` and may move all of it."""
         _say("dense", why=why)
         r = _dn.solve_dense(prob, units, opts, fixed, budget, workers, seed, cancel, tidy_seconds=min(12.0, 0.2 * limit if beat is not None else 0.1 * limit),
-                            hint=hint_pl, maximize=beat is not None)
+                            hint=hint_pl, maximize=beat is not None, hint_teachers=hint_t)
         proved["no"] = r is not None and beat is None and r.status == "INFEASIBLE"   # no complete timetable exists: more tries cannot find one
         if r is not None:
             notes.extend(r.notes)
@@ -660,6 +660,20 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
             a_pl = [Placement(u.course_id, u.index, d_, s_, u.length, "") for u in units for k_, (d_, s_) in enumerate(opts[u.uid].times)
                     if a_vals and a_vals.get((u.uid, k_))] if a_vals else None
             dres = dense_try(min(0.55 * limit, limit - (time.time() - started) - 3), "incomplete", beat=a_len, hint_pl=a_pl)
+            # not complete yet and time is left: go on from what it found (every placed period may move) until it is complete or the
+            # time left is only what the polish and the rooms need
+            for _round in range(4):
+                if dres is None or dres.placed >= dres.demand or cancelled():
+                    break
+                time_left = limit - (time.time() - started)
+                if time_left < 8:
+                    break
+                prev = dres
+                nxt = dense_try(min(0.7 * time_left, time_left - 4), "improve", beat=prev.placed,
+                                hint_pl=[Placement(u.course_id, u.index, d_, s_, u.length, "") for u, d_, s_ in prev.timed], hint_t=prev.teachers)
+                if nxt is None:
+                    break
+                dres = nxt
             left = full - (time.time() - started)
             if dres is None and not cancelled() and not proved["no"] and left > 3:
                 # it could not do better: go on with the ordinary model for what is left, keeping the better of the two answers
@@ -681,12 +695,13 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
         # periods); the soft polish below starts from it and the dense answer stays when the polish finds nothing better
         dense_final = list(dres.timed)
         a_total = a_len = sum(u.length for u in units)
+        a_demand = dres.demand        # what the courses ask for in all: the sessions above are only the placed ones
         a_vals = dict(_hint_from_placements(units, opts, hint2))
         A, solverA, stA = None, None, cp_model.FEASIBLE
     else:
-        a_total = A.total_len
-    notes.append(f"A={'DENSE' if dense_final is not None else solverA.status_name(stA)} {a_len}/{a_total} ({time.time() - started:.1f}s)")
-    _say("phaseA_done", placed=a_len, total=a_total, seconds=round(time.time() - started, 1))
+        a_total = a_demand = A.total_len
+    notes.append(f"A={'DENSE' if dense_final is not None else solverA.status_name(stA)} {a_len}/{a_demand} ({time.time() - started:.1f}s)")
+    _say("phaseA_done", placed=a_len, total=a_demand, seconds=round(time.time() - started, 1))
 
     chosen, status_name, soft_ok = None, ("PLACED_NO_SOFT_OPT" if dense_final is not None else solverA.status_name(stA)), False
     run_b = stA in ok and not (cancel is not None and cancel.is_set()) and time.time() - started < limit - 2

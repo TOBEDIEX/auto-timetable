@@ -256,6 +256,8 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
             phase["now"] = "place"
             step("act", ("ห้องถูกใช้เกือบเต็มทุกคาบ จึงใช้ตัวจัดที่ตัดสินใจเองว่าแต่ละวันเรียนกี่คาบและเลือกครูไปพร้อมกับเวลา"
                          if kw.get("why") == "tight" else
+                         "ยังวางไม่ครบ แต่ยังมีเวลา จึงค้นต่อจากตารางที่ได้ โดยให้ย้ายคาบที่วางแล้วได้ทุกคาบ เพื่อหาวิธีแบ่งคาบที่วางได้มากขึ้น"
+                         if kw.get("why") == "improve" else
                          "ตัวจัดแบบแรกยังวางไม่ครบ จึงลองตัวจัดที่ตัดสินใจเองว่าแต่ละวันเรียนกี่คาบและเลือกครูไปพร้อมกับเวลา"))
         elif kind == "join":
             phase["now"] = "place"
@@ -336,7 +338,11 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
     if method in ("cpsat", "compare") and not keep and any(p_ > 100 for _n, p_ in (pf.get("busiest_teachers") or [])) and _demotable(prob):
         # someone is asked to teach more hours than the week has: not everything can be placed, so the first solve would run to its
         # limit looking for the impossible. Keep a part of the time to place what a shorter session can still fit.
-        first_limit = max(5.0, time_limit * 0.65)
+        # (not when the dense model runs: it places as many periods as can be placed by itself, cutting sessions as it likes,
+        # so nothing has to be kept back for a second try)
+        from .solvers import dense as _dn0
+        if not (_dn0.free_courses(prob) and len(prob.units()) <= 400):
+            first_limit = max(5.0, time_limit * 0.65)
     if method in ("greedy", "compare", "cpsat"):
         g = act_greedy()
         primary = g

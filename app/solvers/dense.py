@@ -65,7 +65,8 @@ def room_pressure(prob: Problem) -> float:
 
 
 def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float, workers: int, seed: int, cancel=None,
-                tidy_seconds: float = 0.0, hint: Optional[list] = None, maximize: bool = False) -> Optional[DenseResult]:
+                tidy_seconds: float = 0.0, hint: Optional[list] = None, maximize: bool = False,
+                hint_teachers: Optional[dict] = None) -> Optional[DenseResult]:
     """Try to place every period (maximize=False: all or nothing), or as many as possible (maximize=True, starting from `hint`, the
     placements already found, which may be moved). Returns None when it could not (the caller then keeps its own result)."""
     t0 = time.time()
@@ -308,7 +309,7 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
         for (cid_, d_, p_), v in o.items():
             m.add_hint(v, 1 if p_ in covered.get((cid_, d_), ()) else 0)
         for (cid_, t_), v in y.items():
-            m.add_hint(v, 1 if prob.courses[cid_].teacher_id == t_ else 0)
+            m.add_hint(v, 1 if (hint_teachers or {}).get(cid_, prob.courses[cid_].teacher_id) == t_ else 0)
         by_uid = {u.uid: u for u in other}
         for (uid_, k_), v in xs.items():
             u_ = by_uid[uid_]
