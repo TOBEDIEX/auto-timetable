@@ -173,15 +173,14 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSide(
 
 /* ---------- routing ---------- */
 const PAGES = { home: "หน้าแรก", overview: "นำเข้าข้อมูล", manage: "จัดการข้อมูล", colleges: "วิทยาลัย", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน", admin: "ผู้ดูแลระบบ" };
-/* the college dashboard on every page of a college: first page, colleges, import, manage data (the summary page has its own at the top) */
+/* the college dashboard at the foot of the pages of a college: first page, import, manage data (the summary page has its own at the top; the colleges list is only a list) */
 function mountDashboards(id) {
-  const page = document.getElementById(id); if (!page || !["home", "colleges", "overview", "manage"].includes(id)) return;
+  const page = document.getElementById(id); if (!page || !["home", "overview", "manage"].includes(id)) return;
   let sec = page.querySelector(":scope > .cdash-host");
   if (!sec) {
     sec = document.createElement("section"); sec.className = "panel cdash cdash-host"; sec.setAttribute("aria-label", "แดชบอร์ดภาพรวมของวิทยาลัย"); sec.hidden = true;
     sec.innerHTML = '<h3>แดชบอร์ดภาพรวมของวิทยาลัย</h3><div class="cdbody2 cdhost-body"></div>';
-    if (id === "overview" || id === "manage") page.appendChild(sec);   // the form the administrator works in stays first
-    else page.insertBefore(sec, page.firstChild);
+    page.appendChild(sec);   // below what the page is for (the college cards, the upload form, the data forms)
   }
   paintCollegeDash(sec, sec.querySelector(".cdhost-body"));
 }
