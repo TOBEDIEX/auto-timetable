@@ -24,7 +24,9 @@ from typing import Optional
 from ortools.sat.python import cp_model
 
 from ..model import Placement, Problem, Unit
-from .common import add_practice_cap
+from .common import add_practice_cap, lunch_bounds
+
+FLEX_DAY_MAX = 6   # a long free subject may take up to this many periods in one day (a 6+6 week), around lunch
 
 
 @dataclass
@@ -40,12 +42,11 @@ class DenseResult:
 
 
 def free_courses(prob: Problem) -> list:
-    """Courses that may have their sessions cut freely. Joint classes (and anything locked) keep the ordinary model."""
-    if any(c.joint for c in prob.courses.values()):
-        return []
+    """Courses that may have their sessions cut freely. A joint class (and anything locked) keeps its blocks; the other courses of the
+    same data set are still free, so the pattern of a 12-period project can be searched together with the joint rule."""
     out = []
     for c in prob.courses.values():
-        if getattr(c, "block_free", False) and not c.pin and c.periods >= 1 and (c.teacher_id or c.candidates):
+        if getattr(c, "block_free", False) and not c.pin and not c.joint and c.periods >= 1 and (c.teacher_id or c.candidates):
             out.append(c.id)
     return out
 
@@ -64,8 +65,9 @@ def room_pressure(prob: Problem) -> float:
 
 
 def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float, workers: int, seed: int, cancel=None,
-                tidy_seconds: float = 0.0) -> Optional[DenseResult]:
-    """Try to place every period. Returns None when it could not (the caller then keeps its own result)."""
+                tidy_seconds: float = 0.0, hint: Optional[list] = None, maximize: bool = False) -> Optional[DenseResult]:
+    """Try to place every period (maximize=False: all or nothing), or as many as possible (maximize=True, starting from `hint`, the
+    placements already found, which may be moved). Returns None when it could not (the caller then keeps its own result)."""
     t0 = time.time()
     cfg = prob.config
     flex_ids = set(free_courses(prob))
@@ -85,6 +87,10 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
     if cur:
         segs.append(cur)
 
+    lb = lunch_bounds(cfg)
+    lunch_two = lb[0] if len(segs) == 2 and len(lb) == 1 else None   # a long subject may use both sides of ONE lunch break
+    placed_expr: list = []         # expressions whose sum is the number of periods placed (maximize mode)
+    shared_t = prob.joint_followers()
     m = cp_model.CpModel()
     tcov, gcov, hall = defaultdict(list), defaultdict(list), defaultdict(list)
     tday, gday = defaultdict(list), defaultdict(list)
@@ -111,6 +117,9 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
                 y[(cid, t)] = ysel[t]
             m.add_exactly_one(list(ysel.values()))
         cap = max(1, min(c.periods, c.block or c.periods))
+        # a subject longer than its block may take more of one day (a 6+6 week): a run on each side of the lunch break, touching it
+        longc = bool(lunch_two) and (cfg.lunch_join or cfg.split_same_day) and c.periods > cap
+        day_cap = max(cap, min(c.periods, FLEX_DAY_MAX)) if longc else cap
         demand_here = c.periods
         flex_demand += demand_here
         day_all = []
@@ -144,8 +153,33 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
                         m.add_bool_or([v.Not(), ysel[t].Not(), z])
                         tcov[(t, d, p)].append(z)
                         tday[(t, d)].append((1, z))
-            if len(lits_day) > cap:
-                m.add(sum(lits_day.values()) <= cap)
+            if len(lits_day) > day_cap:
+                m.add(sum(lits_day.values()) <= day_cap)
+            if longc:
+                # no stray single period: every taken period sits in a run of at least two
+                for seg in segs:
+                    for k, p in enumerate(seg):
+                        if p in lits_day:
+                            near = [lits_day[q] for q in (seg[k - 1] if k else None, seg[k + 1] if k + 1 < len(seg) else None) if q is not None and q in lits_day]
+                            m.add_bool_or([lits_day[p].Not()] + near)
+                # both sides of the break on one day only when the two runs are the end of the morning and the start of the afternoon
+                side = []
+                for seg in segs:
+                    used = m.new_bool_var(f"us_{cid}_{d}_{seg[0]}")
+                    mine = [lits_day[q] for q in seg if q in lits_day]
+                    for v in mine:
+                        m.add(used >= v)
+                    if mine:
+                        m.add(used <= sum(mine))
+                    else:
+                        m.add(used == 0)
+                    side.append(used)
+                pb, pa = lunch_two
+                if pb in lits_day and pa in lits_day:
+                    m.add_bool_or([side[0].Not(), side[1].Not(), lits_day[pb]])
+                    m.add_bool_or([side[0].Not(), side[1].Not(), lits_day[pa]])
+                else:
+                    m.add(side[0] + side[1] <= 1)
             # one run a day: a period starts a run when it is taken and the one before it is not; at most one such start
             sts = []
             for seg in segs:
@@ -160,15 +194,21 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
                         st = m.new_bool_var(f"st_{cid}_{d}_{p}")
                         m.add(st >= lits_day[p] - prev)
                         seg_sts.append(st)
-                if cfg.split_same_day and len(seg_sts) > 1:
-                    m.add(sum(seg_sts) <= 1)                # opened by the admin: one run on each side of the break
+                if (cfg.split_same_day or longc) and len(seg_sts) > 1:
+                    m.add(sum(seg_sts) <= 1)                # opened by the admin, or a long subject: one run on each side of the break
                 sts.extend(seg_sts)
-            if not cfg.split_same_day and len(sts) > 1:
+            if not (cfg.split_same_day or longc) and len(sts) > 1:
                 m.add(sum(sts) <= 1)
             starts_all.extend(sts)
             day_all.extend(lits_day.values())
         if day_all:
-            m.add(sum(day_all) == demand_here)       # complete or nothing: every period of the subject is placed
+            if maximize:
+                m.add(sum(day_all) <= demand_here)   # as many as fit: the objective below rewards every placed period
+                placed_expr.append(sum(day_all))
+            else:
+                m.add(sum(day_all) == demand_here)   # complete or nothing: every period of the subject is placed
+        elif maximize:
+            continue   # nowhere to go this week: the subject stays unplaced and the rest is still placed
         else:
             return None   # a course with nowhere to go: the caller's own diagnosis is better
 
@@ -176,11 +216,19 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
     other = [u for u in units if u.course_id not in flex_ids]
     other_demand = 0
     xs: dict = {}
+    joint_ref: dict = {}           # a joint class: the groups' units with the same (tag, index) meet at the same time, in one shared room
+    seen_joint: dict = {}
+    for u in other:
+        cj = prob.courses[u.course_id].joint
+        if cj:
+            joint_ref[u.uid] = seen_joint.setdefault((cj, u.index), u.uid)
     for u in other:
         oo = opts[u.uid]
         c = prob.courses[u.course_id]
         other_demand += u.length
         if not oo.times:
+            if maximize:
+                continue
             return None
         vs = []
         for k, (d, s) in enumerate(oo.times):
@@ -188,14 +236,31 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
             xs[(u.uid, k)] = v
             vs.append(v)
             for p in range(s, s + u.length):
-                tcov[(c.teacher_id, d, p)].append(v)
+                if c.id not in shared_t:   # one teacher teaching the class to two groups together is in the room once
+                    tcov[(c.teacher_id, d, p)].append(v)
                 gcov[(c.group_id, d, p)].append(v)
-                hall[(c.room_type, prob.joint_size(c), d, p)].append(v)
-            tday[(c.teacher_id, d)].append((u.length, v))
+                if joint_ref.get(u.uid, u.uid) == u.uid:   # the first group of a joint class carries the room of everybody
+                    hall[(c.room_type, prob.joint_size(c), d, p)].append(v)
+            if c.id not in shared_t:
+                tday[(c.teacher_id, d)].append((u.length, v))
             gday[(c.group_id, d)].append((u.length, v))
             if cfg.practice_cap and d in cfg.practice_cap and (c.practice or 0) > 0:
                 pday[(c.group_id, d, c.id)].append(v)
-        m.add_exactly_one(vs)
+        if maximize:
+            m.add_at_most_one(vs)
+            placed_expr.append(u.length * sum(vs))
+        else:
+            m.add_exactly_one(vs)
+    for uid, ref in joint_ref.items():
+        if uid == ref:
+            continue
+        mine = {(d, s): xs[(uid, k)] for k, (d, s) in enumerate(opts[uid].times) if (uid, k) in xs}
+        theirs = {(d, s): xs[(ref, k)] for k, (d, s) in enumerate(opts[ref].times) if (ref, k) in xs}
+        for t in set(mine) | set(theirs):
+            if t in mine and t in theirs:
+                m.add(mine[t] == theirs[t])
+            else:
+                m.add((mine[t] if t in mine else theirs[t]) == 0)
     demand = flex_demand + other_demand
 
     for cov in (tcov, gcov):
@@ -234,6 +299,25 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
             m.add(sum(l * v for l, v in terms) <= wk)
 
 
+    if hint:   # the timetable already found is the starting point: the search may move any of its placed periods
+        hp = {(h.course_id, h.index): h for h in hint}
+        covered: dict = defaultdict(set)
+        for h in hint:
+            for (d_, p_) in h.slots():
+                covered[(h.course_id, d_)].add(p_)
+        for (cid_, d_, p_), v in o.items():
+            m.add_hint(v, 1 if p_ in covered.get((cid_, d_), ()) else 0)
+        for (cid_, t_), v in y.items():
+            m.add_hint(v, 1 if prob.courses[cid_].teacher_id == t_ else 0)
+        by_uid = {u.uid: u for u in other}
+        for (uid_, k_), v in xs.items():
+            u_ = by_uid[uid_]
+            h = hp.get((u_.course_id, u_.index))
+            m.add_hint(v, 1 if h is not None and (h.day, h.start) == tuple(opts[uid_].times[k_]) else 0)
+    if maximize and placed_expr:
+        # every placed period outweighs any number of sessions; among equal placements fewer, longer sessions win (a project in 6+6
+        # or 4+4+4 rather than in twelve fragments)
+        m.maximize((len(starts_all) + 1) * sum(placed_expr) - (sum(starts_all) if starts_all else 0))
     sv = cp_model.CpSolver()
     sv.parameters.max_time_in_seconds = max(2.0, float(time_limit))
     sv.parameters.num_workers = workers
@@ -261,10 +345,20 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
         return ({k: bool(solver.value(v)) for k, v in o.items()}, {k: bool(solver.value(v)) for k, v in xs.items()},
                 {k: bool(solver.value(v)) for k, v in y.items()})
 
+    def snap_placed(sn):
+        o_s, x_s, _y = sn
+        out = [sum(1 for k, on in o_s.items() if on)]
+        by_uid = {u.uid: u.length for u in other}
+        out += [by_uid[uid] for (uid, _k), on in x_s.items() if on]
+        return out
+
     snap = snapshot(sv)
     # second step: the same answer is kept as the hint and the number of sessions is lowered for a few seconds (fewer, longer sessions)
     left = float(time_limit) - (time.time() - t0)
     if tidy_seconds > 0 and left > 3 and starts_all and not (cancel is not None and cancel.is_set()):
+        if maximize and placed_expr:
+            m.add(sum(placed_expr) >= sum(snap_placed(snap)))   # fewer sessions, but never fewer placed periods
+        m.clear_hints()
         for k, v in o.items():
             m.add_hint(v, 1 if snap[0][k] else 0)
         m.minimize(sum(starts_all))

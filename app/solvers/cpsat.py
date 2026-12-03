@@ -588,14 +588,16 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
     dense_final = None
     proved = {"no": False}
 
-    def dense_try(budget: float, why: str):
-        """The dense model (sessions of free length, teacher chosen with the time). Adopted only when it places EVERY period."""
+    def dense_try(budget: float, why: str, beat: Optional[int] = None, hint_pl: Optional[list] = None):
+        """The dense model (sessions of free length, teacher chosen with the time). Adopted when it places EVERY period, or, with `beat`
+        (the periods the ordinary model placed), when it places more than that: it then starts from `hint_pl` and may move all of it."""
         _say("dense", why=why)
-        r = _dn.solve_dense(prob, units, opts, fixed, budget, workers, seed, cancel, tidy_seconds=min(8.0, 0.1 * limit))
-        proved["no"] = r is not None and r.status == "INFEASIBLE"   # no complete timetable exists: more tries cannot find one
+        r = _dn.solve_dense(prob, units, opts, fixed, budget, workers, seed, cancel, tidy_seconds=min(12.0, 0.2 * limit if beat is not None else 0.1 * limit),
+                            hint=hint_pl, maximize=beat is not None)
+        proved["no"] = r is not None and beat is None and r.status == "INFEASIBLE"   # no complete timetable exists: more tries cannot find one
         if r is not None:
             notes.extend(r.notes)
-        if r is not None and r.timed and r.placed >= r.demand:
+        if r is not None and r.timed and (r.placed >= r.demand or (beat is not None and r.placed > beat)):
             return r
         return None
 
@@ -655,7 +657,9 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
             A, solverA, stA, a_vals, a_len = classic_a(max(3.0, 0.3 * limit) if use_dense else full)
         if use_dense and a_len < sum(u.length for u in units) and not cancelled() and limit - (time.time() - started) > 6:   # (blocks with no possible start are not in A.total_len)
             notes.append(f"A={solverA.status_name(stA)} {a_len}/{A.total_len} ({time.time() - started:.1f}s) → ลองตัวจัดแบบตัดคาบเองและเลือกครูไปพร้อมกัน")
-            dres = dense_try(min(0.55 * limit, limit - (time.time() - started) - 3), "incomplete")
+            a_pl = [Placement(u.course_id, u.index, d_, s_, u.length, "") for u in units for k_, (d_, s_) in enumerate(opts[u.uid].times)
+                    if a_vals and a_vals.get((u.uid, k_))] if a_vals else None
+            dres = dense_try(min(0.55 * limit, limit - (time.time() - started) - 3), "incomplete", beat=a_len, hint_pl=a_pl)
             left = full - (time.time() - started)
             if dres is None and not cancelled() and not proved["no"] and left > 3:
                 # it could not do better: go on with the ordinary model for what is left, keeping the better of the two answers
