@@ -121,6 +121,12 @@
       <label class="gskip"><input type="checkbox" id="gskip"> ไม่แสดงคู่มือนี้อีกเมื่อเข้าสู่ระบบ (เปิดดูได้จากปุ่ม ? ด้านบน)</label>
     </div>
   </dialog>
+  <dialog id="ocdlg" aria-labelledby="oc_title">
+    <div class="sfbox">
+      <div class="cdhead"><h3 id="oc_title">output.csv</h3><button type="button" class="cdx" id="oc_close" aria-label="ปิด">×</button></div>
+      <div class="sfbody" id="oc_body"></div>
+    </div>
+  </dialog>
   <dialog id="sfdlg" aria-labelledby="sf_title">
     <div class="sfbox">
       <div class="cdhead"><h3 id="sf_title">ทางเลือกเมื่อจัดตารางไม่ครบ</h3><button type="button" class="cdx" id="sf_close" aria-label="ปิด">×</button></div>
@@ -476,6 +482,10 @@
       <div id="schedbody" hidden>
         <div id="notice" class="notice" hidden role="status" aria-live="polite"></div>
         <div class="sum" id="sum"></div>
+        <div class="outbar" id="outbar" hidden>
+          <span id="outtext"></span>
+          <span class="outbtns"><a class="btn sm primary" href="/api/export/official" download="output.csv">ดาวน์โหลด output.csv</a><button type="button" class="btn sm" id="outview">ดูตัวอย่าง</button></span>
+        </div>
         <div class="shortbar admin-only" id="shortbar" hidden>
           <span id="shorttext"></span>
           <button type="button" class="btn sm" id="shortbtn">ดูทางเลือกเมื่อจัดตารางไม่ครบ</button>
@@ -507,6 +517,7 @@
             <p class="lead" id="merge_lead"></p>
             <div class="tests" id="merge_counts"></div>
             <p class="muted" id="merge_note" style="margin:14px 0 0"></p>
+            <div class="mergedl" id="merge_dl"></div>
             <div id="merge_findings" style="margin-top:14px"></div>
             <section class="optcard" id="opt_card" aria-labelledby="opt_title"></section>
             <div class="row" style="margin-top:18px"><button class="btn lg" type="button" data-back>◀ ย้อนกลับ</button><button class="btn primary lg" type="button" data-next>ถัดไป: ใส่เงื่อนไข ▶</button></div>

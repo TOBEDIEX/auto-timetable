@@ -858,7 +858,7 @@ async function loadScheduleInner() {
   const wasSetup = document.body.classList.contains("presched"); if (wasSetup) setSetupMode(false);
   window.hasSchedule = true;   // a timetable exists (a fresh page load used to leave this unset, so the step functions did nothing)
   hidePrep();
-  try { $("#xofficial").hidden = !(await api("/api/status")).official; } catch { /* ignore */ }
+  try { const off = (await api("/api/status")).official; $("#xofficial").hidden = !off; paintOutBar(off, rep.metrics); } catch { /* ignore */ }
   $("#noschedule").hidden = true; $("#schedbody").hidden = false;
   const m = rep.metrics, v = rep.verification;
   const { full, skipped } = completeness(rep);
@@ -1429,6 +1429,8 @@ async function loadPrep() {
   $("#merge_counts").innerHTML = [["กลุ่มเรียน", c.groups], ["รายวิชา", c.subjects ?? c.courses], ["รายการลงทะเบียน", c.courses], ["ครู", c.teachers], ["ห้อง", c.rooms], ["คาบเรียนรวม/สัปดาห์", c.periods_total]]
     .map(([k, v]) => `<div class="test ok"><span>${k}</span><b>${Number(v).toLocaleString()}</b></div>`).join("");
   $("#merge_note").textContent = `ตารางเวลา ${c.days} วัน วันละ ${c.periods_per_day} คาบ · ข้อมูลที่ใช้: ${d.merge.tables.join(", ")}`;
+  const cid = collegeId();
+  $("#merge_dl").innerHTML = cid ? `<a class="btn sm" href="/api/colleges/${esc(cid)}/files" download>ดาวน์โหลดชุดข้อมูลที่รวมแล้ว (ZIP)</a><span class="muted" style="font-size:14px">output.csv คือผลลัพธ์ของตาราง จึงจะมีหลังจัดตารางเสร็จ และดาวน์โหลดหรือดูตัวอย่างได้ที่หน้าผลการจัดตาราง</span>` : "";
 }
 $$("#sec-prep-check [data-next], #sec-prep-merge [data-next]").forEach((b) => b.addEventListener("click", () => {
   const to = Math.min(4, setupStep + 1);
@@ -1955,3 +1957,20 @@ async function paintCollegeDash() {
   paint("groups"); $$(".cd-tabs button", box).forEach((b) => b.addEventListener("click", () => paint(b.dataset.k)));
   cdCount(box);
 }
+
+
+/* ---------- output.csv: one click to download, one to read it on screen ---------- */
+function paintOutBar(official, m) {
+  const bar = $("#outbar"); if (!bar) return;
+  bar.hidden = !official;
+  if (official) $("#outtext").textContent = `ไฟล์ส่งงาน output.csv พร้อมแล้ว · ${m.placed_periods.toLocaleString()} แถว (หนึ่งแถวต่อกลุ่มต่อคาบ)` + (m.placed_periods < m.demand_periods ? ` · ยังไม่ครบ ขาด ${m.demand_periods - m.placed_periods} คาบ` : "");
+}
+$("#oc_close").addEventListener("click", () => $("#ocdlg").close());
+$("#outview").addEventListener("click", async () => {
+  const body = $("#oc_body"); body.innerHTML = '<p class="muted">กำลังอ่านไฟล์…</p>'; $("#ocdlg").showModal();
+  let d; try { d = await api("/api/export/official/preview"); } catch (e) { body.innerHTML = `<div class="msg e">${esc(e.message)}</div>`; return; }
+  body.innerHTML = `<p><b>${d.total.toLocaleString()} แถว</b> · ${d.header.length} คอลัมน์ ${d.rows.length < d.total ? `· แสดง ${d.rows.length} แถวแรก ไฟล์ที่ดาวน์โหลดมีครบทุกแถว` : ""}</p>
+    <div class="ocscroll"><table class="octable"><tr>${d.header.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>${d.rows.map((r) => `<tr>${r.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</table></div>
+    <h4 style="margin:14px 0 6px">ตรวจไฟล์นี้ก่อนส่ง</h4>${d.checks.map((c) => `<div class="check"><span class="pill ${c.ok ? "ok" : "bad"}">${c.ok ? "ผ่าน" : "ไม่ผ่าน"}</span><span>${esc(c.label)} <small class="muted">${esc(c.detail)}</small></span></div>`).join("")}
+    <div class="sfrow"><a class="btn primary" href="/api/export/official" download="output.csv">ดาวน์โหลด output.csv</a></div>`;
+});

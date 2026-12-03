@@ -480,3 +480,14 @@ dialog#sfdlg::backdrop{background:rgba(0,0,0,.45)}
 #sum .sumi:nth-child(2),#vstats .kpi:nth-child(2){animation-delay:.07s}
 #sum .sumi:nth-child(3),#vstats .kpi:nth-child(3){animation-delay:.14s}
 #vstats .kpi:nth-child(4){animation-delay:.21s}#vstats .kpi:nth-child(5){animation-delay:.28s}#vstats .kpi:nth-child(6){animation-delay:.35s}#vstats .kpi:nth-child(7){animation-delay:.42s}
+
+/* output.csv: where the organisers' file is offered, and the merge page's download */
+.outbar,.mergedl{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:10px 0;padding:10px 16px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--brand-soft)}
+.mergedl{justify-content:flex-start;background:none;padding:0;border:0;margin:12px 0 0}.mergedl:empty{display:none}
+.outbtns{display:flex;gap:8px;flex-wrap:wrap}
+dialog#ocdlg{border:1px solid var(--line);border-radius:var(--r-md);background:var(--paper);color:var(--ink);padding:0;width:min(900px,calc(100vw - 24px));max-height:92dvh}
+dialog#ocdlg::backdrop{background:rgba(0,0,0,.45)}
+.octable{width:100%;border-collapse:collapse;font:13px/1.4 ui-monospace,Menlo,Consolas,monospace}
+.octable th,.octable td{border-bottom:1px solid var(--line);padding:3px 8px;text-align:left;white-space:nowrap}
+.octable th{position:sticky;top:0;background:var(--paper)}
+.ocscroll{max-height:46dvh;overflow:auto;border:1px solid var(--line);border-radius:8px}

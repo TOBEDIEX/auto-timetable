@@ -1948,6 +1948,37 @@ async def report_logo_delete(_: dict = Depends(admin)):
     return {"logo": _logo_kind()}
 
 
+@app.get("/api/export/official/preview")
+async def export_official_preview(limit: int = 400, _: dict = Depends(user)):
+    """What output.csv holds, to read on screen before downloading it, with the checks the organisers will make on it."""
+    import csv as _csv
+    r = _need_run()
+    p = S.problem
+    if p.source_format != "official":
+        raise HTTPException(404, "output.csv มีเฉพาะข้อมูลที่นำเข้าเป็นชุด 7 ไฟล์ CSV มาตรฐาน")
+    try:
+        text = official.to_output_csv(p, r.placements).decode("utf-8")
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    rows = list(_csv.reader(io.StringIO(text)))
+    head, body = rows[0], rows[1:]
+    demand = sum(c.periods for c in p.courses.values())
+    keys = [(x[0], x[1]) for x in body]
+    teacher_slots = [(x[5], x[1]) for x in body]
+    room_slots = [(x[6], x[1]) for x in body]
+    dup = lambda xs: len(xs) - len(set(xs))
+    checks = [
+        {"label": "ครบทุกคาบตามที่ลงทะเบียน", "ok": len(body) == demand, "detail": f"{len(body)} แถว จาก {demand} คาบที่ต้องมี" + ("" if len(body) == demand else f" · ขาด {demand - len(body)} คาบ ซึ่งไม่อยู่ในไฟล์")},
+        {"label": "กลุ่มเรียนไม่ซ้อนคาบ", "ok": dup(keys) == 0, "detail": f"ซ้ำ {dup(keys)} แถว"},
+        {"label": "ครูไม่ซ้อนคาบ", "ok": dup(teacher_slots) == 0, "detail": f"ซ้ำ {dup(teacher_slots)} แถว"},
+        {"label": "ห้องไม่ซ้อนคาบ", "ok": dup(room_slots) == 0, "detail": f"ซ้ำ {dup(room_slots)} แถว"},
+        {"label": "รหัสครูและห้องมีในไฟล์นำเข้า", "ok": all(x[5] in p.teachers and x[6] in p.rooms for x in body),
+         "detail": "ทุกรหัสอ้างถึงข้อมูลที่มีอยู่" if all(x[5] in p.teachers and x[6] in p.rooms for x in body) else "พบรหัสที่ไม่มีในไฟล์นำเข้า"},
+    ]
+    return {"header": head, "rows": body[:max(1, min(2000, limit))], "total": len(body), "demand": demand, "checks": checks,
+            "all_ok": all(c["ok"] for c in checks), "filename": "output.csv"}
+
+
 @app.get("/api/export/{fmt}")
 async def export(fmt: str, view: str = "group", id: str = "", style: str = "form", _: dict = Depends(user)):
     r = _need_run()
