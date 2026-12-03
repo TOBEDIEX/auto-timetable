@@ -32,6 +32,7 @@ class Config:
     max_block: Optional[int] = None  # longest run of consecutive periods one session may take (None = the importer's policy)
     soft_end: Optional[int] = None  # 0-based period: a class starting at or after it is avoided if possible (a wish, "ไม่เกิน 17:00")
     lunch_join: bool = False  # a subject longer than the morning is cut into the end of the morning + the start of the afternoon OF THE SAME DAY (preferred over two days)
+    practice_cap: dict = field(default_factory=dict)  # {day: n}: on that day a group may have at most n practice subjects (a condition)
     split_same_day: bool = False  # a subject may meet twice in one day (a morning part and an afternoon part); off = one run a day, as the score sheet reads
 
     def time_of(self, p: int) -> str:
@@ -250,7 +251,8 @@ class Problem:
                        "timeslot_ids": self.config.timeslot_ids, "day_labels": self.config.day_labels,
                        "blocked": slots(self.config.blocked), "soft_end": self.config.soft_end,
                        "max_block": self.config.max_block, "sources": dict(self.config.sources),
-                       "split_same_day": bool(self.config.split_same_day), "lunch_join": bool(self.config.lunch_join)},
+                       "split_same_day": bool(self.config.split_same_day), "lunch_join": bool(self.config.lunch_join),
+                       "practice_cap": {str(k): v for k, v in self.config.practice_cap.items()}},
             "source_format": self.source_format,
             "teachers": [{"id": t.id, "name": t.name, "max_per_day": t.max_per_day, "unavailable": slots(t.unavailable),
                           "max_per_week": t.max_per_week, "dept": t.dept, "role": t.role, "min_per_week": t.min_per_week,
@@ -282,6 +284,7 @@ class Problem:
         cfg.max_block = c.get("max_block")
         cfg.split_same_day = bool(c.get("split_same_day", False))
         cfg.lunch_join = bool(c.get("lunch_join", False))
+        cfg.practice_cap = {int(k): int(v) for k, v in (c.get("practice_cap") or {}).items()}
         cfg.sources = dict(c.get("sources") or {})
         p = cls(config=cfg)
         p.source_format = d.get("source_format", "")

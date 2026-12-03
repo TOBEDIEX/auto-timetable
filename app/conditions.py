@@ -23,7 +23,7 @@ from .model import DAY_NAMES, DAY_SHORT, Placement, Problem
 
 # Facts the administrator tells the system (who is head, who advises a class, which room is a computer room) and rules built on them.
 FACT_KINDS = ("teacher_role", "group_advisor", "room_type", "subject_type")
-RULE_KINDS = ("teacher_hours", "teacher_every_day", "subject_advisor_only", "subject_joint")
+RULE_KINDS = ("teacher_hours", "teacher_every_day", "subject_advisor_only", "subject_joint", "group_practice_limit")
 # Wishes ("ถ้าเป็นไปได้"): the solver tries to honour them but never at the price of an unplaced class or a broken hard rule.
 SOFT_KINDS = ("teacher_avoid", "soft_end", "teachers_even", "subject_same_teacher")
 NEW_KINDS = FACT_KINDS + RULE_KINDS + SOFT_KINDS
@@ -422,6 +422,22 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         ids = sorted(t.id for t in ts)
         return {"action": kind, "teachers": ids, "who_label": label, "slots": s, "soft": True, "key": f"{kind}:{','.join(ids)}:{s}",
                 "text": f"{label} อยากเลี่ยง {describe_slots(slots, cfg)} (ถ้าเป็นไปได้ ไม่ใช่ข้อบังคับ)"}, ""
+    if kind == "group_practice_limit":
+        raw_days = a.get("days") if a.get("days") not in (None, "") else a.get("day")
+        names = [str(x) for x in (raw_days if isinstance(raw_days, (list, tuple)) else [raw_days]) if x not in (None, "")]
+        days = sorted({d for d in (day_index(n) for n in names) if d is not None and d < cfg.days})
+        if not days and any(n in _ALL_DAYS for n in names):
+            days = list(range(cfg.days))
+        if not days:
+            return None, "ต้องระบุวัน เช่น วันจันทร์ (หรือ ทุกวัน)"
+        n, err = _int(a.get("limit"), 0, 20, "จำนวนวิชาปฏิบัติสูงสุดต่อวัน")
+        if err:
+            return None, err
+        if not any((c.practice or 0) > 0 for c in prob.courses.values()):
+            return None, "ข้อมูลวิชาไม่มีชั่วโมงปฏิบัติ จึงไม่รู้ว่าวิชาไหนเป็นวิชาปฏิบัติ"
+        label = "ทุกกลุ่มเรียน"
+        return {"action": kind, "days": [DAY_NAMES[d] for d in days], "day_idx": days, "limit": n, "key": f"{kind}:{','.join(map(str, days))}",
+                "text": f"{label} มีวิชาปฏิบัติได้ไม่เกิน {n} วิชาต่อวัน เฉพาะวัน" + " ".join(DAY_NAMES[d].replace("วัน", "") for d in days)}, ""
     if kind == "teacher_every_day":
         ts, label, err = select_teachers(prob, a.get("who") or {k: a[k] for k in ("teacher", "teachers", "role", "dept", "all") if k in a})
         if err:
@@ -538,6 +554,12 @@ def _apply_new(prob: Problem, c: dict, rec: dict) -> Optional[dict]:
             return None
         for i in c["teachers"]:
             prob.teachers[i].avoid |= slots
+    elif kind == "group_practice_limit":
+        rec["changes"] = [[d, cfg.practice_cap.get(d)] for d in c["day_idx"]]
+        if all(cfg.practice_cap.get(d) == c["limit"] for d in c["day_idx"]):
+            return None
+        for d in c["day_idx"]:
+            cfg.practice_cap[d] = c["limit"]
     elif kind == "teacher_every_day":
         rec["changes"] = [[i, prob.teachers[i].every_day] for i in c["teachers"]]
         if all(prob.teachers[i].every_day for i in c["teachers"]):
@@ -573,6 +595,11 @@ def _revert_new(prob: Problem, rec: dict) -> None:
             prob.courses[ch[0]].joint = ch[1]
         elif kind == "teacher_every_day" and ch[0] in prob.teachers:
             prob.teachers[ch[0]].every_day = ch[1]
+        elif kind == "group_practice_limit":
+            if ch[1] is None:
+                prob.config.practice_cap.pop(ch[0], None)
+            else:
+                prob.config.practice_cap[ch[0]] = ch[1]
         elif kind == "teachers_even" and ch[0] in prob.teachers:
             prob.teachers[ch[0]].even = ch[1]
         elif kind == "subject_same_teacher" and ch[0] in prob.courses:
@@ -608,6 +635,13 @@ def _impact_new(prob: Problem, placements: list[Placement], a: dict) -> list[Pla
         return [pl for i in a["teachers"] for pl in by_t.get(i, []) if any(x in slots for x in pl.slots())]
     if kind == "teacher_every_day":
         return [pl for i in a["teachers"] if len({p.day for p in by_t.get(i, [])}) < prob.config.days for pl in by_t.get(i, [])]
+    if kind == "group_practice_limit":
+        by = defaultdict(lambda: defaultdict(list))
+        for pl in placements:
+            c = prob.courses[pl.course_id]
+            if (c.practice or 0) > 0 and pl.day in a["day_idx"]:
+                by[(c.group_id, pl.day)][c.id].append(pl)
+        return [pl for cs in by.values() if len(cs) > a["limit"] for pls in cs.values() for pl in pls]
     if kind == "subject_advisor_only":
         return [pl for pl in placements if pl.course_id in a["course_ids"] and prob.courses[pl.course_id].teacher_id not in a["plan"][pl.course_id]]
     if kind == "subject_joint":

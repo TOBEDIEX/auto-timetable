@@ -187,6 +187,24 @@ def soft_cost(prob: Problem, placements: list[Placement], weights: Optional[dict
     }
 
 
+def add_practice_cap(m, cfg, pday) -> None:
+    """On a capped day a group may have at most n PRACTICE subjects: one flag per (group, day, subject) that any of its blocks switches on."""
+    by: dict = {}
+    for (gid, d, cid), lits in pday.items():
+        by.setdefault((gid, d), {})[cid] = lits
+    for (gid, d), cs in by.items():
+        cap = cfg.practice_cap.get(d)
+        if cap is None or len(cs) <= cap:
+            continue
+        ys = []
+        for cid, lits in cs.items():
+            y = m.new_bool_var(f"pr_{gid}_{d}_{cid}")
+            for lit in lits:
+                m.add_implication(lit, y)
+            ys.append(y)
+        m.add(sum(ys) <= cap)
+
+
 @dataclass
 class SolveResult:
     method: str

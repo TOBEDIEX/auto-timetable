@@ -53,3 +53,39 @@ def test_timetable_uses_matching_rooms_and_keeps_subjects_whole():
         assert prob.rooms[pl.room_id].type == prob.courses[pl.course_id].room_type
     pieces = collections.Counter(pl.course_id for pl in run.placements)
     assert max(pieces.values()) == 1               # nothing is split when it can be kept whole
+
+
+# ---- the four kinds of sentence the organisers may add on the day, typed with the ids written in the files
+def _chat(prob, text):
+    from app import assistant
+    return assistant.chat(prob, [{"role": "user", "content": text}], None)
+
+
+def test_sentences_with_file_ids_are_understood():
+    prob, _ = loader.auto_load(_files())
+    a = _chat(prob, "ครู T3 ไม่สามารถสอนในวันศุกร์คาบ 13:00 เป็นต้นไป")["actions"]
+    assert a and a[0]["action"] == "teacher_unavailable" and a[0]["teacher"] == "T3" and a[0]["slots"] == "ศ.6-12"
+    a = _chat(prob, "ห้อง R2 ไม่สามารถใช้งานได้ตลอดเทอม")["actions"]
+    assert a and a[0]["action"] == "room_unavailable" and a[0]["room"] == "R2" and len(a[0]["slots"].split(";")) == 5
+    a = _chat(prob, "ครู T3 ไม่สามารถสอนวันพฤหัสบดี คาบ 1-2")["actions"]
+    assert a and a[0]["teacher"] == "T3" and a[0]["slots"] == "พฤ.1-2"
+    a = _chat(prob, "ครูสมชาย ไม่ว่างวันจันทร์")["actions"]   # a name written without its title
+    assert a and a[0]["teacher"] == "T1"
+
+
+def test_practice_limit_per_day_is_a_rule_the_solver_keeps():
+    prob, _ = loader.auto_load(_files())
+    acts = _chat(prob, "แต่ละกลุ่มเรียนมีคาบปฏิบัติได้ไม่เกิน 1 รายวิชาต่อวัน เฉพาะวันจันทร์ ทุกกลุ่มเรียน")["actions"]
+    assert acts and acts[0]["action"] == "group_practice_limit" and acts[0]["day_idx"] == [0] and acts[0]["limit"] == 1
+    from app import assistant
+    recs, _sk = assistant.apply_conditions(prob, acts, [])
+    assert recs and prob.config.practice_cap == {0: 1}
+    run = run_agent(prob, "cpsat", 1, 8)
+    assert not run.unplaced
+    assert next(c for c in run.verification["checks"] if c["key"] == "practice_day")["ok"]
+    mon = {prob.courses[pl.course_id].code for pl in run.placements if pl.day == 0 and (prob.courses[pl.course_id].practice or 0) > 0}
+    assert len(mon) <= 1
+    from app import conditions
+    conditions.revert_condition(prob, recs[0])    # undo puts the original data back
+    assert prob.config.practice_cap == {}
+    assert loader.Problem.from_dict(prob.to_dict()).config.practice_cap == {}

@@ -292,6 +292,7 @@ period table). Omit "from"/"to" when the whole day is meant.
  rules:     {"action":"teacher_hours","who":{"teacher":"<id>"}|{"role":"หัวหน้า"}|{"dept":"คอมพิวเตอร์"}|{"all":true},"min":n,"max":n}   (weekly teaching hours; 1 ชั่วโมง = 1 คาบ; min and/or max)
             {"action":"teacher_every_day","who":{ same choices as teacher_hours }}                                (must teach on every day)
             {"action":"subject_advisor_only","subject":"..","group":"<optional>"}                              (only the class advisor may teach it)
+            {"action":"group_practice_limit","days":[..],"limit":n}                                            (every class: at most n PRACTICE subjects on those days; "ทุกวัน" = every day)
             {"action":"subject_joint","subject":"..","groups":["<group id>",..optional]}                       (several groups attend this subject TOGETHER: same time, one shared room)
  wishes ("ถ้าเป็นไปได้ / ควร" - the system tries but NEVER gives up a placed class or a strict rule for them):
             {"action":"teacher_avoid","who":{ same choices as teacher_hours },"days":[..],"from":n,"to":n}      (would like to be free then)

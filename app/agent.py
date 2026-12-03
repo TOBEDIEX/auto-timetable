@@ -211,6 +211,7 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
                 log("plan", run.trace[-1]["text"])
 
     why = ("มีวิชาที่หลายกลุ่มเรียนรวมกัน" if any(c.joint for c in prob.courses.values()) else
+           "มีเงื่อนไขจำกัดวิชาปฏิบัติต่อวัน" if prob.config.practice_cap else
            "มีเงื่อนไขแบบ “ถ้าเป็นไปได้” (ความต้องการ) ที่วิธีอื่นไม่รู้จัก" if _has_wishes(prob) else "")
     if method != "cpsat" and why:
         run.trace.append({"step": "plan", "text": why + " วิธีที่เลือกไว้จัดแบบนี้ไม่ได้ ระบบจึงเปลี่ยนไปใช้วิธีที่แม่นกว่าให้เอง", "t": round(time.time() - t0, 1)})

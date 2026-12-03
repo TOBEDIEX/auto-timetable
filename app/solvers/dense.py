@@ -24,6 +24,7 @@ from typing import Optional
 from ortools.sat.python import cp_model
 
 from ..model import Placement, Problem, Unit
+from .common import add_practice_cap
 
 
 @dataclass
@@ -87,6 +88,7 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
     m = cp_model.CpModel()
     tcov, gcov, hall = defaultdict(list), defaultdict(list), defaultdict(list)
     tday, gday = defaultdict(list), defaultdict(list)
+    pday = defaultdict(list)       # (group, day, practice subject) -> literals, for a day that allows only n practice subjects
     placed_terms = []              # (weight, literal)
     starts_all = []                # literals that start a session (to keep sessions few)
     o: dict = {}
@@ -128,6 +130,8 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
                 gcov[(c.group_id, d, p)].append(v)
                 hall[(c.room_type, prob.joint_size(c), d, p)].append(v)
                 gday[(c.group_id, d)].append((1, v))
+                if cfg.practice_cap and d in cfg.practice_cap and (c.practice or 0) > 0:
+                    pday[(c.group_id, d, c.id)].append(v)
                 if len(cands) == 1:
                     tcov[(cands[0], d, p)].append(v)
                     tday[(cands[0], d)].append((1, v))
@@ -189,6 +193,8 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
                 hall[(c.room_type, prob.joint_size(c), d, p)].append(v)
             tday[(c.teacher_id, d)].append((u.length, v))
             gday[(c.group_id, d)].append((u.length, v))
+            if cfg.practice_cap and d in cfg.practice_cap and (c.practice or 0) > 0:
+                pday[(c.group_id, d, c.id)].append(v)
         m.add_exactly_one(vs)
     demand = flex_demand + other_demand
 
@@ -214,6 +220,8 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
         for (gid, d), terms in gday.items():
             if sum(l for l, _ in terms) > cfg.group_max_per_day:
                 m.add(sum(l * v for l, v in terms) <= cfg.group_max_per_day)
+    if cfg.practice_cap:
+        add_practice_cap(m, cfg, pday)
     tweek = defaultdict(list)
     for (tid, d), terms in tday.items():
         cap = prob.teachers[tid].max_per_day

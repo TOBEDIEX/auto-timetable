@@ -26,7 +26,7 @@ from typing import Optional
 from ortools.sat.python import cp_model
 
 from ..model import Placement, Problem
-from .common import BIG, DEFAULT_WEIGHTS, RUN_LIMIT, SolveResult, build_options, late_from, lunch_bounds, lunch_pairs
+from .common import BIG, DEFAULT_WEIGHTS, RUN_LIMIT, SolveResult, add_practice_cap, build_options, late_from, lunch_bounds, lunch_pairs
 
 
 class Fixed:
@@ -295,6 +295,7 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
     hall = defaultdict(list)
     tday = defaultdict(list)
     gday = defaultdict(list)
+    pday = defaultdict(list)   # (group, day, practice subject) -> block literals (a capped day allows only n practice subjects per group)
     cday = defaultdict(list)
     placed_terms = []
     placeable = []
@@ -326,6 +327,8 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
                     hall[(c.room_type, prob.joint_size(c), d, p)].append(v)
             tday[(c.teacher_id, d)].append((u.length, v))
             gday[(c.group_id, d)].append((u.length, v))
+            if cfg.practice_cap and d in cfg.practice_cap and (c.practice or 0) > 0:
+                pday[(c.group_id, d, c.id)].append(v)
             wc = wish_cost(prob, c, d, s, u.length)
             if wc:
                 avoid_terms.append(wc * v)
@@ -392,6 +395,8 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
         for (gid, d), terms in gday.items():
             if sum(l for l, _ in terms) > cfg.group_max_per_day:
                 m.add(sum(l * v for l, v in terms) <= cfg.group_max_per_day)
+    if cfg.practice_cap:
+        add_practice_cap(m, cfg, pday)
     penalties_every_day = []
     for (tid, d), terms in tday.items():   # a teacher who must teach every day: a day without a class costs EVERY_DAY_W
         if prob.teachers[tid].every_day and not fixed.t_day.get((tid, d), 0):

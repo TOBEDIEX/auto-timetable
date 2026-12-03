@@ -97,6 +97,17 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
             if n > cfg.group_max_per_day:
                 over_group.append(f"กลุ่ม {prob.groups[gid].name} เรียน {n} คาบ วัน{DAY_SHORT[d]} เกิน {cfg.group_max_per_day} คาบ")
 
+    over_practice = []
+    if cfg.practice_cap:
+        prac = defaultdict(set)
+        for pl in placements:
+            c = prob.courses.get(pl.course_id)
+            if c is not None and (c.practice or 0) > 0 and pl.day in cfg.practice_cap:
+                prac[(c.group_id, pl.day)].add(c.id)
+        for (gid, d), ids in sorted(prac.items()):
+            if len(ids) > cfg.practice_cap[d]:
+                over_practice.append(f"กลุ่ม {prob.groups[gid].name} มีวิชาปฏิบัติ {len(ids)} วิชาในวัน{DAY_SHORT[d]} เกิน {cfg.practice_cap[d]} วิชา")
+
     missing = []
     for c in prob.courses.values():
         got = placed_by_course.get(c.id, 0)
@@ -153,6 +164,7 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         chk("unavailable", "ไม่จัดในเวลาที่ครู/ห้อง/กลุ่มเรียนไม่ว่าง และตรงตามที่ล็อกไว้", bad_unavail),
         chk("max_day", "ครูสอนไม่เกินเพดานต่อวัน/สัปดาห์", over_day),
         chk("group_day", f"กลุ่มเรียนไม่เกิน {cfg.group_max_per_day} คาบต่อวัน", over_group) if cfg.group_max_per_day else None,
+        chk("practice_day", "วิชาปฏิบัติต่อวันของกลุ่มเรียนไม่เกินที่กำหนด", over_practice) if cfg.practice_cap else None,
         chk("eligible", "ครูสอนเฉพาะวิชาที่มีสิทธิ์สอน", bad_teach) if any(c.candidates for c in prob.courses.values()) else None,
         {**chk("min_hours", "ครูสอนไม่น้อยกว่าขั้นต่ำชั่วโมงที่กำหนด" + (f" (ยกเว้น {len(unavoidable_min)} คนที่ข้อมูลทำให้เป็นไปไม่ได้)" if unavoidable_min else ""),
                bad_min), "unavoidable": unavoidable_min[:50]} if any(t.min_per_week for t in prob.teachers.values()) else None,

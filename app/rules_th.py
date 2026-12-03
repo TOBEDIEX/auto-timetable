@@ -15,10 +15,10 @@ from .model import DAY_NAMES, Problem
 
 _DAY = r"(จันทร์|อังคาร|พุธ|พฤหัสบดี|พฤหัส|ศุกร์|เสาร์|อาทิตย์)"
 _DAY_IDX = {"จันทร์": 0, "อังคาร": 1, "พุธ": 2, "พฤหัสบดี": 3, "พฤหัส": 3, "ศุกร์": 4, "เสาร์": 5, "อาทิตย์": 6}
-_ALL_DAYS = r"ทุกวัน|ทั้งสัปดาห์|ทั้งอาทิตย์|ตลอดสัปดาห์|ทุกๆวัน"
-KW_UNAVAIL = r"ไม่ว่าง|ต้องการเวลาว่าง|อยากได้เวลาว่าง|ขอเวลาว่าง|ขอว่าง|ไม่สะดวก|ติดธุระ|ไม่มา|(?<!เว)(?:ลา(?:ป่วย|กิจ|พักร้อน)|ลา(?![ก-ฮ]))|ไปอบรม|ไปราชการ|ไปสัมมนา|ว่างไม่ได้"
+_ALL_DAYS = r"ทุกวัน|ทั้งสัปดาห์|ทั้งอาทิตย์|ตลอดสัปดาห์|ทุกๆวัน|ตลอดเทอม|ตลอดภาคเรียน|ตลอดปีการศึกษา|ตลอดไป"
+KW_UNAVAIL = r"ไม่ว่าง|ต้องการเวลาว่าง|อยากได้เวลาว่าง|ขอเวลาว่าง|ขอว่าง|ไม่สะดวก|ติดธุระ|ไม่มา|(?<!เว)(?:ลา(?:ป่วย|กิจ|พักร้อน)|ลา(?![ก-ฮ]))|ไปอบรม|ไปราชการ|ไปสัมมนา|ว่างไม่ได้|ไม่สามารถ(?:มา|สอน|ทำการสอน)|สอนไม่ได้|มาไม่ได้|ห้ามสอน|ไม่ให้สอน"
 KW_LEAVE = r"(?<!เว)(?:ลา(?:ป่วย|กิจ|พักร้อน)|ลา(?![ก-ฮ]))|ไปอบรม|ไปราชการ|ไปสัมมนา|ไม่มา"   # "ลา" inside "เวลา" (time) is not a leave
-KW_CLOSE = r"ปิด|ใช้ไม่ได้|ซ่อม|เสีย|งดใช้|ไม่เปิด"
+KW_CLOSE = r"ปิด|ใช้ไม่ได้|ซ่อม|เสีย|งดใช้|ไม่เปิด|ไม่สามารถใช้|ใช้งานไม่ได้"
 KW_BLOCK = r"ปิด|ห้ามจัด|ไม่จัด|ไม่ให้จัด|งดเรียน|ไม่เรียน|หยุดเรียน|เลิกไม่เกิน|ห้ามเรียน|ห้ามมี|ไม่อยากให้มี|ไม่ต้องการให้มี|ไม่ให้มี|อย่าให้มี|ไม่ต้องมี"
 KW_JOINT = r"เรียนรวม|เรียนพร้อมกัน|รวมกลุ่มเรียน"
 KW_FORBID = r"ไม่จัด|ห้ามจัด|ไม่ให้จัด|ไม่ให้เรียน|ห้ามเรียน|ห้ามอยู่|ไม่เรียน"
@@ -55,8 +55,26 @@ def _best(items, text, prefix_re, min_len=2, bare=False):
     return sorted(out, key=lambda x: x[1])
 
 
+_PERSON_TITLE = r"^(?:นางสาว|น\.ส\.|นาง|นาย|ดร\.|ผศ\.|รศ\.|ศ\.|ว่าที่\s*ร\.?ต\.?)\s*"
+
+
 def find_teachers(prob, text):
-    return _best([(t.id, t.name) for t in prob.teachers.values()], text, TITLE)
+    """Teachers named in the text: by name (with or without the title written in the data: "ครูสุภาดา" finds "นางสาวสุภาดา คำตา")
+    or by the id written in the file ("T05", "TX06")."""
+    found = _best([(t.id, t.name) for t in prob.teachers.values()], text, TITLE)
+    taken = {i for i, _ in found}
+    extra = []
+    for t in prob.teachers.values():
+        if t.id in taken:
+            continue
+        m = re.search(r"(?<![A-Za-z0-9])" + re.escape(t.id) + r"(?![A-Za-z0-9])", text, re.I)
+        if m is None:
+            first = re.sub(_PERSON_TITLE, "", _title_free(t.name)).strip().split()
+            if first and len(first[0]) >= 3:
+                m = re.search(TITLE + r"\s*" + re.escape(first[0]), text, re.I)
+        if m:
+            extra.append((t.id, m.start()))
+    return sorted(found + extra, key=lambda x: x[1])
 
 
 def group_short(prob, g) -> str:
@@ -98,7 +116,16 @@ def _need_group(prob, sid, groups):
 
 
 def find_rooms(prob, text):
-    return _best([(r.id, r.name) for r in prob.rooms.values()], text, r"ห้อง(?:เรียน)?", min_len=1)
+    """Rooms named in the text: by name ("ห้อง 422") or by the id written in the file ("R422")."""
+    found = _best([(r.id, r.name) for r in prob.rooms.values()], text, r"ห้อง(?:เรียน)?", min_len=1)
+    taken = {i for i, _ in found}
+    for r in prob.rooms.values():
+        if r.id in taken:
+            continue
+        m = re.search(r"(?<![A-Za-z0-9])" + re.escape(str(r.id)) + r"(?![A-Za-z0-9])", text, re.I)
+        if m and not re.fullmatch(r"\d{1,2}", str(r.id)):   # a bare short number is a period or a count, not a room
+            found.append((r.id, m.start()))
+    return sorted(found, key=lambda x: x[1])
 
 
 def find_subjects(prob, text):
@@ -160,7 +187,7 @@ def _clock(text):
 
 def parse_periods(text: str, cfg):
     """-> {"from": a, "to": b} (1-based periods), or None when the whole day is meant / nothing was said."""
-    m = re.search(r"คาบ(?:ที่)?\s*(\d{1,2})(?:\s*(-|–|—|ถึง|และ|กับ|,)\s*(?:คาบ(?:ที่)?\s*)?(\d{1,2}))?", text)
+    m = re.search(r"คาบ(?:ที่)?\s*(\d{1,2})(?!\d|[:.]\d)(?:\s*(-|–|—|ถึง|และ|กับ|,)\s*(?:คาบ(?:ที่)?\s*)?(\d{1,2})(?!\d|[:.]\d))?", text)   # "คาบ 13:00" is a clock, not period 13
     if m:
         a = int(m.group(1))
         b = int(m.group(3)) if m.group(3) else a
@@ -180,7 +207,7 @@ def parse_periods(text: str, cfg):
         t = clocks[0][1]
         pos = clocks[0][0]
         before = text[max(0, pos - 14):pos]
-        if re.search(r"หลัง|ตั้งแต่|เกิน|หลังจาก", before):
+        if re.search(r"หลัง|ตั้งแต่|เกิน|หลังจาก", before) or re.search(r"^\s*(?:น\.?)?\s*(?:เป็นต้นไป|ขึ้นไป|เป็นต้นไป|เป็นต้นไปจนถึง|จนเลิก|ถึงเย็น)", text[clocks[0][2]:clocks[0][2] + 14]):
             ps = [p for p, s, e in per if s >= t]
             return {"from": ps[0], "to": per[-1][0]} if ps else None
         if re.search(r"ก่อน|ไม่เกิน.*เลิก|จนถึง", before):
@@ -301,6 +328,13 @@ def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str
         # --- "the teacher must be the class advisor": a rule about a subject, not about a person
         if subjects and re.search(r"ครูที่ปรึกษา", c) and re.search(r"ต้องเป็น|เท่านั้น|สอนโดย", c):
             actions.append({"action": "subject_advisor_only", "subject": subjects[0][0], **({"group": groups[0][0]} if groups else {})})
+            continue
+
+        # --- "each class may have at most 1 practice subject a day, Mondays only"
+        mp = re.search(r"(?:คาบ|วิชา)\s*ปฏิบัติ[^.]{0,30}?(?:ได้\s*)?ไม่เกิน\s*(\d+)\s*(?:รายวิชา|วิชา|ราย)", c)
+        if mp:
+            days = parse_days(c) or ["ทุกวัน"]
+            actions.append({"action": "group_practice_limit", "days": days, "limit": int(mp.group(1))})
             continue
 
         # --- what kind of room a room is, and what kind of room a subject needs: "ห้อง 201 เป็นห้องคอมพิวเตอร์", "วิชาX ใช้ห้องแล็บ"
