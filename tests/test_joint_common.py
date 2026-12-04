@@ -100,7 +100,7 @@ def test_output_csv_preview_does_not_call_a_joint_class_a_clash():
     ck = {x["label"]: x for x in d["checks"]}
     assert ck["ครูไม่ซ้อนคาบ"]["ok"] and ck["ห้องไม่ซ้อนคาบ"]["ok"] and ck["กลุ่มเรียนไม่ซ้อนคาบ"]["ok"]
     by = {}
-    for g, _ts, day, per, sid, t, room in d["rows"]:
+    for g, day, per, sid, t, room in d["rows"]:
         if g in ("G02", "G03") and sid.startswith("30000-") and sid in ("30000-1202", "30000-1221", "30000-1604", "30000-2002"):
             by.setdefault((sid, g), set()).add((day, per, room))
     for sid in ("30000-1202", "30000-1221", "30000-1604", "30000-2002"):
