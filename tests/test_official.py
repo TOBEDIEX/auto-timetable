@@ -22,7 +22,6 @@ def check_rules(files, out_bytes):
     for r in rows(files, "register.csv"):
         reg[r["group_id"]].add(r["subject_id"])
     teach = {(r["teacher_id"], r["subject_id"]) for r in rows(files, "teach.csv")}
-    slot = {r["timeslot_id"]: (r["day"], int(r["period"])) for r in rows(files, "timeslot.csv")}
     bad = set()
     per_gs = Counter((r["group_id"], r["subject_id"]) for r in out)
     for g, subs in reg.items():                                                     # 1: periods = theory + practice
@@ -41,16 +40,14 @@ def check_rules(files, out_bytes):
     per_day = Counter((r["group_id"], r["day"]) for r in out)
     if any(n > 10 for n in per_day.values()):                                       # 5: <= 10 periods a day
         bad.add(5)
-    t_use = Counter((r["teacher_id"], r["timeslot_id"]) for r in out)
+    t_use = Counter((r["teacher_id"], r["day"], r["period"]) for r in out)
     if any(n > 1 for n in t_use.values()):                                          # 6: teacher not in 2 places
         bad.add(6)
-    r_use = Counter((r["room_id"], r["timeslot_id"]) for r in out)
+    r_use = Counter((r["room_id"], r["day"], r["period"]) for r in out)
     if any(n > 1 for n in r_use.values()):                                          # 7: room used once per period
         bad.add(7)
     if any((r["teacher_id"], r["subject_id"]) not in teach for r in out):           # 8: only subjects they may teach
         bad.add(8)
-    if any(slot.get(r["timeslot_id"]) != (r["day"], int(r["period"])) for r in out):  # ids match timeslot.csv
-        bad.add("timeslot")
     return sorted(bad, key=str)
 
 
@@ -71,7 +68,7 @@ def test_output_csv_satisfies_all_eight_rules():
     run = run_agent(prob, "cpsat", 1, 15)
     assert run.verification["ok"], run.verification["checks"]
     out = official.to_output_csv(prob, run.placements)
-    assert out.splitlines()[0] == b"group_id,timeslot_id,day,period,subject_id,teacher_id,room_id"
+    assert out.splitlines()[0] == b"group_id,day,period,subject_id,teacher_id,room_id"   # exactly the organisers' 6 columns
     assert check_rules(files, out) == []
 
 
@@ -80,9 +77,9 @@ def test_checker_catches_violations():
     prob, _ = auto_load(files)
     run = run_agent(prob, "cpsat", 1, 8)
     lines = official.to_output_csv(prob, run.placements).decode().splitlines()
-    # break the output on purpose: move one row into period 5 and duplicate a teacher slot
+    # break the output on purpose: move one row into period 5 (header: group_id,day,period,subject_id,teacher_id,room_id)
     parts = lines[1].split(",")
-    parts[3] = "5"
+    parts[2] = "5"
     broken = "\n".join([lines[0], ",".join(parts)] + lines[2:])
     assert 2 in check_rules(files, broken.encode())
 

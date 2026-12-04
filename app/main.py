@@ -1983,19 +1983,20 @@ async def export_official_preview(limit: int = 400, _: dict = Depends(user)):
     rows = list(_csv.reader(io.StringIO(text)))
     head, body = rows[0], rows[1:]
     demand = sum(c.periods for c in p.courses.values())
-    keys = [(x[0], x[1]) for x in body]
+    # columns: group_id(0), day(1), period(2), subject_id(3), teacher_id(4), room_id(5) -- the organisers' 6, no timeslot_id
+    keys = [(x[0], x[1], x[2]) for x in body]
     # one class taught to two groups together (a joint class) is two rows with the same time, teacher, room and subject: that is one class, not a clash
-    teacher_slots = [(t, ts) for t, ts, _s, _r in {(x[5], x[1], x[4], x[6]) for x in body}]
-    room_slots = [(r, ts) for r, ts, _s, _t in {(x[6], x[1], x[4], x[5]) for x in body}]
-    shared = len(body) - len({(x[1], x[4], x[5], x[6]) for x in body})
+    teacher_slots = [(t, ts) for t, ts, _s, _r in {(x[4], (x[1], x[2]), x[3], x[5]) for x in body}]
+    room_slots = [(rm, ts) for rm, ts, _s, _t in {(x[5], (x[1], x[2]), x[3], x[4]) for x in body}]
+    shared = len(body) - len({(x[1], x[2], x[3], x[4], x[5]) for x in body})
     dup = lambda xs: len(xs) - len(set(xs))
     checks = [
         {"label": "ครบทุกคาบตามที่ลงทะเบียน", "ok": len(body) == demand, "detail": f"{len(body)} แถว จาก {demand} คาบที่ต้องมี" + ("" if len(body) == demand else f" · ขาด {demand - len(body)} คาบ ซึ่งไม่อยู่ในไฟล์")},
         {"label": "กลุ่มเรียนไม่ซ้อนคาบ", "ok": dup(keys) == 0, "detail": f"ซ้ำ {dup(keys)} แถว"},
         {"label": "ครูไม่ซ้อนคาบ", "ok": dup(teacher_slots) == 0, "detail": f"ซ้ำ {dup(teacher_slots)} แถว" + (f" (ไม่นับ {shared} แถวของวิชาเรียนรวมที่ครูสอนหลายกลุ่มพร้อมกัน)" if shared else "")},
         {"label": "ห้องไม่ซ้อนคาบ", "ok": dup(room_slots) == 0, "detail": f"ซ้ำ {dup(room_slots)} แถว"},
-        {"label": "รหัสครูและห้องมีในไฟล์นำเข้า", "ok": all(x[5] in p.teachers and x[6] in p.rooms for x in body),
-         "detail": "ทุกรหัสอ้างถึงข้อมูลที่มีอยู่" if all(x[5] in p.teachers and x[6] in p.rooms for x in body) else "พบรหัสที่ไม่มีในไฟล์นำเข้า"},
+        {"label": "รหัสครูและห้องมีในไฟล์นำเข้า", "ok": all(x[4] in p.teachers and x[5] in p.rooms for x in body),
+         "detail": "ทุกรหัสอ้างถึงข้อมูลที่มีอยู่" if all(x[4] in p.teachers and x[5] in p.rooms for x in body) else "พบรหัสที่ไม่มีในไฟล์นำเข้า"},
     ]
     return {"header": head, "rows": body[:max(1, min(2000, limit))], "total": len(body), "demand": demand, "checks": checks,
             "all_ok": all(c["ok"] for c in checks), "filename": "output.csv"}

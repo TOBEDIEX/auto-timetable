@@ -27,7 +27,7 @@ def test_output_csv_preview_matches_the_download():
     dl = c.get("/api/export/official")
     assert dl.headers["content-disposition"].endswith('"output.csv"')
     rows = list(csv.reader(io.StringIO(dl.content.decode("utf-8"))))
-    assert rows[0] == pv["header"] == ["group_id", "timeslot_id", "day", "period", "subject_id", "teacher_id", "room_id"]
+    assert rows[0] == pv["header"] == ["group_id", "day", "period", "subject_id", "teacher_id", "room_id"]
     assert pv["total"] == len(rows) - 1 == pv["demand"] and pv["rows"] == rows[1:len(pv["rows"]) + 1]
     assert pv["all_ok"] and {x["label"] for x in pv["checks"]} >= {"ครบทุกคาบตามที่ลงทะเบียน", "ห้องไม่ซ้อนคาบ"}
     assert c.get("/api/export/official/preview?limit=3").json()["rows"] == pv["rows"][:3]

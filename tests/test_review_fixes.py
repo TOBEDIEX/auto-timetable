@@ -132,7 +132,7 @@ def test_output_only_uses_timeslots_present_in_the_file():
     run = run_agent(prob, "cpsat", 1, 4)
     assert run.verification["conflicts"] == 0
     rows = list(csv.DictReader(io.StringIO(official.to_output_csv(prob, run.placements).decode())))
-    assert rows and {r["timeslot_id"] for r in rows} <= have
+    assert rows and "timeslot_id" not in rows[0]   # the organisers' output.csv has no timeslot_id column at all
     used_days = {(r["day"], r["period"]) for r in rows}
     assert ("Wed", "2") not in used_days and not any(d == "Mon" and int(p) >= 7 for d, p in used_days)
 

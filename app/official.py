@@ -706,7 +706,7 @@ def build(files: list[tuple[str, bytes]]) -> Optional[tuple[Problem, list[Issue]
 
 
 # ---------------------------------------------------------------- output.csv
-HEADER = ["group_id", "timeslot_id", "day", "period", "subject_id", "teacher_id", "room_id"]
+HEADER = ["group_id", "day", "period", "subject_id", "teacher_id", "room_id"]  # exactly the organisers' 6 columns: no timeslot_id
 
 
 def to_output_csv(prob: Problem, placements: list[Placement]) -> bytes:
@@ -719,17 +719,16 @@ def to_output_csv(prob: Problem, placements: list[Placement]) -> bytes:
         c = prob.courses[pl.course_id]
         for i in range(pl.length):
             d, p = pl.day, pl.start + i
-            tid = tid_of.get(f"{d},{p}")
-            if tid is None:   # never invent a timeslot id: a class outside the source slots is a bug to surface, not hide
+            if tid_of.get(f"{d},{p}") is None:   # never place outside the source slots: a bug to surface, not hide (timeslot_id itself is not in the organisers' output, only used here to validate)
                 raise ValueError(f"วิชา {c.id} ถูกวางที่วัน {d + 1} คาบ {p + 1} ซึ่งไม่มีใน timeslot.csv")
-            rows.append((c.group_id, d, p, tid, days[d] if d < len(days) else d,
+            rows.append((c.group_id, d, p, days[d] if d < len(days) else d,
                          p + 1, c.code or c.id, c.teacher_id, pl.room_id))
     rows.sort(key=lambda r: (r[0], r[1], r[2]))
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
     w.writerow(HEADER)
-    for g, d, p, tid, dl, pn, sid, teacher, room in rows:
-        w.writerow([g, tid, dl, pn, sid, teacher, room])
+    for g, d, p, dl, pn, sid, teacher, room in rows:
+        w.writerow([g, dl, pn, sid, teacher, room])
     return buf.getvalue().encode("utf-8")
 
 
