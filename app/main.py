@@ -1544,8 +1544,10 @@ async def condition_remove(cid: str, _: dict = Depends(admin)):
             raise HTTPException(404, "ไม่พบเงื่อนไขนี้")
         assistant.revert_condition(S.problem, rec)
         S.conditions.remove(rec)
-        if rec.get("action") == "groups_joint_common" and "joint_common" not in S.problem.defaults_off:
-            S.problem.defaults_off.append("joint_common")   # the administrator took the default away: it stays away
+        if rec.get("action") == "groups_joint_common":
+            off_key = "joint_other" if ":all:" in rec.get("key", "") else "joint_common"
+            if off_key not in S.problem.defaults_off:
+                S.problem.defaults_off.append(off_key)   # the administrator took the default away: it stays away
         r = S.current_run()
         if r:
             _refresh_run(r)

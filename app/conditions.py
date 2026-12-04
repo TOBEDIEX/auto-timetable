@@ -247,8 +247,14 @@ def pair_groups(prob: Problem, only: Optional[list] = None) -> list[list[str]]:
 
 
 def default_conditions(prob: Problem, conds: list) -> None:
-    """Conditions every official-format data set starts with (the organisers' rules). They are ordinary conditions: shown in the list, removable.
-    Today: the common (สามัญ) subjects of paired groups (1/1+1/2, 1/3+1/4 ...) are studied together."""
+    """Conditions every official-format data set starts with (the organisers' rules). They are ordinary conditions:
+    shown in the list, removable.
+    Today: the common (สามัญ) subjects of paired groups (1/1+1/2, 1/3+1/4 ...) are studied together -- confirmed
+    against the actual winning submission, which has 23 such shared classes and was never marked down for them.
+    groups_joint_common also supports all_subjects=true (any OTHER subject such a pair shares one determined
+    teacher for, see validate() below) but that is deliberately NOT a default here: whether it is actually needed
+    depends on whether the solve is feasible without it, which this function has no way to know in advance. Use it
+    on demand once a real shortfall shows up (see app/shortfall.py), not pre-emptively for every official import."""
     if prob.source_format != "official" or "joint_common" in prob.defaults_off or any(c.get("action") == "groups_joint_common" for c in conds):
         return
     clean, _err = validate(prob, {"action": "groups_joint_common"})
@@ -498,7 +504,13 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
     if kind == "groups_joint_common":
         # The common ("สามัญ") subjects: the general-education codes (20000/20001/30000/30001-xxxx; department subjects are 219/319...).
         # Groups are taken in pairs that study them together with one teacher: 1/1 + 1/2, 1/3 + 1/4, ... (named groups, or every group of a level).
+        # all_subjects=true is the sibling default: it covers every OTHER subject a pair both register with the same
+        # teacher, but ONLY where that teacher has no other way to fit their week in -- a determined (not
+        # auto-balanced) teacher who is over their own weekly capacity once these courses are counted apart. It never
+        # touches a subject with several eligible teachers (the engine can just split those between the groups), and
+        # never the สามัญ ones above, so the two defaults never claim the same course and either can be removed alone.
         only_practice = bool(a.get("only_practice"))   # asked for: only the ones with practice hours and no theory
+        all_subjects = bool(a.get("all_subjects"))
         named = [g for g in (find_group(prob, r) for r in _refs(a, "groups", "group")) if g]
         if _refs(a, "groups", "group") and len({g.id for g in named}) < 2:
             return None, "เรียนรวมวิชาสามัญต้องระบุกลุ่มเรียนอย่างน้อย 2 กลุ่ม (เช่น สทส.1/1 และ สทส.1/2) หรือไม่ระบุเลยเพื่อจับคู่ให้ทุกกลุ่ม"
@@ -509,33 +521,67 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         for pair in sets:
             by_key: dict = defaultdict(list)
             for c in prob.courses.values():
-                if c.group_id in pair and c.periods and re.match(r"[23]000[01]", str(c.code or "")) and (not only_practice or (c.theory == 0 and (c.practice or 0) > 0)):
+                is_common = bool(re.match(r"[23]000[01]", str(c.code or "")))
+                if (c.group_id in pair and c.periods and not c.joint and (is_common != all_subjects)   # never re-tag a course already joint some other way
+                        and (not only_practice or (c.theory == 0 and (c.practice or 0) > 0))):
                     by_key[c.code or c.subject].append(c)
             for key, cs in sorted(by_key.items()):
                 if len(cs) < 2:
                     continue   # only one of the pair studies it: nobody to study it with
                 label = cs[0].subject
+                total = sum(prob.groups[c.group_id].need for c in cs if c.group_id in prob.groups)
+                explicit = {c.teacher_id for c in cs if c.teacher_id and not (c.candidates and c.auto_teacher)}
+                pool = set.intersection(*[set(c.candidates) if c.candidates else {c.teacher_id} for c in cs])
                 if len({c.group_id for c in cs}) != len(cs):
                     skipped.append(f"{label} (กลุ่มหนึ่งลงทะเบียนซ้ำ)")
                 elif len({c.periods for c in cs}) > 1 or len({max(1, c.block) for c in cs}) > 1:
                     skipped.append(f"{label} (จำนวนคาบหรือความยาวช่วงเรียนไม่เท่ากัน)")
                 elif len({c.room_type for c in cs}) > 1:
                     skipped.append(f"{label} (ใช้ห้องต่างชนิดกัน)")
-                elif len({c.teacher_id for c in cs if c.teacher_id and not (c.candidates and c.auto_teacher)}) > 1:
+                elif not any(r.type == cs[0].room_type and r.capacity >= total for r in prob.rooms.values()):
+                    skipped.append(f"{label} (ไม่มีห้องชนิด {cs[0].room_type} ที่จุรวมกัน {total} คนได้ จะเรียนรวมไม่ได้จริง)")
+                elif len(explicit) > 1:
                     skipped.append(f"{label} (ข้อมูลกำหนดครูต่างกัน ต้องเป็นครูคนเดียว)")
+                elif not pool:
+                    skipped.append(f"{label} (ไม่มีครูที่สอนวิชานี้ได้ทั้งสองกลุ่ม)")
+                # all_subjects only forces a merge where there is no other way: a determined (not auto-balanced) teacher
+                # who would otherwise be over their own weekly capacity. A subject with several eligible teachers (like
+                # ordinary department subjects) is left for the engine to split between groups the normal way.
+                elif all_subjects and not explicit and len(pool) > 1:
+                    skipped.append(f"{label} (มีครูที่สอนได้ {len(pool)} คน ให้ระบบเลือกแบ่งกันสอนได้ ไม่ต้องบังคับเรียนรวม)")
                 else:
-                    made.append((key, pair, cs))
+                    tid = next(iter(explicit)) if explicit else next(iter(pool))
+                    made.append((key, pair, cs, tid))
+        if all_subjects:
+            from .assign import _caps
+            by_teacher: dict = defaultdict(list)
+            for item in made:
+                by_teacher[item[3]].append(item)
+            kept = []
+            for tid, items in by_teacher.items():
+                t = prob.teachers.get(tid)
+                cap, _ = _caps(prob, t) if t else (0, {})
+                nominal = prob.teacher_periods(tid)
+                if t and nominal > cap:
+                    kept += items
+                else:
+                    skipped += [f"{cs[0].subject} (ครู {t.name if t else tid} ไม่ขาดคาบ {nominal}/{cap} ไม่จำเป็นต้องเรียนรวม)" for _, _, cs, _ in items]
+            made = kept
+        made = [(key, pair, cs) for key, pair, cs, _ in made]
         if not made:
-            return None, "ไม่พบวิชาสามัญ (รหัส 20000/20001/30000/30001" + (" และมีแต่คาบปฏิบัติ ไม่มีทฤษฎี" if only_practice else "") + ") ที่คู่กลุ่มเหล่านี้ลงทะเบียนตรงกัน" + (f" · ข้ามเพราะ {'; '.join(skipped[:3])}" if skipped else "")
+            no_common = "ไม่พบวิชา" if all_subjects else "ไม่พบวิชาสามัญ (รหัส 20000/20001/30000/30001" + (" และมีแต่คาบปฏิบัติ ไม่มีทฤษฎี" if only_practice else "") + ")"
+            return None, no_common + " ที่คู่กลุ่มเหล่านี้ลงทะเบียนตรงกัน" + (f" · ข้ามเพราะ {'; '.join(skipped[:3])}" if skipped else "")
         ids = sorted(c.id for _, _, cs in made for c in cs)
         tags = {c.id: "JS:" + key + "@" + "+".join(pair) for key, pair, cs in made for c in cs}
         used = [pair for pair in sets if any(m[1] == pair for m in made)]
         pairs_txt = ", ".join(" + ".join(prob.groups[g].name for g in pair) for pair in used)
         periods = sum(cs[0].periods for _, _, cs in made)
         subjects = len({k for k, _, _ in made})
-        return {"action": kind, "groups": sorted({g for pair in sets for g in pair}), "pairs": used, "only_practice": only_practice, "course_ids": ids, "tags": tags,
-                "key": f"{kind}:{'|'.join('+'.join(x) for x in used)}",
-                "text": f"วิชาสามัญ {subjects} วิชา" + (" (มีแต่คาบปฏิบัติ)" if only_practice else "") + f" เรียนรวมเป็นคู่ เวลาเดียวกัน ห้องเดียวกัน ครูคนเดียว: {pairs_txt} (รวม {periods} คาบต่อกลุ่ม)"
+        what = "วิชา" if all_subjects else "วิชาสามัญ"
+        return {"action": kind, "groups": sorted({g for pair in sets for g in pair}), "pairs": used, "only_practice": only_practice,
+                "all_subjects": all_subjects, "course_ids": ids, "tags": tags,
+                "key": f"{kind}:{'all' if all_subjects else 'std'}:{'|'.join('+'.join(x) for x in used)}",
+                "text": f"{what} {subjects} วิชา" + (" (มีแต่คาบปฏิบัติ)" if only_practice else "") + f" เรียนรวมเป็นคู่ เวลาเดียวกัน ห้องเดียวกัน ครูคนเดียว: {pairs_txt} (รวม {periods} คาบต่อกลุ่ม)"
                         + (f" · ข้าม {len(skipped)} วิชา ({'; '.join(skipped[:2])})" if skipped else "")}, ""
     if kind == "course_teacher":
         # Handing courses to another teacher (from the "options when the timetable is incomplete" panel). A teacher who may already teach

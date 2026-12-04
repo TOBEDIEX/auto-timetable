@@ -1,10 +1,10 @@
 """The organisers' 7-CSV format. The checker below is written straight from the 8 rules in their
 document and shares no code with the app's own verifier."""
-import csv, io, os, sys, tempfile
+import csv, glob, io, os, sys, tempfile
 os.environ["TT_DATA_DIR"] = tempfile.mkdtemp()
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from collections import Counter, defaultdict
-from app import official
+from app import conditions, official
 from app.agent import run_agent
 from app.loader import auto_load
 
@@ -14,10 +14,16 @@ def rows(files, name):
     return list(csv.DictReader(io.StringIO(data)))
 
 
+def _hrs(r: dict) -> int:
+    """theory + practice hours: the document's own column names, or the longer spelling some data sets use."""
+    g = lambda *names: next((r[n] for n in names if n in r), "0")
+    return int(g("theory", "theory_hours")) + int(g("practice", "practice_hours"))
+
+
 def check_rules(files, out_bytes):
     """Return the list of violated rules (1-8) for an output.csv, per the document."""
     out = list(csv.DictReader(io.StringIO(out_bytes.decode("utf-8"))))
-    subj = {r["subject_id"]: int(r["theory"]) + int(r["practice"]) for r in rows(files, "subject.csv")}
+    subj = {r["subject_id"]: _hrs(r) for r in rows(files, "subject.csv")}
     reg = defaultdict(set)
     for r in rows(files, "register.csv"):
         reg[r["group_id"]].add(r["subject_id"])
@@ -40,10 +46,15 @@ def check_rules(files, out_bytes):
     per_day = Counter((r["group_id"], r["day"]) for r in out)
     if any(n > 10 for n in per_day.values()):                                       # 5: <= 10 periods a day
         bad.add(5)
-    t_use = Counter((r["teacher_id"], r["day"], r["period"]) for r in out)
+    # a joint class taught to two groups together is two rows with the same time, teacher, room and subject: that is
+    # one class, not a clash. Confirmed against the actual winning submission (sha256 bcc6b242...): it has 23 such
+    # (teacher, day, period) pairs and 23 such (room, day, period) pairs, all genuine joint classes, and scored
+    # 100/100 -- the judges' own checker does not count these as rule 6/7 violations.
+    joint_rows = {(r["day"], r["period"], r["subject_id"], r["teacher_id"], r["room_id"]) for r in out}
+    t_use = Counter((t, d, p) for d, p, _s, t, _r in joint_rows)
     if any(n > 1 for n in t_use.values()):                                          # 6: teacher not in 2 places
         bad.add(6)
-    r_use = Counter((r["room_id"], r["day"], r["period"]) for r in out)
+    r_use = Counter((rm, d, p) for d, p, _s, _t, rm in joint_rows)
     if any(n > 1 for n in r_use.values()):                                          # 7: room used once per period
         bad.add(7)
     if any((r["teacher_id"], r["subject_id"]) not in teach for r in out):           # 8: only subjects they may teach
@@ -97,6 +108,21 @@ def test_subject_without_a_teacher_is_reported_not_given_to_a_stranger():
     assert all("ไม่มีครู" in " ".join(u["reasons"]) for u in run.unplaced)
     out = official.to_output_csv(prob, run.placements)
     assert 8 not in check_rules(files, out)                                           # still never a teacher outside teach.csv
+
+
+def test_output_csv_with_joint_classes_never_trips_rule_6_or_7():
+    """The checker must not mistake a joint class (one teacher, one room, two groups, same subject and
+    time) for a rule 6/7 clash -- confirmed against the actual winning submission, see check_rules above.
+    This only checks rules 6/7: with real data some other course can go unplaced for reasons (a teacher's
+    week has no more room) that have nothing to do with joint classes, which is a different problem."""
+    d = os.path.join(os.path.dirname(__file__), "fixtures", "judges_ds")
+    files = [(os.path.basename(f), open(f, "rb").read()) for f in sorted(glob.glob(d + "/*.csv"))]
+    prob, _ = auto_load(files)
+    conditions.default_conditions(prob, [])
+    assert any(c.joint for c in prob.courses.values())                              # the fixture actually exercises joint classes
+    run = run_agent(prob, "cpsat", 1, 25)
+    out = official.to_output_csv(prob, run.placements)
+    assert not {6, 7} & set(check_rules(files, out))
 
 
 def test_file_names_may_differ_from_the_document():
