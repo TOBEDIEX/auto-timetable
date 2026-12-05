@@ -23,7 +23,7 @@ from typing import Optional
 
 from ortools.sat.python import cp_model
 
-from ..model import Placement, Problem, Unit
+from ..model import Placement, Problem, Unit, counts_as_practice
 from .common import add_practice_cap, lunch_bounds
 
 FLEX_DAY_MAX = 6   # a long free subject may take up to this many periods in one day (a 6+6 week), around lunch
@@ -140,7 +140,7 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
                 gcov[(c.group_id, d, p)].append(v)
                 hall[(c.room_type, prob.joint_size(c), d, p)].append(v)
                 gday[(c.group_id, d)].append((1, v))
-                if cfg.practice_cap and d in cfg.practice_cap and (c.practice or 0) > 0:
+                if cfg.practice_cap and d in cfg.practice_cap and counts_as_practice(cfg, c):
                     pday[(c.group_id, d, c.id)].append(v)
                 if len(cands) == 1:
                     tcov[(cands[0], d, p)].append(v)
@@ -245,7 +245,7 @@ def solve_dense(prob: Problem, units: list, opts: dict, fixed, time_limit: float
             if c.id not in shared_t:
                 tday[(c.teacher_id, d)].append((u.length, v))
             gday[(c.group_id, d)].append((u.length, v))
-            if cfg.practice_cap and d in cfg.practice_cap and (c.practice or 0) > 0:
+            if cfg.practice_cap and d in cfg.practice_cap and counts_as_practice(cfg, c):
                 pday[(c.group_id, d, c.id)].append(v)
         if maximize:
             m.add_at_most_one(vs)

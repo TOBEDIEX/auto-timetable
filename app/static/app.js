@@ -1594,7 +1594,32 @@ function renderConditions(list) {
       await regenerate(["ยกเลิกเงื่อนไข: " + r.removed]);
     } catch (e) { toast(e.message); }
   }));
+  loadJointMode();
 }
+const JM_NOTE = {
+  all: "ผ่านตัวตรวจของกรรมการ (วิชาที่คู่ลงทะเบียนตรงกันนับครั้งเดียว) แต่ตารางของสองห้องในคู่จะเหมือนกันในวิชาเหล่านั้น",
+  common: "เรียนรวมเฉพาะวิชาสามัญ วิชาชีพของสองห้องแยกเวลากันได้ แต่ถ้าคู่ลงทะเบียนวิชาชีพตรงกัน ตัวตรวจของกรรมการจะฟ้อง ชั่วโมงเกิน และกลุ่มเรียนชนกัน (Hard 3, 6)",
+  off: "ตอนนี้ไม่ได้ตั้งให้คู่กลุ่มเรียนรวมกัน ตัวตรวจของกรรมการอาจฟ้องชั่วโมงเกินและกลุ่มชน ถ้าคู่ลงทะเบียนวิชาตรงกัน",
+};
+async function loadJointMode() {
+  const box = $("#jointmode"); if (!box) return;
+  let j; try { j = await api("/api/joint-mode"); } catch { box.hidden = true; return; }
+  box.hidden = !j.available; if (!j.available) return;
+  $("#condpanel").hidden = false;   // even with no condition left, the switch back must stay reachable
+  $$("#jm_seg button").forEach((b) => { b.setAttribute("aria-pressed", String(b.dataset.m === j.mode)); b.disabled = !me || me.role !== "admin"; });
+  $("#jm_note").textContent = JM_NOTE[j.mode] || "";
+}
+$$("#jm_seg button").forEach((b) => b.addEventListener("click", async () => {
+  if (b.getAttribute("aria-pressed") === "true") return;
+  if (busyRegen) { toast("กำลังจัดตารางอยู่ รอสักครู่"); return; }
+  if (!confirm("เปลี่ยนวิธีเรียนรวมของคู่กลุ่ม แล้วจัดตารางใหม่ใช่หรือไม่?")) return;
+  try {
+    const r = await api("/api/joint-mode", { method: "PUT", json: { mode: b.dataset.m } });
+    renderConditions(r.conditions); loadJointMode();
+    if (window.hasSchedule === false) { toast("เปลี่ยนแล้ว"); loadPrep(); return; }
+    await regenerate(["เปลี่ยนวิธีเรียนรวมของคู่กลุ่ม: " + (r.mode === "all" ? "ทุกวิชาที่ลงทะเบียนตรงกัน" : "เฉพาะวิชาสามัญ")]);
+  } catch (e) { toast(e.message); }
+}));
 async function loadConditions() { try { renderConditions(await api("/api/conditions")); } catch { /* ignore */ } }
 
 function showNotice(kind, html) { const n = $("#notice"); n.className = "notice " + kind; n.innerHTML = html; n.hidden = false; n.scrollIntoView({ block: "nearest", behavior: "smooth" }); }

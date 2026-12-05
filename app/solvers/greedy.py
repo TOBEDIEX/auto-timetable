@@ -5,7 +5,7 @@ import random
 import time
 from collections import defaultdict
 
-from ..model import Placement, Problem
+from ..model import Placement, Problem, counts_as_practice
 from .common import SolveResult, build_options
 
 
@@ -45,7 +45,7 @@ def solve_greedy(prob: Problem, seed: int = 0, cancel=None) -> SolveResult:
                 continue
             if prob.config.group_max_per_day and g_day[(c.group_id, d)] + u.length > prob.config.group_max_per_day:
                 continue
-            if prob.config.practice_cap and d in prob.config.practice_cap and (c.practice or 0) > 0 \
+            if prob.config.practice_cap and d in prob.config.practice_cap and counts_as_practice(prob.config, c) \
                     and c.id not in g_prac[(c.group_id, d)] and len(g_prac[(c.group_id, d)]) >= prob.config.practice_cap[d]:
                 continue
             if any((t.id, *x) in t_busy or (c.group_id, *x) in g_busy for x in slots):

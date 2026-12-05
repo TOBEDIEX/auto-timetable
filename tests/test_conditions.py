@@ -98,3 +98,30 @@ def test_filecheck_flags_bad_files():
     by = {e["file"]: e for e in out}
     assert by["notes.pdf"]["status"] == "error" and by["empty.csv"]["status"] == "error"
     assert by["t.csv"]["rows"] == 2
+
+
+def test_practice_limit_can_name_a_kind_of_subject_and_it_is_undone_cleanly():
+    import glob, os
+    from app import conditions, loader, rules_th
+    from app.model import counts_as_practice
+    D = os.path.join(os.path.dirname(__file__), "fixtures", "judges_ds")
+    prob, _ = loader.auto_load([(os.path.basename(f), open(f, "rb").read()) for f in sorted(glob.glob(D + "/*.csv"))])
+    cfg = prob.config
+    plain, err = conditions.validate(prob, {"action": "group_practice_limit", "day": "จันทร์", "limit": 1})
+    assert plain and plain["practice_kind"] is None, err
+    clean, err = conditions.validate(prob, {"action": "group_practice_limit", "day": "จันทร์", "limit": 1, "practice_kind": "1-4"})
+    assert clean and clean["practice_kind"] == [1, 4] and "1-4" in clean["text"], err
+    for bad in ("x", "9-9", "0-0"):
+        assert conditions.validate(prob, {"action": "group_practice_limit", "day": "จันทร์", "limit": 1, "practice_kind": bad})[0] is None
+    conds = []
+    conditions.apply_conditions(prob, [clean], conds)
+    assert cfg.practice_kind == (1, 4) and cfg.practice_cap == {0: 1}
+    a_4 = next(c for c in prob.courses.values() if (c.theory, c.practice) == (1, 4))
+    other = next(c for c in prob.courses.values() if (c.practice or 0) > 0 and (c.theory, c.practice) != (1, 4))
+    assert counts_as_practice(cfg, a_4) and not counts_as_practice(cfg, other)       # only the named kind counts against the limit
+    conditions.revert_condition(prob, conds[0])
+    assert cfg.practice_kind is None and cfg.practice_cap == {} and counts_as_practice(cfg, other)
+    acts, need = rules_th.parse(prob, "วิชาปฏิบัติ 1-4 วันจันทร์ไม่เกิน 1 วิชาต่อกลุ่ม")
+    assert need is None and acts and acts[0]["action"] == "group_practice_limit" and acts[0]["practice_kind"] == [1, 4], (acts, need)
+    acts, _ = rules_th.parse(prob, "วิชาปฏิบัติ วันจันทร์ไม่เกิน 1 วิชา")
+    assert acts and "practice_kind" not in acts[0]

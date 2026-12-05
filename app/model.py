@@ -34,6 +34,7 @@ class Config:
     soft_end: Optional[int] = None  # 0-based period: a class starting at or after it is avoided if possible (a wish, "ไม่เกิน 17:00")
     lunch_join: bool = False  # a subject longer than the morning is cut into the end of the morning + the start of the afternoon OF THE SAME DAY (preferred over two days)
     practice_cap: dict = field(default_factory=dict)  # {day: n}: on that day a group may have at most n practice subjects (a condition)
+    practice_kind: Optional[tuple] = None  # (theory, practice) hours: only subjects of that kind count against practice_cap (None = every subject with practice hours)
     split_same_day: bool = False  # a subject may meet twice in one day (a morning part and an afternoon part); off = one run a day, as the score sheet reads
 
     def time_of(self, p: int) -> str:
@@ -197,6 +198,15 @@ def piece_lengths(periods: int, block: int) -> list[int]:
 _COMPUTER_DEPT = ("คอม", "สารสนเทศ", "ไอที", "ดิจิทัล")   # what a college may call the computer department
 
 
+def counts_as_practice(cfg, c) -> bool:
+    """Does subject c count against a day's practice limit? Any subject with practice hours, or - when the condition names a kind such as
+    "ปฏิบัติ 1-4" - only subjects with exactly that theory and practice hours."""
+    if (c.practice or 0) <= 0:
+        return False
+    k = getattr(cfg, "practice_kind", None)
+    return k is None or (c.theory or 0, c.practice or 0) == tuple(k)
+
+
 def is_computer_dept(name: str) -> bool:
     """"แผนกคอมพิวเตอร์" is written many ways in the files: คอมพิวเตอร์ธุรกิจ, เทคโนโลยีสารสนเทศ, IT ..."""
     n = str(name or "").lower()
@@ -290,7 +300,8 @@ class Problem:
                        "blocked": slots(self.config.blocked), "soft_end": self.config.soft_end,
                        "max_block": self.config.max_block, "sources": dict(self.config.sources),
                        "split_same_day": bool(self.config.split_same_day), "lunch_join": bool(self.config.lunch_join),
-                       "practice_cap": {str(k): v for k, v in self.config.practice_cap.items()}},
+                       "practice_cap": {str(k): v for k, v in self.config.practice_cap.items()},
+                       "practice_kind": list(self.config.practice_kind) if self.config.practice_kind else None},
             "source_format": self.source_format,
             "teachers": [{"id": t.id, "name": t.name, "max_per_day": t.max_per_day, "unavailable": slots(t.unavailable),
                           "max_per_week": t.max_per_week, "dept": t.dept, "role": t.role, "min_per_week": t.min_per_week,
@@ -324,6 +335,7 @@ class Problem:
         cfg.split_same_day = bool(c.get("split_same_day", False))
         cfg.lunch_join = bool(c.get("lunch_join", False))
         cfg.practice_cap = {int(k): int(v) for k, v in (c.get("practice_cap") or {}).items()}
+        cfg.practice_kind = tuple(int(x) for x in c["practice_kind"]) if c.get("practice_kind") else None
         cfg.sources = dict(c.get("sources") or {})
         p = cls(config=cfg)
         p.source_format = d.get("source_format", "")

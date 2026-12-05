@@ -1081,3 +1081,6 @@ dialog#mgdlg::backdrop{background:rgba(0,0,0,.45)}
 #board.weekmode .wkbanner small{color:var(--gold-ink)}
 
 .wkhide{display:none!important}
+.jointmode{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--paper)}
+.jointmode .seg button{padding:7px 16px;font-size:16px}
+.jointmode small{flex-basis:100%;font-size:15px;line-height:1.5}

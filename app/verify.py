@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from .model import DAY_SHORT, Placement, Problem
+from .model import DAY_SHORT, Placement, Problem, counts_as_practice
 
 
 def verify(prob: Problem, placements: list[Placement]) -> dict:
@@ -106,7 +106,7 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         prac = defaultdict(set)
         for pl in placements:
             c = prob.courses.get(pl.course_id)
-            if c is not None and (c.practice or 0) > 0 and pl.day in cfg.practice_cap:
+            if c is not None and counts_as_practice(cfg, c) and pl.day in cfg.practice_cap:
                 prac[(c.group_id, pl.day)].add(c.id)
         for (gid, d), ids in sorted(prac.items()):
             if len(ids) > cfg.practice_cap[d]:

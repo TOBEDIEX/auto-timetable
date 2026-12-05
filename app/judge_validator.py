@@ -119,7 +119,7 @@ def check(files: list, out_bytes: bytes, specials: Optional[list] = None) -> dic
     g_rows, s_rows, r_rows, t_rows = data["student_group"][1], data["subject"][1], data["room"][1], data["teacher"][1]
     gname = {r["group_id"]: r.get(_col(data["student_group"][0], "group_name"), r["group_id"]) for r in g_rows}
     subj = {r["subject_id"]: (_num(r[_col(data["subject"][0], "theory_hours")]) + _num(r[_col(data["subject"][0], "practice_hours")]),
-                              _num(r[_col(data["subject"][0], "practice_hours")])) for r in s_rows}
+                              _num(r[_col(data["subject"][0], "practice_hours")]), _num(r[_col(data["subject"][0], "theory_hours")])) for r in s_rows}
     rooms = {r["room_id"] for r in r_rows}
     teachers = {r["teacher_id"] for r in t_rows}
     reg = defaultdict(set)
@@ -320,16 +320,20 @@ def _room_hits(sp, O):
 
 
 def _practice_hits(sp, O, subj, gname, partner, joint_subjects, reg):
-    """No group has more than `limit` practice subjects on any of `days`. A subject a pair shares counts for both groups of the pair."""
+    """No group has more than `limit` practice subjects on any of `days`. The pair of groups is ONE group (as the validator reads it), so what
+    either of them has counts together; `kind` = (theory, practice) hours when the rule names a kind such as "ปฏิบัติ 1-4"."""
+    kind = tuple(sp["hours"]) if sp.get("hours") else None
     per = defaultdict(set)
     for o in O:
-        if o["day"] not in sp["days"] or subj.get(o["subject_id"], (0, 0))[1] <= 0:
+        if o["day"] not in sp["days"]:
             continue
-        g, s = o["group_id"], o["subject_id"]
-        per[(g, o["day"])].add(s)
-        if g in partner and s in joint_subjects.get(g, set()):
-            per[(partner[g], o["day"])].add(s)
-    return [f"{gname.get(g, g)} มีวิชาปฏิบัติ {len(ss)} วิชาใน {d}: {', '.join(sorted(ss))}" for (g, d), ss in sorted(per.items()) if len(ss) > sp["limit"]]
+        _tot, prac, theo = subj.get(o["subject_id"], (0, 0, 0))
+        if prac <= 0 or (kind is not None and (theo, prac) != kind):
+            continue
+        g = o["group_id"]
+        per[(min(g, partner.get(g, g)), o["day"])].add(o["subject_id"])
+    return [f"{gname.get(g, g)}{(' + ' + gname[partner[g]]) if g in partner else ''} มีวิชาปฏิบัติ{' ' + '-'.join(map(str, kind)) if kind else ''} {len(ss)} วิชาใน {d}: {', '.join(sorted(ss))}"
+            for (g, d), ss in sorted(per.items()) if len(ss) > sp["limit"]]
 
 
 def specials_from_conditions(prob, conditions: list) -> list:
@@ -373,5 +377,7 @@ def specials_from_conditions(prob, conditions: list) -> list:
         if lim is not None and d < len(labels):
             by_limit[lim].add(labels[d])
     for lim, days in sorted(by_limit.items()):
-        out.append({"kind": "practice", "label": f"วิชาปฏิบัติไม่เกิน {lim} วิชาต่อกลุ่มในวัน {', '.join(sorted(days))}", "limit": lim, "days": days})
+        out.append({"kind": "practice", "limit": lim, "days": days,
+                    "label": f"วิชาปฏิบัติ{' ' + '-'.join(map(str, cfg.practice_kind)) if getattr(cfg, 'practice_kind', None) else ''} ไม่เกิน {lim} วิชาต่อกลุ่มในวัน {', '.join(sorted(days))}",
+                    "hours": cfg.practice_kind if getattr(cfg, "practice_kind", None) else None})
     return out

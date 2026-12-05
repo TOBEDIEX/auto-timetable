@@ -625,6 +625,14 @@
 
           <section class="panel step p-cond" id="condpanel" hidden>
             <h3>เงื่อนไขที่ตั้งไว้</h3>
+            <div class="jointmode" id="jointmode" hidden>
+              <b>คู่กลุ่มเรียน (เช่น 1/1 กับ 1/2) เรียนรวมกัน</b>
+              <div class="seg" id="jm_seg" role="group" aria-label="วิธีเรียนรวมของคู่กลุ่ม">
+                <button type="button" data-m="all" aria-pressed="false">ทุกวิชาที่ลงทะเบียนตรงกัน</button>
+                <button type="button" data-m="common" aria-pressed="false">เฉพาะวิชาสามัญ</button>
+              </div>
+              <small id="jm_note" class="muted"></small>
+            </div>
             <div id="condlist"></div>
           </section>
 

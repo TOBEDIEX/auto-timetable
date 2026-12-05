@@ -356,7 +356,8 @@ def parse_ex(prob: Problem, text: str) -> tuple[list[dict], str | None, list[str
         mp = re.search(r"(?:คาบ|วิชา)\s*ปฏิบัติ[^.]{0,30}?(?:ได้\s*)?ไม่เกิน\s*(\d+)\s*(?:รายวิชา|วิชา|ราย)", c)
         if mp:
             days = parse_days(c) or ["ทุกวัน"]
-            actions.append({"action": "group_practice_limit", "days": days, "limit": int(mp.group(1))})
+            kd = re.search(r"ปฏิบัติ\s*(\d+)\s*[-–]\s*(\d+)", c)   # "วิชาปฏิบัติ 1-4": only subjects of 1 theory + 4 practice hours
+            actions.append({"action": "group_practice_limit", "days": days, "limit": int(mp.group(1)), **({"practice_kind": [int(kd.group(1)), int(kd.group(2))]} if kd else {})})
             continue
 
         # --- what kind of room a room is, and what kind of room a subject needs: "ห้อง 201 เป็นห้องคอมพิวเตอร์", "วิชาX ใช้ห้องแล็บ"

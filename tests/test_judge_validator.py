@@ -22,7 +22,7 @@ def special_set():
     """The four lottery rows of that round, in the output file's spelling."""
     return [{"kind": "teacher", "label": "T05 ห้ามสอนศุกร์ตั้งแต่ 13.00 น.", "teacher": "T05", "slots": {("FRI", p) for p in range(6, 13)}},
             {"kind": "room", "label": "ห้ามใช้ห้อง R422", "room": "R422", "slots": {(d, p) for d in ("MON", "TUE", "WED", "THU", "FRI") for p in range(1, 13)}},
-            {"kind": "practice", "label": "วิชาปฏิบัติไม่เกิน 1 วิชาต่อกลุ่มในวันจันทร์", "limit": 1, "days": {"MON"}},
+            {"kind": "practice", "label": "วิชาปฏิบัติ 1-4 วันจันทร์ไม่เกิน 1 วิชาต่อกลุ่ม", "limit": 1, "days": {"MON"}, "hours": (1, 4)},
             {"kind": "teacher", "label": "TX06 ห้ามสอนพฤหัสคาบ 1-2", "teacher": "TX06", "slots": {("THU", 1), ("THU", 2)}}]
 
 

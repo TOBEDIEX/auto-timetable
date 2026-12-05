@@ -25,7 +25,7 @@ from typing import Optional
 
 from ortools.sat.python import cp_model
 
-from ..model import Placement, Problem
+from ..model import Placement, Problem, counts_as_practice
 from .common import BIG, DEFAULT_WEIGHTS, RUN_LIMIT, SolveResult, add_practice_cap, build_options, late_from, lunch_bounds, lunch_pairs
 
 
@@ -334,7 +334,7 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
             if c.id not in shared_t:
                 tday[(c.teacher_id, d)].append((u.length, v))
             gday[(c.group_id, d)].append((u.length, v))
-            if cfg.practice_cap and d in cfg.practice_cap and (c.practice or 0) > 0:
+            if cfg.practice_cap and d in cfg.practice_cap and counts_as_practice(cfg, c):
                 pday[(c.group_id, d, c.id)].append(v)
             wc = wish_cost(prob, c, d, s, u.length)
             if wc:

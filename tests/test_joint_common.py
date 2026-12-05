@@ -165,3 +165,26 @@ def test_moving_a_common_subject_by_hand_moves_both_groups_together():
     v = verify(prob, new)
     assert v["conflicts"] == 0
     assert all(c["ok"] for c in v["checks"] if "เรียนรวม" in c["label"])
+
+
+def test_the_two_ways_of_joint_pairs_are_one_switch_over_ordinary_conditions():
+    from fastapi.testclient import TestClient
+    from app.main import app, S
+    c = TestClient(app)
+    assert c.post("/api/login", json={"username": "admin", "password": "admin1234"}).status_code == 200
+    files = [("files", (os.path.basename(f), open(f, "rb").read())) for f in sorted(glob.glob(D + "/*.csv"))]
+    assert c.post("/api/auto/import", files=files, data={"start": "false"}).status_code == 200
+    assert c.get("/api/joint-mode").json() == {"available": True, "mode": "all"}              # the default: what the judges' validator demands
+    r = c.put("/api/joint-mode", json={"mode": "common"}).json()
+    assert r["mode"] == "common" and sum(1 for x in S.problem.courses.values() if x.joint.startswith("JS:")) == 18   # only the 9 common subjects x 2 groups
+    assert [x["action"] for x in r["conditions"]].count("groups_joint_common") == 1
+    r = c.put("/api/joint-mode", json={"mode": "common"}).json()                              # asking again changes nothing
+    assert r["mode"] == "common" and sum(1 for x in S.problem.courses.values() if x.joint.startswith("JS:")) == 18
+    r = c.put("/api/joint-mode", json={"mode": "all"}).json()
+    assert r["mode"] == "all" and sum(1 for x in S.problem.courses.values() if x.joint.startswith("JS:")) == 38
+    assert c.put("/api/joint-mode", json={"mode": "bogus"}).status_code == 422
+    assert TestClient(app).put("/api/joint-mode", json={"mode": "all"}).status_code in (401, 403)
+    for x in [x for x in c.get("/api/conditions").json() if x["action"] == "groups_joint_common"]:
+        c.delete(f"/api/conditions/{x['id']}")
+    assert c.get("/api/joint-mode").json()["mode"] == "off"
+    assert c.put("/api/joint-mode", json={"mode": "all"}).json()["mode"] == "all"             # back from off, removed defaults included

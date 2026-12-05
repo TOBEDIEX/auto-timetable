@@ -356,6 +356,28 @@ def _snap_type(prob: Problem, t: str) -> str:
     return hits[0] if len(hits) == 1 else t
 
 
+def _practice_kind(a: dict):
+    """The optional kind of practice subject a practice limit is about: "1-4" or theory=1 / practice=4 (theory hours - practice hours)."""
+    raw = a.get("practice_kind") or a.get("pattern")
+    if raw in (None, "", []):
+        t, p = a.get("theory"), a.get("practice")
+        if t in (None, "") and p in (None, ""):
+            return None, ""
+        raw = [t, p]
+    if isinstance(raw, str):
+        m = re.fullmatch(r"\s*(\d+)\s*[-–x×]\s*(\d+)\s*", raw)
+        if not m:
+            return None, "ชนิดวิชาปฏิบัติต้องเขียนแบบ ทฤษฎี-ปฏิบัติ เช่น 1-4"
+        raw = [m.group(1), m.group(2)]
+    try:
+        t, p = int(raw[0]), int(raw[1])
+    except (TypeError, ValueError, IndexError):
+        return None, "ชนิดวิชาปฏิบัติต้องเป็นตัวเลข ทฤษฎี-ปฏิบัติ เช่น 1-4"
+    if t < 0 or p <= 0 or t > 20 or p > 20:
+        return None, "ชั่วโมงทฤษฎี/ปฏิบัติของชนิดวิชาไม่สมเหตุสมผล"
+    return (t, p), ""
+
+
 def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
     kind, cfg = a.get("action"), prob.config
     if kind == "soft_end":
@@ -479,9 +501,16 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
             return None, err
         if not any((c.practice or 0) > 0 for c in prob.courses.values()):
             return None, "ข้อมูลวิชาไม่มีชั่วโมงปฏิบัติ จึงไม่รู้ว่าวิชาไหนเป็นวิชาปฏิบัติ"
+        kind_of, err = _practice_kind(a)
+        if err:
+            return None, err
+        if kind_of and not any((c.theory or 0, c.practice or 0) == kind_of for c in prob.courses.values()):
+            return None, f"ไม่มีวิชาที่ทฤษฎี {kind_of[0]} ปฏิบัติ {kind_of[1]} ชั่วโมงในข้อมูล"
         label = "ทุกกลุ่มเรียน"
-        return {"action": kind, "days": [DAY_NAMES[d] for d in days], "day_idx": days, "limit": n, "key": f"{kind}:{','.join(map(str, days))}",
-                "text": f"{label} มีวิชาปฏิบัติได้ไม่เกิน {n} วิชาต่อวัน เฉพาะวัน" + " ".join(DAY_NAMES[d].replace("วัน", "") for d in days)}, ""
+        what = f"วิชาปฏิบัติ {kind_of[0]}-{kind_of[1]}" if kind_of else "วิชาปฏิบัติ"
+        return {"action": kind, "days": [DAY_NAMES[d] for d in days], "day_idx": days, "limit": n, "practice_kind": list(kind_of) if kind_of else None,
+                "key": f"{kind}:{','.join(map(str, days))}",
+                "text": f"{label} มี{what}ได้ไม่เกิน {n} วิชาต่อวัน เฉพาะวัน" + " ".join(DAY_NAMES[d].replace("วัน", "") for d in days)}, ""
     if kind == "teacher_every_day":
         ts, label, err = select_teachers(prob, a.get("who") or {k: a[k] for k in ("teacher", "teachers", "role", "dept", "all") if k in a})
         if err:
@@ -718,8 +747,12 @@ def _apply_new(prob: Problem, c: dict, rec: dict) -> Optional[dict]:
             prob.teachers[i].avoid |= slots
     elif kind == "group_practice_limit":
         rec["changes"] = [[d, cfg.practice_cap.get(d)] for d in c["day_idx"]]
-        if all(cfg.practice_cap.get(d) == c["limit"] for d in c["day_idx"]):
+        new_kind = tuple(c["practice_kind"]) if c.get("practice_kind") else None
+        if all(cfg.practice_cap.get(d) == c["limit"] for d in c["day_idx"]) and cfg.practice_kind == new_kind:
             return None
+        rec["prev_kind"] = list(cfg.practice_kind) if cfg.practice_kind else None
+        rec["kind"] = list(new_kind) if new_kind else None
+        cfg.practice_kind = new_kind
         for d in c["day_idx"]:
             cfg.practice_cap[d] = c["limit"]
     elif kind == "teacher_every_day":
@@ -750,6 +783,8 @@ def _apply_new(prob: Problem, c: dict, rec: dict) -> Optional[dict]:
 
 def _revert_new(prob: Problem, rec: dict) -> None:
     kind = rec["action"]
+    if kind == "group_practice_limit" and "prev_kind" in rec:
+        prob.config.practice_kind = tuple(rec["prev_kind"]) if rec["prev_kind"] else None
     for ch in rec.get("changes", []):
         if kind == "teacher_role" and ch[0] in prob.teachers:
             prob.teachers[ch[0]].role, prob.teachers[ch[0]].dept = ch[1], ch[2]

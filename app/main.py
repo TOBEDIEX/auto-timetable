@@ -1625,6 +1625,57 @@ async def condition_remove(cid: str, _: dict = Depends(admin)):
     return {"removed": rec["text"], "conditions": S.conditions}
 
 
+def _joint_mode() -> dict:
+    """Which way the pairs of groups (1/1+1/2 ...) are taught together: every subject they registered identically ("all": what the judges'
+    validator demands), only the common subjects ("common"), or neither ("off"). `available` = this data set has such pairs."""
+    pairs = conditions_mod.pair_groups(S.problem) if S.problem and S.problem.source_format == "official" else []
+    recs = [c for c in S.conditions if c.get("action") == "groups_joint_common"]
+    mode = "all" if any(":all:" in c.get("key", "") for c in recs) else "common" if recs else "off"
+    return {"available": bool(pairs), "mode": mode}
+
+
+@app.get("/api/joint-mode")
+async def joint_mode_get(_: dict = Depends(user)):
+    return _joint_mode()
+
+
+@app.put("/api/joint-mode")
+async def joint_mode_put(request: Request, _: dict = Depends(admin)):
+    """The two ways of teaching a pair of groups together, as one switch (they are ordinary conditions underneath, listed and removable)."""
+    body = await _json(request)
+    mode = body.get("mode") if isinstance(body, dict) else None
+    if mode not in ("all", "common"):
+        raise HTTPException(422, "mode ต้องเป็น all หรือ common")
+    if not S.problem:
+        raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    _refuse_if_stopped("เปลี่ยนวิธีเรียนรวมของคู่กลุ่ม")
+    if _job_running():
+        raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จ (หรือกดยกเลิก) ก่อน")
+    with S.lock:
+        if not _joint_mode()["available"]:
+            raise HTTPException(400, "ข้อมูลชุดนี้ไม่มีคู่กลุ่มเรียน (ชื่อแบบ ชั้น/ห้อง ในไฟล์ 7 ชุด)")
+        off = S.problem.defaults_off
+        if mode == "common":
+            for rec in [c for c in S.conditions if c.get("action") == "groups_joint_common" and ":all:" in c.get("key", "")]:
+                assistant.revert_condition(S.problem, rec)
+                S.conditions.remove(rec)
+            if "joint_other" not in off:
+                off.append("joint_other")
+            if "joint_common" in off:
+                off.remove("joint_common")
+        else:
+            for k in ("joint_other", "joint_common"):
+                if k in off:
+                    off.remove(k)
+        conditions_mod.default_conditions(S.problem, S.conditions)
+        r = S.current_run()
+        if r:
+            _refresh_run(r)
+    _refresh_findings()
+    save_state()
+    return {**_joint_mode(), "conditions": S.conditions}
+
+
 @app.get("/api/assistant/explain")
 async def assistant_explain(_: dict = Depends(user)):
     r = _need_run()
