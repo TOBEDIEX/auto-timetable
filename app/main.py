@@ -23,7 +23,7 @@ from . import admin as adm, archives, assistant, conditions as conditions_mod, e
 from . import weeks, college_logos, explain, fontsel, manage, report_pdf, report_xlsx, rubric, severity, shortfall as sf, sources, store, users
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
-from .model import Placement, Problem
+from .model import DAY_NAMES, Placement, Problem
 from .solvers.common import DEFAULT_WEIGHTS
 from .validator import has_errors, validate
 from .verify import verify
@@ -1697,6 +1697,33 @@ async def api_entities(view: str = "group", _: dict = Depends(user)):
     if not S.problem or view not in views.VIEWS:
         raise HTTPException(404)
     return views.entities(S.problem, view)
+
+
+@app.get("/api/special/options")
+async def special_options(_: dict = Depends(user)):
+    """Everything the 'special rules of the round' form lists, so nothing has to be typed: people, rooms, groups, subjects, days and periods."""
+    if not S.problem:
+        raise HTTPException(404)
+    prob, cfg = S.problem, S.problem.config
+    subj: dict = {}
+    for c in prob.courses.values():
+        subj.setdefault(c.code or c.id, c.subject)
+    return {"teachers": views.entities(prob, "teacher"), "rooms": views.entities(prob, "room"), "groups": views.entities(prob, "group"),
+            "subjects": [{"id": k, "name": f"{k} {v}"} for k, v in sorted(subj.items())],
+            "days": [DAY_NAMES[i] for i in range(cfg.days)],
+            "periods": [{"n": p + 1, "label": f"คาบ {p + 1} ({cfg.time_of(p)})"} for p in range(cfg.periods)]}
+
+
+@app.post("/api/special/check")
+async def special_check(request: Request, _: dict = Depends(admin)):
+    """One rule from the form, checked against the real data and described in plain Thai. Nothing is saved."""
+    if not S.problem:
+        raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    body = await _json(request)
+    clean, err = assistant.validate_action(S.problem, body.get("action") or {})
+    if clean is None:
+        raise HTTPException(400, err or "ข้อกำหนดนี้ใช้ไม่ได้")
+    return {"text": clean.get("text", ""), "action": body.get("action")}
 
 
 @app.get("/api/timetable")

@@ -972,7 +972,8 @@ async function loadScheduleInner() {
   const wasSetup = document.body.classList.contains("presched"); if (wasSetup) setSetupMode(false);
   window.hasSchedule = true;   // a timetable exists (a fresh page load used to leave this unset, so the step functions did nothing)
   hidePrep();
-  try { const off = (await api("/api/status")).official; $("#xofficial").hidden = !off; paintOutBar(off, rep.metrics); } catch { /* ignore */ }
+  let off = false; try { off = !!(await api("/api/status")).official; $("#xofficial").hidden = !off; } catch { /* ignore */ }
+  paintReady(rep, off);
   $("#noschedule").hidden = true; $("#schedbody").hidden = false;
   const m = rep.metrics, v = rep.verification;
   const { full, skipped } = completeness(rep);
@@ -1198,7 +1199,7 @@ function renderTests(rep) {
   const secs = (p.recent_seconds || []).length ? Math.max(...p.recent_seconds) : rep.run.seconds;
   const cards = [
     ["ชนกันหรือไม่", clashes ? "bad" : "ok", clashes ? `พบ ${clashes} จุด` : "ไม่พบ", "ครู ห้อง และกลุ่มเรียน ไม่มีใครอยู่ที่ซ้อนกัน"],
-    ["ผ่านเงื่อนไขบังคับหรือไม่", okHard === hard.length ? (unchecked ? "warn" : "ok") : "bad", `${okHard}/${hard.length} ข้อที่ตรวจได้`, "ตรวจโดยตัวตรวจอิสระที่ไม่ใช้โค้ดร่วมกับตัวจัดตาราง" + (unchecked ? ` · ตรวจไม่ครบ ${unchecked} ข้อ (ไฟล์ไม่มีข้อมูลความจุห้องบางห้องหรือทุกห้อง)` : "")],
+    ["ผ่านเงื่อนไขบังคับหรือไม่", okHard === hard.length ? (unchecked ? "warn" : "ok") : "bad", `${okHard}/${hard.length} ข้อที่ตรวจได้`, "ตรวจแยกจากตัวจัดตาราง ไม่ใช้โค้ดชุดเดียวกัน" + (unchecked ? ` · ตรวจไม่ครบ ${unchecked} ข้อ (ไฟล์ไม่มีข้อมูลความจุห้องบางห้องหรือทุกห้อง)` : "")],
     ["ชั่วโมงเรียนครบหรือไม่", full ? "ok" : "warn", `${m.placed_periods.toLocaleString()}/${m.demand_periods.toLocaleString()} คาบ`, full ? "ทุกวิชามีคาบครบตามหลักสูตร" : skipped ? `ไม่ครบ: ข้ามตอนอ่านไฟล์ ${skipped} รายการ (ดูผลตรวจสอบด้านล่าง)` : "ที่ขาดมีสาเหตุบอกในรายการวางไม่ได้"],
     ["ใช้เวลาและเสถียรหรือไม่", p.errors ? "warn" : "ok", `${rep.run.seconds} วินาที`, `จัดสำเร็จ ${p.runs ?? 1} ครั้งในรอบนี้ เกิดข้อผิดพลาด ${p.errors ?? 0} ครั้ง (นานสุด ${secs} วินาที)`],
   ];
@@ -1578,7 +1579,7 @@ function setSetupMode(on) {
 let busyRegen = false;
 function condCount() { return window._conds || 0; }
 function renderConditions(list) {
-  const n = list.length; window._conds = n;
+  const n = list.length; window._conds = n; window._condList = list;
   const cc = $("#condcount"); cc.hidden = !n; cc.textContent = n; $("#condpanel").hidden = !n;
   const mc = $("#menucond"); if (mc) { mc.hidden = !n; mc.textContent = n; }
   $("#condlist").innerHTML = n ? list.map((c) => `<div class="condrow"><span>${esc(c.text)}</span><button class="btn sm" type="button" data-cid="${esc(c.id)}">ยกเลิกเงื่อนไขนี้</button></div>`).join("")
@@ -1594,7 +1595,7 @@ function renderConditions(list) {
       await regenerate(["ยกเลิกเงื่อนไข: " + r.removed]);
     } catch (e) { toast(e.message); }
   }));
-  loadJointMode();
+  loadJointMode(); specLoad();
 }
 const JM_NOTE = {
   all: "ผ่านตัวตรวจของกรรมการ (วิชาที่คู่ลงทะเบียนตรงกันนับครั้งเดียว) แต่ตารางของสองห้องในคู่จะเหมือนกันในวิชาเหล่านั้น",
@@ -1737,6 +1738,105 @@ async function aiSend() {
     });
   } catch (e) { wait.remove(); aiBubble("bot", esc(e.message)); }
 }
+
+/* ---------- special rules of the round: pick from lists, nothing to type ---------- */
+var specOpts = null, specSig = "", specPending = [];
+const SPEC_KINDS = {
+  teacher_unavailable: { label: "ครูห้ามสอนช่วงเวลา", f: ["teacher", "days", "range"] },
+  room_unavailable: { label: "ห้องห้ามใช้ช่วงเวลา", f: ["room", "days", "range"] },
+  group_unavailable: { label: "กลุ่มเรียนไม่ว่างช่วงเวลา", f: ["group", "days", "range"] },
+  block_time: { label: "ปิดช่วงเวลาให้ทุกกลุ่ม ทุกครู", f: ["days", "range"] },
+  group_practice_limit: { label: "จำกัดจำนวนวิชาปฏิบัติต่อวัน", f: ["days", "limit", "pkind"] },
+  subject_forbid: { label: "ห้ามวิชาอยู่ในช่วงเวลา", f: ["subject", "group0", "days", "range"] },
+  subject_pin: { label: "ล็อกวิชาให้เริ่มที่เวลา", f: ["subject", "group", "day1", "period1"] },
+  teacher_max_per_day: { label: "ครูสอนไม่เกินกี่คาบต่อวัน", f: ["teacher", "n"] },
+  teacher_max_per_week: { label: "ครูสอนไม่เกินกี่คาบต่อสัปดาห์", f: ["teacher", "n"] },
+};
+const specSel = (id, label, items, blank) => `<label>${label}<select id="${id}">${blank ? `<option value="">${esc(blank)}</option>` : ""}${items.map((x) => `<option value="${esc(x.id ?? x)}">${esc(x.name ?? x.label ?? x)}</option>`).join("")}</select></label>`;
+function specFields() {
+  const k = $("#sp_kind").value, o = specOpts, box = $("#sp_fields"); if (!o || !SPEC_KINDS[k]) { box.innerHTML = ""; return; }
+  const per = o.periods;
+  box.innerHTML = SPEC_KINDS[k].f.map((f) => ({
+    teacher: () => specSel("sp_teacher", "ครู", o.teachers.map((t) => ({ id: t.id, name: `${t.id} ${t.name}` }))),
+    room: () => specSel("sp_room", "ห้อง", o.rooms),
+    group: () => specSel("sp_group", "กลุ่มเรียน", o.groups),
+    group0: () => specSel("sp_group", "กลุ่มเรียน", o.groups, "ทุกกลุ่มที่เรียนวิชานี้"),
+    subject: () => specSel("sp_subject", "วิชา", o.subjects),
+    days: () => `<fieldset class="spec-days"><legend>วัน</legend>${o.days.map((d, i) => `<label class="chk"><input type="checkbox" name="sp_day" value="${esc(d)}"> ${esc(d)}</label>`).join("")}<label class="chk"><input type="checkbox" id="sp_alldays"> ทุกวัน</label></fieldset>`,
+    day1: () => specSel("sp_day1", "วัน", o.days),
+    period1: () => specSel("sp_period1", "เริ่มคาบที่", per.map((p) => ({ id: p.n, name: p.label }))),
+    range: () => `<div class="spec-range">${specSel("sp_from", "ตั้งแต่", per.map((p) => ({ id: p.n, name: p.label })), "ทั้งวัน")}${specSel("sp_to", "ถึง", per.map((p) => ({ id: p.n, name: p.label })))}</div>`,
+    limit: () => `<label>ไม่เกินกี่วิชา<input type="number" id="sp_limit" min="0" max="12" value="1"></label>`,
+    n: () => `<label>ไม่เกินกี่คาบ<input type="number" id="sp_n" min="1" max="60" value="4"></label>`,
+    pkind: () => `<div class="spec-pk">${specSel("sp_pk", "นับเฉพาะวิชา", [{ id: "", name: "ทุกวิชาที่มีชั่วโมงปฏิบัติ" }, { id: "1-4", name: "วิชา ทฤษฎี 1 ปฏิบัติ 4 (ท-ป 1-4)" }, { id: "x", name: "ชนิดอื่น (กรอกเอง)" }])}<span id="sp_pkx" hidden><label>ทฤษฎี<input type="number" id="sp_pt" min="0" max="9" value="1"></label><label>ปฏิบัติ<input type="number" id="sp_pp" min="0" max="9" value="4"></label></span></div>`,
+  }[f]())).join("");
+  const to = $("#sp_to"), fr = $("#sp_from");
+  if (to) { to.value = String(per.length); to.disabled = true; fr.addEventListener("change", () => { to.disabled = !fr.value; if (fr.value && +to.value < +fr.value) to.value = fr.value; }); }
+  const all = $("#sp_alldays"); if (all) all.addEventListener("change", () => $$("[name=sp_day]").forEach((c) => { c.checked = all.checked; }));
+  const pk = $("#sp_pk"); if (pk) pk.addEventListener("change", () => { $("#sp_pkx").hidden = pk.value !== "x"; });
+  $("#sp_msg").textContent = "";
+}
+function specBuild() {
+  const k = $("#sp_kind").value, v = (id) => { const e = $("#" + id); return e ? e.value : ""; };
+  const a = { action: k };
+  for (const f of SPEC_KINDS[k].f) {
+    if (f === "teacher") a.teacher = v("sp_teacher");
+    else if (f === "room") a.room = v("sp_room");
+    else if (f === "group" || f === "group0") { if (v("sp_group")) a.group = v("sp_group"); }
+    else if (f === "subject") a.subject = v("sp_subject");
+    else if (f === "days") {
+      const ds = $$("[name=sp_day]:checked").map((c) => c.value);
+      if (!ds.length) return { err: "เลือกวันอย่างน้อยหนึ่งวัน" };
+      a.days = ds.length === $$("[name=sp_day]").length ? ["ทุกวัน"] : ds;
+    } else if (f === "day1") a.day = v("sp_day1");
+    else if (f === "period1") a.period = +v("sp_period1");
+    else if (f === "range") { if (v("sp_from")) { a.from = +v("sp_from"); a.to = +v("sp_to") || specOpts.periods.length; } }
+    else if (f === "limit") a.limit = +v("sp_limit");
+    else if (f === "n") a.value = +v("sp_n");
+    else if (f === "pkind") { const pk = v("sp_pk"); if (pk === "1-4") a.practice_kind = "1-4"; else if (pk === "x") a.practice_kind = `${+v("sp_pt")}-${+v("sp_pp")}`; }
+  }
+  return { a };
+}
+function specPaint() {
+  $("#sp_list").innerHTML = specPending.map((r, i) => `<li><span>${esc(r.text)}</span><button class="btn sm" type="button" data-i="${i}" aria-label="เอาข้อนี้ออก">เอาออก</button></li>`).join("");
+  $$("#sp_list [data-i]").forEach((b) => b.addEventListener("click", () => { specPending.splice(+b.dataset.i, 1); specPaint(); }));
+  $("#sp_apply_row").hidden = !specPending.length;
+  $("#sp_apply").textContent = `ใช้ข้อกำหนดเหล่านี้ ${specPending.length} ข้อ แล้วจัดตารางใหม่`;
+}
+async function specLoad() {
+  const panel = $("#specpanel"); if (!panel) return;
+  let o; try { o = await api("/api/special/options"); } catch { panel.hidden = true; return; }
+  panel.hidden = false;
+  const sig = JSON.stringify(o); if (sig === specSig) return;
+  specSig = sig; specOpts = o; specPending = [];
+  const sel = $("#sp_kind"); sel.innerHTML = Object.entries(SPEC_KINDS).map(([k, x]) => `<option value="${k}">${esc(x.label)}</option>`).join("");
+  specFields(); specPaint();
+}
+$("#sp_kind").addEventListener("change", specFields);
+$("#sp_add").addEventListener("click", async () => {
+  const msg = $("#sp_msg"); msg.textContent = ""; msg.className = "muted";
+  const b = specBuild(); if (b.err) { msg.textContent = b.err; msg.className = "bad"; return; }
+  try {
+    const r = await api("/api/special/check", { json: { action: b.a } });
+    if (specPending.some((x) => x.text === r.text)) { msg.textContent = "มีข้อนี้ในรายการแล้ว"; return; }
+    specPending.push({ action: b.a, text: r.text }); specPaint(); msg.textContent = "เพิ่มแล้ว";
+  } catch (e) { msg.textContent = e.message; msg.className = "bad"; }
+});
+$("#sp_clear").addEventListener("click", () => { specPending = []; specPaint(); });
+$("#sp_apply").addEventListener("click", async () => {
+  if (busyRegen) { toast("กำลังจัดตารางอยู่ รอสักครู่"); return; }
+  if (window._gate && window._gate.stop) { toast("ข้อมูลมีปัญหาร้ายแรง ยังเพิ่มเงื่อนไขไม่ได้"); return; }
+  const btn = $("#sp_apply"); btn.disabled = true;
+  try {
+    const a = await api("/api/assistant/apply", { json: { actions: specPending.map((r) => r.action) } });
+    renderConditions(a.conditions);
+    specPending = []; specPaint();
+    if (!a.applied.length) { toast((a.skipped || []).join(" · ") || "ไม่มีรายการที่ใช้ได้"); return; }
+    if (window.hasSchedule === false) { loadPrep(); toast("บันทึกเงื่อนไขแล้ว"); return; }
+    goTab("grid"); await regenerate(a.applied);
+  } catch (e) { toast(e.message); } finally { btn.disabled = false; }
+});
+
 $("#ai_go").addEventListener("click", aiSend);
 $("#ai_text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); aiSend(); } });
 $("#ai_reset").addEventListener("click", aiReset);
@@ -2144,8 +2244,8 @@ async function paintCollegeDash(sec = $("#cdash"), box = $("#cdbody")) {   // th
   box.innerHTML = `
     <div class="cd-row">
       <div class="cd-card" style="--d:0s"><h4>ความครบของคาบ</h4>${nr ? `<p class="muted" style="margin:0">ยังไม่ได้จัดตาราง · ต้องวางทั้งหมด <b>${d.demand}</b> คาบ กดจัดตารางเพื่อดูผล</p>` : cdRing([{ v: pct, c: miss ? RC.warn : RC.ok }], pct, "%", `วางได้ ${pct}%`, `วางได้ ${d.placed} จาก ${d.demand} คาบ${miss ? ` · ขาด ${miss} คาบ` : " · ครบทุกคาบ"}`)}</div>
-      <div class="cd-card" style="--d:.1s"><h4>เกณฑ์กรรมการ</h4>${nr ? '<p class="muted" style="margin:0">ตรวจให้หลังจัดตาราง</p>' : ru ? cdRing([{ v: rPct(ru.ok), c: RC.ok }, { v: rPct(ru.unavoidable), c: RC.warn }, { v: rPct(ru.violated), c: RC.bad }, { v: rPct(ru.na), c: RC.na }], ru.ok, ` / ${rTot}`, `ผ่าน ${ru.ok} จาก ${rTot} ข้อ`, `ผ่าน ${ru.ok} · ไม่ผ่าน ${ru.violated} · เลี่ยงไม่ได้ตามข้อมูล ${ru.unavoidable} · ตรวจไม่ได้ ${ru.na}`)
-        + `<div class="cd-legend"><span><i style="background:${RC.ok}"></i>ผ่าน</span><span><i style="background:${RC.warn}"></i>เลี่ยงไม่ได้</span><span><i style="background:${RC.bad}"></i>ไม่ผ่าน</span><span><i style="background:${RC.na}"></i>ตรวจไม่ได้</span></div>` : '<p class="muted">ยังไม่มีผลตรวจ</p>'}</div>
+      <div class="cd-card" style="--d:.1s"><h4>เกณฑ์กรรมการ</h4>${nr ? '<p class="muted" style="margin:0">ตรวจให้หลังจัดตาราง</p>' : ru ? cdRing([{ v: rPct(ru.ok), c: RC.ok }, { v: rPct(ru.unavoidable), c: RC.warn }, { v: rPct(ru.violated), c: RC.bad }, { v: rPct(ru.na), c: RC.na }], ru.ok, ` / ${rTot}`, `ผ่าน ${ru.ok} จาก ${rTot} ข้อ`, `ผ่าน ${ru.ok} · ไม่ผ่าน ${ru.violated}${ru.unavoidable ? ` · เลี่ยงไม่ได้ตามข้อมูล ${ru.unavoidable}` : ""} · ตรวจไม่ได้ ${ru.na}`)
+        + `<div class="cd-legend"><span><i style="background:${RC.ok}"></i>ผ่าน</span>${ru.unavoidable ? `<span><i style="background:${RC.warn}"></i>เลี่ยงไม่ได้</span>` : ""}<span><i style="background:${RC.bad}"></i>ไม่ผ่าน</span><span><i style="background:${RC.na}"></i>ตรวจไม่ได้</span></div>` : '<p class="muted">ยังไม่มีผลตรวจ</p>'}</div>
       <div class="cd-card" style="--d:.2s"><h4>ในหนึ่งสัปดาห์</h4><div class="cd-stats">
         <div class="cd-stat"><b data-count="${d.groups}">0</b><span>กลุ่มเรียน</span></div><div class="cd-stat"><b data-count="${d.teachers_n}">0</b><span>ครู</span></div>
         <div class="cd-stat"><b data-count="${d.rooms}">0</b><span>ห้อง</span></div><div class="cd-stat"><b data-count="${nr ? d.demand : d.placed}">0</b><span>${nr ? "คาบที่ต้องวาง" : "คาบที่วางแล้ว"}</span></div></div></div>
@@ -2167,11 +2267,44 @@ async function paintCollegeDash(sec = $("#cdash"), box = $("#cdbody")) {   // th
 
 
 /* ---------- output.csv: one click to download, one to read it on screen ---------- */
-function paintOutBar(official, m) {
-  const bar = $("#outbar"); if (!bar) return;
-  bar.hidden = !official;
-  if (official) $("#outtext").textContent = `ไฟล์ส่งงาน output.csv พร้อมแล้ว · ${(m.output_rows ?? m.placed_periods).toLocaleString()} แถว (หนึ่งแถวต่อกลุ่มต่อคาบ · วิชาที่คู่กลุ่มเรียนรวมกันส่งแถวเดียว)` + (m.placed_periods < m.demand_periods ? ` · ยังไม่ครบ ขาด ${m.demand_periods - m.placed_periods} คาบ` : "");
+/* One answer to "can this go to the judges?": a verdict, the reasons when it cannot, and the file. Official-format data is judged by the
+   judges' own rows (rubric), other data by clashes and missing periods only. */
+function readyVerdict(rep) {
+  const v = rep.verification, m = rep.metrics, rb = rep.rubric || {}, items = rb.items || [];
+  const judge = items.length && items[0].src === "validator";
+  const why = [];
+  if (v.conflicts) why.push(`ตารางมีคาบชนกัน ${v.conflicts} จุด`);
+  const miss = Math.max(0, m.demand_periods - m.placed_periods);
+  if (miss) why.push(`ยังวางไม่ครบ ขาด ${miss.toLocaleString()} คาบ`);
+  if (judge) items.filter((i) => i.status === "violate").forEach((i) => why.push(`ไม่ผ่าน ${i.text}`));
+  const na = judge ? items.filter((i) => i.status === "na").length : 0, pass = judge ? items.filter((i) => i.status === "ok").length : 0;
+  return { ok: !why.length, why, judge, na, pass, total: items.length };
 }
+function paintReady(rep, official) {
+  const box = $("#ready"); if (!box) return;
+  const r = readyVerdict(rep), m = rep.metrics;
+  box.hidden = false; box.dataset.state = r.ok ? "ok" : "bad";
+  $("#ready_mark").textContent = r.ok ? "✓" : "!";
+  $("#ready_title").textContent = r.ok ? (official ? "พร้อมส่งกรรมการ" : "ตารางพร้อมใช้") : (official ? "ยังไม่ควรส่งกรรมการ" : "ตารางยังมีปัญหา");
+  const rows = (m.output_rows ?? m.placed_periods).toLocaleString();
+  $("#ready_sum").textContent = r.ok
+    ? (r.judge ? `ผ่าน ${r.pass} ข้อ${r.na ? ` · ตรวจไม่ได้ ${r.na} ข้อ (ข้อมูลไม่มี)` : ""}` : `ไม่พบคาบชน วางครบ ${m.demand_periods.toLocaleString()} คาบ`) + (official ? ` · ${rows} แถว` : "")
+    : `พบ ${r.why.length} ปัญหา`;
+  $("#ready_why").innerHTML = r.why.slice(0, 3).map((w) => `<li>${esc(w)}</li>`).join("") + (r.why.length > 3 ? `<li class="muted">และอีก ${r.why.length - 3} ข้อ</li>` : "");
+  $("#outdl").hidden = !official; $("#outview").hidden = !official;
+  $("#outdl").dataset.ready = r.ok ? "1" : "0"; $("#outdl").textContent = r.ok ? "ดาวน์โหลด output.csv" : "ดาวน์โหลด output.csv (ยังไม่ผ่าน)";
+  $("#ready_detail").hidden = !r.judge && r.ok;
+  $("#ready_detail").onclick = () => { goTab("report"); const p = $("#rubricpanel"); if (p) p.scrollIntoView({ behavior: "smooth", block: "start" }); };
+}
+var specAsked = false;
+$("#outdl").addEventListener("click", (e) => {
+  if (e.currentTarget.dataset.ready === "0" && !confirm("ตารางนี้ยังมีข้อที่ไม่ผ่าน ถ้าส่งกรรมการอาจโดนตัดคะแนน ต้องการดาวน์โหลดต่อใช่หรือไม่?")) { e.preventDefault(); return; }
+  const own = (window._condList || []).filter((c) => c.action !== "groups_joint_common");   // the two default joint-class rules do not count as the round's own rules
+  if (!own.length && !specAsked) {
+    if (!confirm("ยังไม่ได้ใส่ข้อกำหนดพิเศษของรอบนี้ (ที่กรรมการแจกในวันแข่ง) ถ้ามีแล้ว กดยกเลิกแล้วไปที่เมนู เงื่อนไข เพื่อใส่ก่อนส่ง ถ้าไม่มี กดตกลงเพื่อดาวน์โหลดต่อ")) { e.preventDefault(); return; }
+    specAsked = true;
+  }
+});
 $("#oc_close").addEventListener("click", () => $("#ocdlg").close());
 $("#outview").addEventListener("click", async () => {
   const body = $("#oc_body"); body.innerHTML = '<p class="muted">กำลังอ่านไฟล์…</p>'; $("#ocdlg").showModal();

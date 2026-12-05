@@ -521,10 +521,15 @@
         </div>
 
         <div id="sec-grid">
-          <div class="outbar" id="outbar" hidden>
-          <span id="outtext"></span>
-          <span class="outbtns"><a class="btn sm primary" href="/api/export/official" download="output.csv">ดาวน์โหลด output.csv</a><button type="button" class="btn sm" id="outview">ดูตัวอย่าง</button></span>
-        </div>
+          <div class="ready" id="ready" role="status" aria-live="polite" hidden>
+            <div class="ready-head"><span class="ready-mark" id="ready_mark" aria-hidden="true"></span><b id="ready_title"></b><span id="ready_sum" class="ready-sum"></span></div>
+            <ul class="ready-why" id="ready_why"></ul>
+            <span class="ready-btns" id="ready_btns">
+              <a class="btn sm primary" id="outdl" href="/api/export/official" download="output.csv">ดาวน์โหลด output.csv</a>
+              <button type="button" class="btn sm" id="outview">ดูตัวอย่างไฟล์</button>
+              <button type="button" class="btn sm out" id="ready_detail">ดูผลตรวจทั้งหมด</button>
+            </span>
+          </div>
 
           <div class="toolbar">
             <div class="seg" id="vm" role="group" aria-label="มุมมอง">
@@ -543,7 +548,7 @@
               <button type="button" class="btn sm out" id="wknext" aria-label="สัปดาห์ถัดไป">›</button>
               <button type="button" class="btn sm out" id="wkthis">สัปดาห์นี้</button>
             </span>
-            <label class="chk"><input type="checkbox" id="allperiods"> แสดงคาบถึง 20:00</label>
+            <label class="chk"><input type="checkbox" id="allperiods"> แสดงถึง 20:00</label>
             <span class="spacer"></span>
             <details class="menu" id="exportmenu">
               <summary class="btn primary">ส่งออกและพิมพ์</summary>
@@ -560,7 +565,6 @@
               </div>
             </details>
           </div>
-          <section class="panel dash" id="dashbox" hidden><div class="dashhead"><h3 id="dash_h">ภาพรวม</h3><button class="btn sm out" id="dash_toggle" type="button" aria-expanded="false" aria-controls="dash">แสดง</button></div><div id="dash" hidden></div></section>
           <div class="board" id="board">
             <div class="wkbanner" id="wkbanner" role="status"></div>
             <div class="board-head" id="gridhead"></div>
@@ -581,6 +585,7 @@
             </div>
             <div id="wk_list"></div>
           </section>
+          <section class="panel dash" id="dashbox" hidden><div class="dashhead"><h3 id="dash_h">ภาพรวม</h3><button class="btn sm out" id="dash_toggle" type="button" aria-expanded="false" aria-controls="dash">แสดง</button></div><div id="dash" hidden></div></section>
         </div>
 
         <div id="sec-report" hidden>
@@ -613,6 +618,19 @@
         <div id="sec-settings" hidden class="admin-only" data-sview="cond">
           <div class="msg onlypre-block" id="blockwarn" hidden></div>
           <button class="btn linkish onlypre" type="button" id="prep_back4">◀ ย้อนกลับไปดูการรวมไฟล์</button>
+          <section class="panel step p-cond" id="specpanel">
+            <h3>ข้อกำหนดพิเศษวันแข่ง <span class="opt">เลือกจากรายการ ไม่ต้องพิมพ์</span></h3>
+            <p class="lead">กรรมการจะแจกข้อกำหนดเพิ่มในวันแข่ง (เช่น ครูห้ามสอนช่วงบ่ายวันศุกร์ ห้องที่ห้ามใช้) เลือกชนิดข้อกำหนด เลือกครู ห้อง หรือวัน แล้วกด เพิ่ม ทำได้หลายข้อก่อนสั่งจัดตารางใหม่ครั้งเดียว</p>
+            <div class="spec-form" id="spec_form">
+              <label>ข้อกำหนด
+                <select id="sp_kind" aria-label="ชนิดข้อกำหนด"></select></label>
+              <div id="sp_fields" class="spec-fields"></div>
+              <div class="row"><button class="btn primary" id="sp_add" type="button">เพิ่มข้อกำหนดนี้</button><span class="muted" id="sp_msg" role="status" aria-live="polite"></span></div>
+            </div>
+            <ol class="spec-list" id="sp_list" aria-label="ข้อกำหนดที่เลือกไว้"></ol>
+            <div class="row" id="sp_apply_row" hidden><button class="btn primary lg" id="sp_apply" type="button">ใช้ข้อกำหนดเหล่านี้ แล้วจัดตารางใหม่</button><button class="btn linkish" id="sp_clear" type="button">ล้างรายการ</button></div>
+          </section>
+
           <section class="panel step p-cond">
             <h3><span id="step1title">บอกสิ่งที่อยากเปลี่ยน</span> <span class="pill" id="llmmode">rule-based</span></h3>
             <p class="lead">พิมพ์เป็นภาษาไทย แล้วระบบจะสรุปให้ตรวจก่อนใช้ เช่น “ครูสมชายไม่ว่างวันศุกร์”</p>
@@ -854,7 +872,7 @@
           <li><b>ช่องวิชา</b> แสดง 4 บรรทัด: รหัสวิชา, ชื่อวิชา, ครู (หรือกลุ่ม), ห้อง วิชาที่เรียนติดกันหลายคาบจะรวมเป็นช่องยาว</li>
           <li><b>พัก</b> คือคาบที่จัดวิชาลงไม่ได้ · ช่องลายเฉียงในมุมมองครู คือเวลาที่ครูไม่ว่าง</li>
           <li><b>แถบตัวเลขด้านบน</b> conflict (ต้องเป็น 0), จำนวนคาบที่วางได้, อัตราใช้ห้อง, คาบว่างของกลุ่ม, ภาระครู, เวลาคำนวณ</li>
-          <li><b>ผลตรวจสอบ</b> ตัวตรวจอิสระที่ไม่ใช้โค้ดร่วมกับตัวจัดตาราง เช็กครู/กลุ่ม/ห้องไม่ซ้อน ห้องจุพอและตรงประเภท เวลาไม่ว่าง เพดานสอน และวางครบทุกคาบ</li>
+          <li><b>ผลตรวจสอบ</b> ตัวตรวจที่แยกจากตัวจัดตาราง ไม่ใช้โค้ดชุดเดียวกัน เช็กครู/กลุ่ม/ห้องไม่ซ้อน ห้องจุพอและตรงประเภท เวลาไม่ว่าง เพดานสอน และวางครบทุกคาบ</li>
           <li><b>วางไม่ได้</b> ถ้ามีบล็อกที่ลงไม่ได้ จะแสดงรายการพร้อมสาเหตุ เช่น ห้องแน่น ครูเต็ม</li>
           <li><b>คลิกที่คาบ</b> เปิดป๊อปอัป รายละเอียดรายวิชา: รหัส ชื่อวิชา เวลา ครู ห้อง กลุ่ม</li>
           <li><b>ภาพรวม</b> แผงเหนือตาราง (ซ่อนไว้ กด แสดง) สรุปคาบต่อสัปดาห์ วันที่สอน/เรียน ห้อง วิชา คาบว่าง แผนภูมิคาบต่อวัน และคาบของวันนี้ ของครูหรือกลุ่มที่เปิดอยู่</li>
@@ -892,7 +910,7 @@
         <ol>
           <li><b>อ่านและซ่อมข้อมูล</b> จับคู่หัวคอลัมน์ รู้จักชนิดชีตจากเนื้อหา เติมค่าที่ขาด จดทุกการแก้ไว้</li>
           <li><b>เลือกครู</b> (ถ้าข้อมูลให้เลือก) ด้วย CP-SAT: ครูหนึ่งคนต่อวิชา ไม่เกินเพดานรายสัปดาห์และจำนวนบล็อกที่เวลาว่างรองรับ และกระจายภาระให้ใกล้เคียงกัน</li>
-          <li><b>Agent loop</b> วางแผน (วิเคราะห์คอขวด, greedy เป็นจุดตั้งต้น) → ลงมือ (CP-SAT) → ตรวจ (ตัวตรวจอิสระ) ถ้ายังวางไม่ครบจะลองอีกรอบ ทุกขั้นแสดงในรายการสถานะ</li>
+          <li><b>Agent loop</b> วางแผน (วิเคราะห์คอขวด, greedy เป็นจุดตั้งต้น) → ลงมือ (CP-SAT) → ตรวจ (ตัวตรวจแยก) ถ้ายังวางไม่ครบจะลองอีกรอบ ทุกขั้นแสดงในรายการสถานะ</li>
           <li><b>CP-SAT สองเฟส</b> เฟส A วางให้ครบก่อน เฟส B ลดคาบว่าง/คาบดึกโดยไม่ทำให้จำนวนที่วางได้ลดลง ข้อมูลใหญ่มากจะแบ่งชุดตามกลุ่มเรียน</li>
           <li><b>ตัวจัดแบบตัดคาบเอง</b> ถ้าแบบแรกยังวางไม่ครบ หรือห้องแน่น ระบบใช้ตัวจัดที่ตัดสินใจเองว่าแต่ละวันเรียนกี่คาบ (เช่น 6+6, 4+4+4) และเลือกครูไปพร้อมกับเวลา แล้วค้นต่อจากผลที่ได้จนครบหรือหมดเวลา</li>
           <li><b>เงื่อนไขบังคับ</b> ครู/กลุ่ม/ห้องไม่ซ้อน, ห้องจุพอและตรงประเภท, เวลาไม่ว่างของครูและห้อง, เพดานสอนต่อวันและต่อสัปดาห์, ไม่จัดในคาบพัก · <b>เงื่อนไขเสริม</b> คาบว่าง, กระจายวิชา, คาบดึก</li>
@@ -905,7 +923,7 @@
           <tr><td><b>CSP / CP-SAT</b> (เทคนิคหลัก)</td><td>จัดตารางภายใต้เงื่อนไขบังคับ แล้วลดคาบว่าง คาบดึก วิชาซ้ำวันเดียวกัน</td><td>เงื่อนไขบังคับเป็นกฎ "ผิดไม่ได้" ตัวแก้ปัญหาแบบนี้วางให้ถูกกฎทุกข้อ และบอกได้ว่าวางไม่ได้เพราะอะไร ผลวัด (ด้านล่าง): คะแนนโทษต่ำกว่า Greedy ราว 50-70% โดยไม่มีคาบชนเลย</td></tr>
           <tr><td><b>Heuristic (Greedy)</b></td><td>จุดตั้งต้นและเส้นฐานเปรียบเทียบ</td><td>เร็วมาก (ไม่ถึงวินาที) แต่ไม่คิดเรื่องคุณภาพ ใช้พิสูจน์ว่า CP-SAT ดีกว่าจริง</td></tr>
           <tr><td><b>Genetic Algorithm</b></td><td>เส้นฐานเปรียบเทียบอีกแบบ</td><td>ลองแล้วบนข้อมูลกลางลดโทษได้เล็กน้อย (1940 → 1805) บนข้อมูลใหญ่ไม่ดีขึ้นเลย (5782 เท่าเดิม) ในเวลา 15 วินาที จึงไม่ใช้เป็นตัวหลัก</td></tr>
-          <tr><td><b>Agentic AI</b></td><td>วางแผน → ลงมือ → ตรวจ วนซ้ำ</td><td>วิเคราะห์คอขวดก่อน (ครู/ห้องแน่นแค่ไหน) จัดด้วย CP-SAT แล้วตรวจด้วยตัวตรวจอิสระ ถ้ายังวางไม่ครบจะลองรอบสองด้วยเวลาเพิ่ม และบอกสาเหตุของบล็อกที่วางไม่ได้</td></tr>
+          <tr><td><b>Agentic AI</b></td><td>วางแผน → ลงมือ → ตรวจ วนซ้ำ</td><td>วิเคราะห์คอขวดก่อน (ครู/ห้องแน่นแค่ไหน) จัดด้วย CP-SAT แล้วตรวจด้วยตัวตรวจแยก ถ้ายังวางไม่ครบจะลองรอบสองด้วยเวลาเพิ่ม และบอกสาเหตุของบล็อกที่วางไม่ได้</td></tr>
           <tr><td><b>LLM</b></td><td>แปลงข้อความภาษาไทยเป็นเงื่อนไข ถามกลับเมื่อไม่ชัด อธิบายผล</td><td>LLM เสนอ โค้ดตรวจสอบ ผู้ใช้เป็นผู้ยืนยัน จึงไม่ปล่อยให้ LLM กำหนดตารางเอง ถ้า LLM ใช้ไม่ได้ ตัวแปลงแบบกฎภาษาไทยทำงานแทน (ซ้อม 30 เงื่อนไข แปลงได้ครบ)</td></tr>
           <tr><td><b>ซ่อมเฉพาะจุด</b></td><td>จัดใหม่เมื่อเงื่อนไขเปลี่ยน</td><td>คงตำแหน่งบล็อกที่ไม่เกี่ยวข้อง ย้ายเฉพาะที่จำเป็น ซ้อม 30 เงื่อนไขบนข้อมูลกลาง (272 บล็อก) ย้ายบล็อกมัธยฐาน 7 สูงสุด 79 จาก 272 (จัดใหม่หมดจะย้ายเกือบทั้งหมด) 6 เงื่อนไขทำให้จัดไม่ครบ และทั้ง 6 ข้อพิสูจน์ได้ว่าเป็นไปไม่ได้ (ครูมีคาบหรือบล็อกเกินเวลาที่สอนได้) ผลที่ได้จึงดีที่สุดเท่าที่เป็นไปได้</td></tr>
           <tr><td>Machine Learning</td><td>ไม่ได้ใช้</td><td>ไม่มีข้อมูลตัวอย่างตารางที่ถูกต้องมาให้เรียนรู้ และกฎเป็นข้อบังคับชัดเจน การแก้แบบเงื่อนไขตรงกว่าและพิสูจน์ได้</td></tr>

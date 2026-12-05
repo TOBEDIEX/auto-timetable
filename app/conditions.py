@@ -507,10 +507,10 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         if kind_of and not any((c.theory or 0, c.practice or 0) == kind_of for c in prob.courses.values()):
             return None, f"ไม่มีวิชาที่ทฤษฎี {kind_of[0]} ปฏิบัติ {kind_of[1]} ชั่วโมงในข้อมูล"
         label = "ทุกกลุ่มเรียน"
-        what = f"วิชาปฏิบัติ {kind_of[0]}-{kind_of[1]}" if kind_of else "วิชาปฏิบัติ"
+        what = f"วิชาปฏิบัติ (ท-ป {kind_of[0]}-{kind_of[1]})" if kind_of else "วิชาปฏิบัติ"
         return {"action": kind, "days": [DAY_NAMES[d] for d in days], "day_idx": days, "limit": n, "practice_kind": list(kind_of) if kind_of else None,
                 "key": f"{kind}:{','.join(map(str, days))}",
-                "text": f"{label} มี{what}ได้ไม่เกิน {n} วิชาต่อวัน เฉพาะวัน" + " ".join(DAY_NAMES[d].replace("วัน", "") for d in days)}, ""
+                "text": f"{label} มี{what} ได้ไม่เกิน {n} วิชาต่อวัน เฉพาะวัน" + " ".join(DAY_NAMES[d].replace("วัน", "") for d in days)}, ""
     if kind == "teacher_every_day":
         ts, label, err = select_teachers(prob, a.get("who") or {k: a[k] for k in ("teacher", "teachers", "role", "dept", "all") if k in a})
         if err:
