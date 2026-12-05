@@ -39,6 +39,19 @@ def test_proved_shortage_names_the_teacher_the_numbers_and_the_subject_to_hand_o
     assert {"T2", "T3"} <= set(g) and g["T2"]["after"] == g["T2"]["before"] + 3 and g["T2"]["fits"]
 
 
+def test_the_default_recommendation_is_never_a_teacher_outside_teach_csv():
+    prob, _ = _capped()
+    run = run_agent(prob, "cpsat", 1, 6)
+    d = shortfall.options_report(prob, run.placements)
+    first = d["options"]["T1"][0]
+    assert first["no_eligible"] and any(x["fits"] for x in first["grantable"])   # a grant IS possible, and listed as an explicit choice
+    assert d["recommended"] is None                                              # but it is not the one-click default
+    d["options"]["T1"][0]["eligible"] = [{**first["grantable"][0], "rights": True}]   # once somebody inside teach.csv has the time, that one is recommended
+    d["options"]["T1"][0]["no_eligible"] = False
+    rec = shortfall.recommended(d)
+    assert rec and rec["grant"] is False and rec["teacher"] == first["grantable"][0]["teacher_id"]
+
+
 def test_what_is_not_proved_is_said_so():
     prob, _ = loader.auto_load(_files())
     run = run_agent(prob, "cpsat", 1, 6)
