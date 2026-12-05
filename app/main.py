@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import admin as adm, archives, assistant, conditions as conditions_mod, editing, filecheck, loader, merge, official, sample, security, views
-from . import college_logos, explain, fontsel, manage, report_pdf, report_xlsx, rubric, severity, shortfall as sf, sources, store, users
+from . import weeks, college_logos, explain, fontsel, manage, report_pdf, report_xlsx, rubric, severity, shortfall as sf, sources, store, users
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import Placement, Problem
@@ -64,6 +64,8 @@ class State:
         self.current: Optional[str] = None
         self.jobs: dict[str, dict] = {}
         self.undo: list = []
+        self.week_items: list[dict] = []   # changes for single calendar weeks (see weeks.py), valid for the run in week_run only
+        self.week_run: Optional[str] = None
         self.fix_log: dict = {"total": 0, "groups": []}
         self.stats = {"runs": 0, "errors": 0, "seconds": []}  # session counters shown in the test summary
         self.file_report: list = []  # step 2: what each uploaded file is
@@ -113,7 +115,8 @@ def _problem_from_dict(doc: dict) -> Problem:
 
 def _doc_of(ws: State) -> dict:
     doc = {"problem": ws.problem.to_dict() if ws.problem else None, "weights": ws.weights, "conditions": ws.conditions,
-           "file_report": ws.file_report, "findings": ws.findings, "report_meta": ws.report_meta, "run": None}
+           "file_report": ws.file_report, "findings": ws.findings, "report_meta": ws.report_meta, "run": None,
+           "week_changes": {"run_id": ws.week_run, "items": ws.week_items}}
     r = ws.current_run()
     if r:
         doc["run"] = {"id": r.id, "method": r.method, "seed": r.seed, "params": r.params, "trace": r.trace,
@@ -155,6 +158,8 @@ def _restore(ws: State, doc: dict) -> None:
     ws.file_report = list(doc.get("file_report") or [])
     ws.findings = list(doc.get("findings") or [])
     ws.report_meta = dict(doc.get("report_meta") or {})
+    wk = doc.get("week_changes") or {}
+    ws.week_run, ws.week_items = wk.get("run_id"), list(wk.get("items") or [])
     r = doc.get("run")
     if r and ws.problem:
         pls = [Placement(**p) for p in r["placements"]]
@@ -1590,6 +1595,104 @@ async def timetable(view: str = "group", id: str = "", _: dict = Depends(user)):
     if id not in {e["id"] for e in ents}:
         raise HTTPException(404, "ไม่พบรายการนี้")
     return views.grid(S.problem, r.placements, view, id)
+
+
+# ---------------------------------------------------------------- changes for one calendar week (the base timetable is never touched)
+def _week_items_now(r) -> tuple[list, int]:
+    """(the changes that describe the timetable on show, how many older ones belong to a timetable that has since been replaced)."""
+    if S.week_run != r.id:
+        return [], len(S.week_items)
+    return list(S.week_items), 0
+
+
+@app.get("/api/weeks")
+async def weeks_list(_: dict = Depends(user)):
+    r = _need_run()
+    items, stale = _week_items_now(r)
+    return {"weeks": weeks.week_summary(S.problem, items), "stale": stale}
+
+
+@app.get("/api/week/timetable")
+async def week_timetable(week: str, view: str = "group", id: str = "", _: dict = Depends(user)):
+    r = _need_run()
+    if view not in views.VIEWS:
+        raise HTTPException(400, "view ไม่ถูกต้อง")
+    try:
+        mon = weeks.monday_of(week)
+    except weeks.WeekError as e:
+        raise HTTPException(422, str(e))
+    ents = views.entities(S.problem, view)
+    if not id and ents:
+        id = ents[0]["id"]
+    if id not in {e["id"] for e in ents}:
+        raise HTTPException(404, "ไม่พบรายการนี้")
+    items, stale = _week_items_now(r)
+    mine = [x for x in items if x["week"] == mon]
+    eff, rep = weeks.effective(S.problem, r.placements, mine)
+    ok = {x["id"]: x for x in rep}
+    out = views.grid(S.problem, eff, view, id)
+    base_cells = views.grid(S.problem, r.placements, view, id)["cells"]
+    for d, row in enumerate(out["cells"]):   # mark the blocks that are not where the base has them
+        for q, cell in enumerate(row):
+            if cell and not (base_cells[d][q] and base_cells[d][q]["course_id"] == cell["course_id"] and base_cells[d][q]["index"] == cell["index"]):
+                cell["changed"] = True
+    gone = []
+    for d, row in enumerate(base_cells):   # a block of the base that this week does not have in that place any more
+        for q, cell in enumerate(row):
+            if cell and not (out["cells"][d][q] and out["cells"][d][q]["course_id"] == cell["course_id"] and out["cells"][d][q]["index"] == cell["index"]):
+                gone.append({"day": d, "start": q, "subject": cell["subject"], "length": cell["length"]})
+    out.update({"week": mon, "label": weeks.week_label(mon), "stale": stale, "removed": gone,
+                "changes": [{**x, "text": weeks.describe(S.problem, x), "applied": ok[x["id"]]["ok"], "errors": ok[x["id"]]["errors"]} for x in mine]})
+    return out
+
+
+@app.get("/api/week/options")
+async def week_options(week: str, course_id: str, index: int, _: dict = Depends(admin)):
+    r = _need_run()
+    try:
+        mon = weeks.monday_of(week)
+    except weeks.WeekError as e:
+        raise HTTPException(422, str(e))
+    items, _stale = _week_items_now(r)
+    eff, _rep = weeks.effective(S.problem, r.placements, [x for x in items if x["week"] == mon])
+    pl = editing.find_unit(eff, course_id, index)
+    if pl is None:
+        raise HTTPException(404, "ไม่พบบล็อกนี้ในสัปดาห์นี้")
+    return {"slots": editing.options_for(S.problem, eff, pl), "length": pl.length}
+
+
+@app.post("/api/week/change")
+async def week_change(request: Request, _: dict = Depends(admin)):
+    """Move / swap / cancel a block for ONE week. It must fit the same hard rules as a manual edit; if it does not, nothing is stored."""
+    _refuse_if_stopped("แก้ตารางรายสัปดาห์")
+    body = await _json(request)
+    with S.lock:
+        r = _need_run()
+        items, _stale = _week_items_now(r)
+        try:
+            item = weeks.clean_item(S.problem, body)
+            weeks.add_change(S.problem, r.placements, items, item)
+        except weeks.WeekError as e:
+            return JSONResponse({"ok": False, "errors": str(e).split("; ")}, status_code=200)
+        if S.week_run != r.id:
+            S.week_items, S.week_run = [], r.id   # the old ones described a timetable that is gone
+        S.week_items.append(item)
+        S.week_items[:] = S.week_items[-2000:]
+    save_state()
+    return {"ok": True, "id": item["id"], "text": weeks.describe(S.problem, item), "week": item["week"]}
+
+
+@app.delete("/api/week/change/{change_id}")
+async def week_change_delete(change_id: str, _: dict = Depends(admin)):
+    _refuse_if_stopped("แก้ตารางรายสัปดาห์")
+    with S.lock:
+        _need_run()
+        before = len(S.week_items)
+        S.week_items[:] = [x for x in S.week_items if x["id"] != change_id]
+        if len(S.week_items) == before:
+            raise HTTPException(404, "ไม่พบรายการนี้")
+    save_state()
+    return {"ok": True}
 
 
 @app.get("/api/dashboard")

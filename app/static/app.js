@@ -682,8 +682,8 @@ $("#cd_close").addEventListener("click", () => $("#cdlg").close());
 $("#cdlg").addEventListener("click", (e) => { if (e.target === $("#cdlg")) $("#cdlg").close(); });
 function wireClassInfo(target) {
   if (target._info) return; target._info = true;
-  target.addEventListener("click", (e) => { const td = e.target.closest("td.cls"); if (td && target._g) showClassInfo(target._g, td); });
-  target.addEventListener("keydown", (e) => { if (e.key !== "Enter" && e.key !== " ") return; const td = e.target.closest("td.cls"); if (td && target._g) { e.preventDefault(); showClassInfo(target._g, td); } });
+  target.addEventListener("click", (e) => { if (weekEditing(target)) { weekClick(e); return; } const td = e.target.closest("td.cls"); if (td && target._g) showClassInfo(target._g, td); });
+  target.addEventListener("keydown", (e) => { if (e.key !== "Enter" && e.key !== " ") return; if (weekEditing(target)) { e.preventDefault(); weekClick(e); return; } const td = e.target.closest("td.cls"); if (td && target._g) { e.preventDefault(); showClassInfo(target._g, td); } });
 }
 function renderGrid(g, target, vw, editable = false) {
   target._g = g; wireClassInfo(target);
@@ -707,7 +707,7 @@ function renderGrid(g, target, vw, editable = false) {
       const c = g.cells[d][p];
       if (brk.has(p)) { h += `<td class="brk">พัก</td>`; p++; continue; }
       if (c) {
-        h += `<td class="cls ${hueOf(c.subject)}" colspan="${c.length}" title="${esc([c.code, c.subject, c.teacher, c.group, c.room].filter(Boolean).join(" · "))}" tabindex="0" role="button" data-course="${esc(c.course_id)}" data-index="${c.index}" data-d="${d}" data-p="${p}"${editable ? ' draggable="true"' : ""}>${cellBlock(c, vw)}</td>`;
+        h += `<td class="cls ${hueOf(c.subject)}${c.changed ? " wkchg" : ""}" colspan="${c.length}" title="${esc([c.code, c.subject, c.teacher, c.group, c.room].filter(Boolean).join(" · "))}" tabindex="0" role="button" data-course="${esc(c.course_id)}" data-index="${c.index}" data-d="${d}" data-p="${p}"${editable ? ' draggable="true"' : ""}>${cellBlock(c, vw)}</td>`;
         p += c.length;
       } else { const u = una.has(d + "," + p); h += `<td class="${u ? "na" : ""}" data-d="${d}" data-p="${p}">${u ? "ไม่ว่าง" : ""}</td>`; p++; }
     }
@@ -834,10 +834,69 @@ async function loadEntities() {
   $("#ent").innerHTML = list.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("");
   entId = list.length ? (list.find((e) => e.id === entId) ? entId : list[0].id) : ""; $("#ent").value = entId;
 }
+/* ---------- one calendar week of its own (the main timetable is never changed) ---------- */
+let wkDate = "", wkSel = null, wkMode = "", wkLast = null;
+const weekEditing = (target) => target.id === "grid" && !!wkDate && me && me.role === "admin";
+function wkMsg(t, k) { const m = $("#wk_msg"); m.textContent = t || ""; m.className = k || ""; }
+function wkReset() {
+  wkSel = null; wkMode = ""; $$("#grid .pick,#grid .ok-slot").forEach((c) => c.classList.remove("pick", "ok-slot"));
+  ["#wk_move", "#wk_swap", "#wk_cancel"].forEach((b) => { $(b).disabled = true; });
+  $("#wk_sel").textContent = "กดที่คาบในตารางด้านบนเพื่อเลือก แล้วเลือกว่าจะย้าย สลับ หรือยกเลิกเฉพาะสัปดาห์นี้";
+}
+function weekPanel(g) {
+  const on = !!wkDate; $("#wkpanel").hidden = !on; $("#wkclear").hidden = !on; wkLast = g;
+  if (!on) { wkReset(); return; }
+  wkReset();
+  $("#wk_h").textContent = `ตารางสัปดาห์ ${g.label}`;
+  $("#wk_info").textContent = (g.stale ? `มีการแก้ ${g.stale} รายการที่ทำไว้กับตารางชุดก่อน ไม่ได้ใช้กับตารางชุดนี้ · ` : "")
+    + "การแก้นี้มีผลเฉพาะสัปดาห์นี้ ตารางหลักไม่เปลี่ยน ส่งออก PDF / Excel / output.csv ยังเป็นตารางหลัก ถ้าจะเอาตารางสัปดาห์นี้ให้ใช้ปุ่ม พิมพ์หน้านี้ (ช่องที่ขอบสีส้มคือคาบที่ไม่ได้อยู่ที่เดิม)";
+  const rem = g.removed && g.removed.length ? `<p class="muted">ช่องที่ว่างลงเพราะย้ายหรือยกเลิก: ${g.removed.map((x) => esc(`${g.days[x.day]} คาบ ${x.start + 1} ${x.subject}`)).join(" · ")}</p>` : "";
+  $("#wk_list").innerHTML = rem + (g.changes.length ? g.changes.map((c) => `<div class="wkitem${c.applied ? "" : " bad"}"><b>${esc(c.text)}</b>${c.note ? `<span class="muted">· ${esc(c.note)}</span>` : ""}${c.applied ? "" : `<span>ใช้ไม่ได้แล้ว (ไม่ถูกนำไปใช้): ${esc(c.errors.join(" / "))}</span>`}<button class="btn sm out admin-only" type="button" data-wkdel="${esc(c.id)}">ลบการแก้นี้</button></div>`).join("") : '<p class="muted">สัปดาห์นี้ยังไม่มีการแก้</p>');
+  $$("#wk_list [data-wkdel]").forEach((b) => b.addEventListener("click", async () => {
+    try { await api("/api/week/change/" + encodeURIComponent(b.dataset.wkdel), { method: "DELETE" }); await loadGrid(); } catch (e) { toast(e.message, 6000); }
+  }));
+}
+async function weekSend(body) {
+  try {
+    const r = await api("/api/week/change", { json: { week: wkDate, note: $("#wk_note").value, ...body } });
+    if (!r.ok) { wkMsg(r.errors.join(" / "), "bad"); return; }
+    $("#wk_note").value = ""; await loadGrid(); wkMsg("บันทึกแล้ว: " + r.text, "good");
+  } catch (e) { wkMsg(e.message, "bad"); }
+}
+async function weekClick(e) {
+  const td = e.target.closest("td"); if (!td) return;
+  if (td.dataset.course) {
+    if (wkMode === "swap" && wkSel) {
+      if (td.dataset.course === wkSel.course_id && +td.dataset.index === wkSel.index) { wkMsg("เลือกคาบเดียวกันไม่ได้", "bad"); return; }
+      await weekSend({ kind: "swap", course_id: wkSel.course_id, index: wkSel.index, course_id2: td.dataset.course, index2: +td.dataset.index }); return;
+    }
+    wkReset(); wkSel = { course_id: td.dataset.course, index: +td.dataset.index }; td.classList.add("pick");
+    const c = wkLast.cells[+td.dataset.d][+td.dataset.p];
+    $("#wk_sel").textContent = `เลือก: ${c.subject} · ${c.teacher} · ${c.room} (${wkLast.days[+td.dataset.d]} คาบ ${+td.dataset.p + 1})`;
+    ["#wk_move", "#wk_swap", "#wk_cancel"].forEach((b) => { $(b).disabled = false; }); wkMsg("");
+  } else if (wkMode === "move" && wkSel && td.classList.contains("ok-slot")) {
+    await weekSend({ kind: "move", ...wkSel, day: +td.dataset.d, start: +td.dataset.p });
+  }
+}
+$("#wk_move").addEventListener("click", async () => {
+  if (!wkSel) return; wkMode = "move"; $$("#grid .ok-slot").forEach((c) => c.classList.remove("ok-slot"));
+  try {
+    const r = await api(`/api/week/options?week=${wkDate}&course_id=${encodeURIComponent(wkSel.course_id)}&index=${wkSel.index}`);
+    let shown = 0;
+    r.slots.forEach(([d, s]) => { const c = $(`#grid td[data-d="${d}"][data-p="${s}"]:not([data-course])`); if (c) { c.classList.add("ok-slot"); shown++; } });
+    const hid = r.slots.length - shown;
+    wkMsg(r.slots.length ? `ย้ายไปได้ ${r.slots.length} ช่อง` + (shown ? ` (สีเขียว ${shown} ช่อง กดช่องที่ต้องการ)` : "") + (hid ? ` · อีก ${hid} ช่องอยู่ในคาบท้ายวันที่ซ่อนไว้ ติ๊ก “แสดงคาบถึง 20:00” เพื่อเห็นทั้งหมด` : "") : "คาบนี้ไม่มีช่องที่ย้ายไปได้โดยไม่ชนใคร", r.slots.length ? "" : "bad");
+  } catch (e) { wkMsg(e.message, "bad"); }
+});
+$("#wk_swap").addEventListener("click", () => { if (wkSel) { wkMode = "swap"; wkMsg("กดคาบอีกคาบที่จะสลับด้วย (ต้องยาวเท่ากัน และห้ามชนใคร)"); } });
+$("#wk_cancel").addEventListener("click", async () => { if (wkSel && confirm("ยกเลิกคาบนี้เฉพาะสัปดาห์นี้ใช่หรือไม่? (ตารางหลักไม่เปลี่ยน)")) await weekSend({ kind: "cancel", ...wkSel }); });
+$("#wkdate").addEventListener("change", () => { wkDate = $("#wkdate").value || ""; wkReset(); if (view) loadGrid().catch((e) => toast(e.message, 6000)); });
+$("#wkclear").addEventListener("click", () => { wkDate = ""; $("#wkdate").value = ""; loadGrid().catch((e) => toast(e.message, 6000)); });
 async function loadGrid() {
-  const g = await api(`/api/timetable?view=${view}&id=${encodeURIComponent(entId)}`);
+  const g = wkDate ? await api(`/api/week/timetable?week=${wkDate}&view=${view}&id=${encodeURIComponent(entId)}`) : await api(`/api/timetable?view=${view}&id=${encodeURIComponent(entId)}`);
   const name = ($("#ent").selectedOptions[0] || {}).textContent || "";
-  $("#gridhead").textContent = isMine()
+  weekPanel(g);
+  $("#gridhead").textContent = wkDate ? `ตาราง${{ group: "กลุ่มเรียน", teacher: "ครู", room: "ห้อง" }[view]} ${name} · สัปดาห์ ${g.label}` : isMine()
     ? (who.kind === "teacher" ? `ตารางของครู ${who.name}` : who.kind === "student" ? `ตารางของ ${who.name} (กลุ่ม ${name})` : `ตารางของกลุ่ม ${name}`)
     : `ตารางสอน${{ group: "กลุ่มเรียน", teacher: "ครู", room: "ห้อง" }[view]} ${name}`;
   renderGrid(g, $("#grid"), view, false);  // the system schedules by itself: no hand editing

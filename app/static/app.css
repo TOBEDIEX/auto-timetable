@@ -1062,3 +1062,10 @@ dialog#mgdlg::backdrop{background:rgba(0,0,0,.45)}
 .sfrec{border:2px solid var(--ok,#1a8a4a);border-radius:var(--r-md,12px);background:var(--paper,#fff);padding:14px 18px;margin:8px 0 12px}
 .sfrec h4{margin:8px 0 6px;font-size:18px}
 .sfrec .sfrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+
+/* a week of its own: blocks that are not where the main timetable has them */
+.tt td.wkchg .blk{outline:3px solid var(--warn,#d97706);outline-offset:-1px}
+#wkpanel .wkitem{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line,#e5e7eb)}
+#wkpanel .wkitem.bad{color:var(--bad,#b91c1c)}
+#wk_msg.bad{color:var(--bad,#b91c1c)}#wk_msg.good{color:var(--ok,#15803d)}
+.chk.wkpick input[type=date]{width:auto;min-width:150px;height:auto;padding:6px 8px;margin-left:6px}

@@ -103,3 +103,29 @@ def move(prob: Problem, placements: list[Placement], course_id: str, index: int,
     moving = {id(m) for m in _members(prob, placements, pl)}   # a joint class: all its groups go together, into the same room
     new = [Placement(p.course_id, p.index, day, start, p.length, room) if id(p) in moving else p for p in placements]
     return new, []
+
+
+def swap(prob: Problem, placements: list[Placement], course_a: str, index_a: int, course_b: str, index_b: int):
+    """Two blocks of the same length trade places (each keeps its own teacher and group; rooms are re-picked to fit). Returns (new, errors).
+    Each side is checked with the other taken out of the way, so a swap that two single moves could not do (each wants the other's slot) works.
+    A joint class is not swapped (it is several groups' block at once): move it instead."""
+    a, b = find_unit(placements, course_a, index_a), find_unit(placements, course_b, index_b)
+    if a is None or b is None:
+        return placements, ["ไม่พบบล็อกที่จะสลับในตาราง"]
+    if a is b:
+        return placements, ["เลือกบล็อกเดียวกันสองครั้ง"]
+    if prob.courses[a.course_id].joint or prob.courses[b.course_id].joint:
+        return placements, ["วิชาที่เรียนรวมกันสลับไม่ได้ ให้ย้ายทีละคาบแทน"]
+    if a.length != b.length:
+        return placements, [f"สลับไม่ได้ เพราะยาวไม่เท่ากัน ({a.length} กับ {b.length} คาบ)"]
+    without_b = [p for p in placements if p is not b]
+    room_a, errs = check_move(prob, without_b, a, b.day, b.start)
+    if errs:
+        return placements, [f"{prob.courses[a.course_id].subject}: {e}" for e in errs]
+    a2 = Placement(a.course_id, a.index, b.day, b.start, a.length, room_a)
+    after_a = [a2 if p is a else p for p in without_b]
+    room_b, errs = check_move(prob, after_a, b, a.day, a.start)
+    if errs:
+        return placements, [f"{prob.courses[b.course_id].subject}: {e}" for e in errs]
+    b2 = Placement(b.course_id, b.index, a.day, a.start, b.length, room_b)
+    return [a2 if p is a else b2 if p is b else p for p in placements], []

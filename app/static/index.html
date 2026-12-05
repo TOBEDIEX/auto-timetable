@@ -533,6 +533,8 @@
               <button data-v="room" aria-pressed="false">ห้อง</button>
             </div>
             <select id="ent" aria-label="เลือกรายการ"></select>
+            <label class="chk wkpick" title="ดูหรือแก้ตารางเฉพาะสัปดาห์ที่เลือก โดยตารางหลักไม่เปลี่ยน">สัปดาห์ <input type="date" id="wkdate" aria-label="เลือกวันในสัปดาห์ที่จะดู"></label>
+            <button type="button" class="btn sm out" id="wkclear" hidden>กลับตารางหลัก</button>
             <label class="chk"><input type="checkbox" id="allperiods"> แสดงคาบถึง 20:00</label>
             <span class="spacer"></span>
             <details class="menu" id="exportmenu">
@@ -555,6 +557,21 @@
             <div class="board-head" id="gridhead"></div>
             <div class="tablewrap" id="grid"></div>
           </div>
+          <section class="panel" id="wkpanel" hidden aria-live="polite">
+            <h3 id="wk_h">ตารางเฉพาะสัปดาห์</h3>
+            <p class="muted" id="wk_info"></p>
+            <div class="admin-only" id="wk_tools">
+              <p id="wk_sel" class="lead">กดที่คาบในตารางด้านบนเพื่อเลือก แล้วเลือกว่าจะย้าย สลับ หรือยกเลิกเฉพาะสัปดาห์นี้</p>
+              <div class="row">
+                <button type="button" class="btn sm" id="wk_move" disabled>ย้ายไปช่องอื่น</button>
+                <button type="button" class="btn sm" id="wk_swap" disabled>สลับกับคาบอื่น</button>
+                <button type="button" class="btn sm out" id="wk_cancel" disabled>ยกเลิกคาบนี้</button>
+                <input type="text" id="wk_note" maxlength="200" placeholder="หมายเหตุ เช่น ประชุมครู (ไม่บังคับ)" aria-label="หมายเหตุ" style="flex:1;min-width:180px">
+              </div>
+              <p id="wk_msg" role="status"></p>
+            </div>
+            <div id="wk_list"></div>
+          </section>
         </div>
 
         <div id="sec-report" hidden>
