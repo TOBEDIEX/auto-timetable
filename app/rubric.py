@@ -298,6 +298,19 @@ def evaluate(prob: Problem, placements: list[Placement], verification: dict, met
     return items
 
 
+def evaluate_for(prob: Problem, placements: list[Placement], verification: dict, metrics: dict, sources=None, conditions=None) -> list[dict]:
+    """The sheet to show for this data. Official-format data is read the way the judges' own validator reads it (judge_validator: their rows,
+    on the output.csv this program would hand in); anything else keeps the older organisers' sheet above."""
+    if getattr(prob, "source_format", "") == "official" and sources:
+        from . import judge_validator, official
+        try:
+            out = official.to_output_csv(prob, placements)
+            return judge_validator.check(list(sources), out, judge_validator.specials_from_conditions(prob, conditions or []))["items"]
+        except Exception:
+            pass
+    return evaluate(prob, placements, verification, metrics)
+
+
 def summary(items: list[dict]) -> dict:
     ok = sum(1 for i in items if i["status"] == "ok")
     bad = [i for i in items if i["status"] == "violate" and not i["unavoidable"]]

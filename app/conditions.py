@@ -248,18 +248,26 @@ def pair_groups(prob: Problem, only: Optional[list] = None) -> list[list[str]]:
 
 def default_conditions(prob: Problem, conds: list) -> None:
     """Conditions every official-format data set starts with (the organisers' rules). They are ordinary conditions:
-    shown in the list, removable.
-    Today: the common (สามัญ) subjects of paired groups (1/1+1/2, 1/3+1/4 ...) are studied together -- confirmed
-    against the actual winning submission, which has 23 such shared classes and was never marked down for them.
-    groups_joint_common also supports all_subjects=true (any OTHER subject such a pair shares one determined
-    teacher for, see validate() below) but that is deliberately NOT a default here: whether it is actually needed
-    depends on whether the solve is feasible without it, which this function has no way to know in advance. Use it
-    on demand once a real shortfall shows up (see app/shortfall.py), not pre-emptively for every official import."""
-    if prob.source_format != "official" or "joint_common" in prob.defaults_off or any(c.get("action") == "groups_joint_common" for c in conds):
+    shown in the list, removable (each can be removed alone, and a removed one is not put back).
+
+    Two of them, both about groups taken in pairs (1/1+1/2, 1/3+1/4 ...):
+      * the common (สามัญ) subjects are studied together, and
+      * every OTHER subject the pair registers identically is studied together too (force: with no "only if a teacher is short" gate).
+    The second one is what the judges' own validator (aitimetablevalidatorbytarn.vercel.app) demands: it reads a pair as one group and
+    counts each subject the two groups registered identically ONCE, so two separate classes of the same subject are "hours exceeded" (Hard 6)
+    and, at the same time, a "group clash" (Hard 3). Checked against that validator: with only the first one a timetable fails Hard 1, 2, 3
+    and 6; with both, and one output.csv row per joint class, every check it can make passes."""
+    if prob.source_format != "official":
         return
-    clean, _err = validate(prob, {"action": "groups_joint_common"})
-    if clean:
-        apply_conditions(prob, [clean], conds)
+    have = [c for c in conds if c.get("action") == "groups_joint_common"]
+    if "joint_common" not in prob.defaults_off and not any(":all:" not in c.get("key", "") for c in have):
+        clean, _err = validate(prob, {"action": "groups_joint_common"})
+        if clean:
+            apply_conditions(prob, [clean], conds)
+    if "joint_other" not in prob.defaults_off and not any(":all:" in c.get("key", "") for c in have):
+        clean, _err = validate(prob, {"action": "groups_joint_common", "all_subjects": True, "force": True})
+        if clean:
+            apply_conditions(prob, [clean], conds)
 
 
 def _need_courses(prob: Problem, a: dict, single: bool = False):
@@ -511,6 +519,7 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
         # never the สามัญ ones above, so the two defaults never claim the same course and either can be removed alone.
         only_practice = bool(a.get("only_practice"))   # asked for: only the ones with practice hours and no theory
         all_subjects = bool(a.get("all_subjects"))
+        force = all_subjects and bool(a.get("force"))   # every identical registration of a pair, with no "only if the teacher is short" gate
         named = [g for g in (find_group(prob, r) for r in _refs(a, "groups", "group")) if g]
         if _refs(a, "groups", "group") and len({g.id for g in named}) < 2:
             return None, "เรียนรวมวิชาสามัญต้องระบุกลุ่มเรียนอย่างน้อย 2 กลุ่ม (เช่น สทส.1/1 และ สทส.1/2) หรือไม่ระบุเลยเพื่อจับคู่ให้ทุกกลุ่ม"
@@ -534,7 +543,7 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
                 pool = set.intersection(*[set(c.candidates) if c.candidates else {c.teacher_id} for c in cs])
                 if len({c.group_id for c in cs}) != len(cs):
                     skipped.append(f"{label} (กลุ่มหนึ่งลงทะเบียนซ้ำ)")
-                elif len({c.periods for c in cs}) > 1 or len({max(1, c.block) for c in cs}) > 1:
+                elif len({c.periods for c in cs}) > 1 or (not force and len({max(1, c.block) for c in cs}) > 1):
                     skipped.append(f"{label} (จำนวนคาบหรือความยาวช่วงเรียนไม่เท่ากัน)")
                 elif len({c.room_type for c in cs}) > 1:
                     skipped.append(f"{label} (ใช้ห้องต่างชนิดกัน)")
@@ -547,12 +556,12 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
                 # all_subjects only forces a merge where there is no other way: a determined (not auto-balanced) teacher
                 # who would otherwise be over their own weekly capacity. A subject with several eligible teachers (like
                 # ordinary department subjects) is left for the engine to split between groups the normal way.
-                elif all_subjects and not explicit and len(pool) > 1:
+                elif all_subjects and not force and not explicit and len(pool) > 1:
                     skipped.append(f"{label} (มีครูที่สอนได้ {len(pool)} คน ให้ระบบเลือกแบ่งกันสอนได้ ไม่ต้องบังคับเรียนรวม)")
                 else:
                     tid = next(iter(explicit)) if explicit else next(iter(pool))
                     made.append((key, pair, cs, tid))
-        if all_subjects:
+        if all_subjects and not force:
             from .assign import _caps
             by_teacher: dict = defaultdict(list)
             for item in made:
@@ -573,13 +582,20 @@ def _validate_new(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
             return None, no_common + " ที่คู่กลุ่มเหล่านี้ลงทะเบียนตรงกัน" + (f" · ข้ามเพราะ {'; '.join(skipped[:3])}" if skipped else "")
         ids = sorted(c.id for _, _, cs in made for c in cs)
         tags = {c.id: "JS:" + key + "@" + "+".join(pair) for key, pair, cs in made for c in cs}
+        # a pair's copies of one subject must be cut into the same sessions, or they cannot be one class: when the data left them with
+        # different block lengths (each group has its own budget of long sessions), both take the SHORTER one, which both can always place
+        blocks = {}
+        for _k, _pair, cs in made:
+            blks = {max(1, c.block) for c in cs}
+            if len(blks) > 1:
+                blocks.update({c.id: min(blks) for c in cs})
         used = [pair for pair in sets if any(m[1] == pair for m in made)]
         pairs_txt = ", ".join(" + ".join(prob.groups[g].name for g in pair) for pair in used)
         periods = sum(cs[0].periods for _, _, cs in made)
         subjects = len({k for k, _, _ in made})
         what = "วิชา" if all_subjects else "วิชาสามัญ"
         return {"action": kind, "groups": sorted({g for pair in sets for g in pair}), "pairs": used, "only_practice": only_practice,
-                "all_subjects": all_subjects, "course_ids": ids, "tags": tags,
+                "all_subjects": all_subjects, "force": force, "course_ids": ids, "tags": tags, "blocks": blocks,
                 "key": f"{kind}:{'all' if all_subjects else 'std'}:{'|'.join('+'.join(x) for x in used)}",
                 "text": f"{what} {subjects} วิชา" + (" (มีแต่คาบปฏิบัติ)" if only_practice else "") + f" เรียนรวมเป็นคู่ เวลาเดียวกัน ห้องเดียวกัน ครูคนเดียว: {pairs_txt} (รวม {periods} คาบต่อกลุ่ม)"
                         + (f" · ข้าม {len(skipped)} วิชา ({'; '.join(skipped[:2])})" if skipped else "")}, ""
@@ -669,11 +685,13 @@ def _apply_new(prob: Problem, c: dict, rec: dict) -> Optional[dict]:
         for i in c["course_ids"]:
             prob.courses[i].joint = c["tag"]
     elif kind == "groups_joint_common":
-        rec["changes"] = [[i, prob.courses[i].joint] for i in c["course_ids"]]
+        rec["changes"] = [[i, prob.courses[i].joint, prob.courses[i].block] for i in c["course_ids"]]
         if all(prob.courses[i].joint == c["tags"][i] for i in c["course_ids"]):
             return None
         for i in c["course_ids"]:
             prob.courses[i].joint = c["tags"][i]
+            if i in (c.get("blocks") or {}):
+                prob.courses[i].block = c["blocks"][i]
     elif kind == "teachers_even":
         rec["changes"] = [[t.id, t.even] for t in prob.teachers.values()]   # one even-group at a time: a newer one replaces it
         if {t.id for t in prob.teachers.values() if t.even} == set(c["teachers"]):
@@ -745,6 +763,8 @@ def _revert_new(prob: Problem, rec: dict) -> None:
             prob.teachers[ch[0]].min_per_week, prob.teachers[ch[0]].max_per_week = ch[1], ch[2]
         elif kind in ("subject_joint", "groups_joint_common") and ch[0] in prob.courses:
             prob.courses[ch[0]].joint = ch[1]
+            if len(ch) > 2:   # groups_joint_common also remembers the block length it had to equalise
+                prob.courses[ch[0]].block = ch[2]
         elif kind == "teacher_every_day" and ch[0] in prob.teachers:
             prob.teachers[ch[0]].every_day = ch[1]
         elif kind == "group_practice_limit":

@@ -1736,7 +1736,7 @@ async def search(q: str = "", _: dict = Depends(user)):
 def _rubric(r) -> dict:
     """The competition score sheet checked on this timetable (never allowed to break the report)."""
     try:
-        items = rubric.evaluate(S.problem, list(r.placements), r.verification, r.metrics)
+        items = rubric.evaluate_for(S.problem, list(r.placements), r.verification, r.metrics, S.sources, S.conditions)
         return {"items": items, "summary": rubric.summary(items)}
     except Exception:
         return {"items": [], "summary": None}
@@ -1826,7 +1826,7 @@ async def shortfall_draft_get(draft_id: str, _: dict = Depends(admin)):
     if d["sig"] != _draft_sig():
         return {"id": draft_id, "ready": True, "stale": True, "option": d["option"]}
     if d["summary"] is None:
-        d["summary"] = sf.compare(S.problem, S.current_run(), d["problem"], d["run"], d["conditions"])
+        d["summary"] = sf.compare(S.problem, S.current_run(), d["problem"], d["run"], d["conditions"], list(S.sources), list(S.conditions))
     return {"id": draft_id, "ready": True, "stale": False, "option": d["option"], "summary": d["summary"]}
 
 
@@ -2087,7 +2087,7 @@ async def export_official_preview(limit: int = 400, _: dict = Depends(user)):
         raise HTTPException(422, str(e))
     rows = list(_csv.reader(io.StringIO(text)))
     head, body = rows[0], rows[1:]
-    demand = sum(c.periods for c in p.courses.values())
+    demand = sum(c.periods for c in p.courses.values() if c.id not in p.joint_followers())   # a class one teacher gives to a pair together is one row
     # columns: group_id(0), day(1), period(2), subject_id(3), teacher_id(4), room_id(5) -- the organisers' 6, no timeslot_id
     keys = [(x[0], x[1], x[2]) for x in body]
     # one class taught to two groups together (a joint class) is two rows with the same time, teacher, room and subject: that is one class, not a clash

@@ -99,12 +99,11 @@ def test_output_csv_preview_does_not_call_a_joint_class_a_clash():
     d = c.get("/api/export/official/preview").json()
     ck = {x["label"]: x for x in d["checks"]}
     assert ck["ครูไม่ซ้อนคาบ"]["ok"] and ck["ห้องไม่ซ้อนคาบ"]["ok"] and ck["กลุ่มเรียนไม่ซ้อนคาบ"]["ok"]
-    by = {}
-    for g, day, per, sid, t, room in d["rows"]:
-        if g in ("G02", "G03") and sid.startswith("30000-") and sid in ("30000-1202", "30000-1221", "30000-1604", "30000-2002"):
-            by.setdefault((sid, g), set()).add((day, per, room))
+    rows = [r for r in d["rows"] if r[0] in ("G02", "G03")]
     for sid in ("30000-1202", "30000-1221", "30000-1604", "30000-2002"):
-        assert by[(sid, "G02")] == by[(sid, "G03")]                  # same day, same period, same room
+        mine = [r for r in rows if r[3] == sid]
+        assert mine and all(r[0] == "G02" for r in mine), mine         # a joint class is ONE row, under the pair's first group (the validator counts it once)
+    assert len({(r[1], r[2]) for r in rows}) == len(rows)               # no period holds two rows of the pair
 
 
 def test_it_is_the_default_for_an_official_data_set_and_can_be_removed():
@@ -116,11 +115,12 @@ def test_it_is_the_default_for_an_official_data_set_and_can_be_removed():
     assert c.post("/api/auto/import", files=files, data={"start": "false"}).status_code == 200      # no condition typed by anybody
     conds = c.get("/api/conditions").json()
     mine = [x for x in conds if x["action"] == "groups_joint_common"]
-    assert len(mine) == 1 and "เรียนรวมเป็นคู่" in mine[0]["text"]
+    assert len(mine) == 2 and all("เรียนรวมเป็นคู่" in x["text"] for x in mine)      # the common subjects, then every other subject the pair registered identically
     from app.main import S
-    assert sum(1 for x in S.problem.courses.values() if x.joint.startswith("JS:")) == 18          # 9 subjects x 2 groups
-    r = c.delete(f"/api/conditions/{mine[0]['id']}")
-    assert r.status_code == 200, r.text
+    assert sum(1 for x in S.problem.courses.values() if x.joint.startswith("JS:")) == 38          # 19 subjects x 2 groups: what the judges' validator counts once
+    for x in mine:
+        r = c.delete(f"/api/conditions/{x['id']}")
+        assert r.status_code == 200, r.text
     assert not any(x.joint for x in S.problem.courses.values())
 
 
@@ -132,8 +132,8 @@ def test_data_imported_without_the_default_gets_it_when_generating_and_removal_s
     assert c.post("/api/login", json={"username": "admin", "password": "admin1234"}).status_code == 200
     files = [("files", (os.path.basename(f), open(f, "rb").read())) for f in sorted(glob.glob(D + "/*.csv"))]
     assert c.post("/api/auto/import", files=files, data={"start": "false"}).status_code == 200
-    mine = [x for x in c.get("/api/conditions").json() if x["action"] == "groups_joint_common"][0]
-    assert c.delete(f"/api/conditions/{mine['id']}").status_code == 200
+    for mine in [x for x in c.get("/api/conditions").json() if x["action"] == "groups_joint_common"]:
+        assert c.delete(f"/api/conditions/{mine['id']}").status_code == 200
     j = c.post("/api/generate", json={"method": "cpsat", "seed": 1, "time_limit": 5}).json()["job_id"]
     while c.get(f"/api/jobs/{j}").json()["status"] == "running":
         time.sleep(0.5)
@@ -145,7 +145,7 @@ def test_data_imported_without_the_default_gets_it_when_generating_and_removal_s
     assert any(x["action"] == "groups_joint_common" for x in c.get("/api/conditions").json())
     while c.get(f"/api/jobs/{j}").json()["status"] == "running":
         time.sleep(0.5)
-    assert sum(1 for x in S.problem.courses.values() if x.joint.startswith("JS:")) == 18
+    assert sum(1 for x in S.problem.courses.values() if x.joint.startswith("JS:")) == 38
 
 
 def test_moving_a_common_subject_by_hand_moves_both_groups_together():

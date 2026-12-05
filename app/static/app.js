@@ -1136,10 +1136,12 @@ function renderRubric(rb) {
   const box = $("#rubric"), sum = $("#rub_sum");
   if (!rb || !rb.items || !rb.items.length) { $("#rubricpanel").hidden = true; return; }
   $("#rubricpanel").hidden = false;
-  const s = rb.summary;
-  sum.textContent = `ไม่ละเมิด ${s.ok} ข้อ · ละเมิดที่เลี่ยงได้ ${s.violated} ข้อ · ละเมิดที่เลี่ยงไม่ได้ (พิสูจน์แล้ว) ${s.unavoidable} ข้อ · ตรวจไม่ได้เพราะข้อมูลไม่มี ${s.na} ข้อ จากทั้งหมด ${s.total} ข้อ`;
+  const s = rb.summary, judge = rb.items[0].src === "validator";
+  const head = $("#rubricpanel h3"); if (head) head.textContent = judge ? "ตรวจตามตัวตรวจของกรรมการ (AI Timetable Validator)" : "ตรวจตามเงื่อนไขมาตรฐาน 17 ข้อ";
+  if (judge) sum.textContent = `ผ่าน ${s.ok} ข้อ · ไม่ผ่าน ${s.violated} ข้อ · ตรวจไม่ได้เพราะข้อมูลไม่มี ${s.na} ข้อ จากทั้งหมด ${s.total} ข้อ · อ่านไฟล์และไฟล์ output.csv แบบเดียวกับตัวตรวจของกรรมการ ข้อกำหนดพิเศษที่จับฉลากได้ในแต่ละรอบ ให้ใส่เป็นเงื่อนไขก่อนจัด จึงจะถูกตรวจ`;
+  else sum.textContent = `ไม่ละเมิด ${s.ok} ข้อ · ละเมิดที่เลี่ยงได้ ${s.violated} ข้อ · ละเมิดที่เลี่ยงไม่ได้ (พิสูจน์แล้ว) ${s.unavoidable} ข้อ · ตรวจไม่ได้เพราะข้อมูลไม่มี ${s.na} ข้อ จากทั้งหมด ${s.total} ข้อ`;
   box.innerHTML = rb.items.map((i) => {
-    const [c, t] = i.status === "violate" && i.unavoidable ? ["warn", "ละเมิด (เลี่ยงไม่ได้)"] : RUB[i.status];
+    const [c, t] = i.status === "violate" && i.unavoidable ? ["warn", "ละเมิด (เลี่ยงไม่ได้)"] : judge ? { ok: ["ok", "ผ่าน"], violate: ["bad", "ไม่ผ่าน"], na: ["warn", "ตรวจไม่ได้"] }[i.status] : RUB[i.status];
     return `<div class="rubrow"><span class="rn">${i.n}</span><div><b>${esc(i.text)}</b>${i.soft ? ' <small class="muted">(ถ้าเป็นไปได้)</small>' : ""}<small>${esc(i.detail)}</small>${i.reading ? `<small class="muted">${esc(i.reading)}</small>` : ""}</div><span class="pill ${c}">${t}</span></div>`;
   }).join("");
 }
@@ -2070,7 +2072,7 @@ async function paintCollegeDash(sec = $("#cdash"), box = $("#cdbody")) {   // th
 function paintOutBar(official, m) {
   const bar = $("#outbar"); if (!bar) return;
   bar.hidden = !official;
-  if (official) $("#outtext").textContent = `ไฟล์ส่งงาน output.csv พร้อมแล้ว · ${m.placed_periods.toLocaleString()} แถว (หนึ่งแถวต่อกลุ่มต่อคาบ)` + (m.placed_periods < m.demand_periods ? ` · ยังไม่ครบ ขาด ${m.demand_periods - m.placed_periods} คาบ` : "");
+  if (official) $("#outtext").textContent = `ไฟล์ส่งงาน output.csv พร้อมแล้ว · ${(m.output_rows ?? m.placed_periods).toLocaleString()} แถว (หนึ่งแถวต่อกลุ่มต่อคาบ · วิชาที่คู่กลุ่มเรียนรวมกันส่งแถวเดียว)` + (m.placed_periods < m.demand_periods ? ` · ยังไม่ครบ ขาด ${m.demand_periods - m.placed_periods} คาบ` : "");
 }
 $("#oc_close").addEventListener("click", () => $("#ocdlg").close());
 $("#outview").addEventListener("click", async () => {

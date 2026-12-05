@@ -710,12 +710,17 @@ HEADER = ["group_id", "day", "period", "subject_id", "teacher_id", "room_id"]  #
 
 
 def to_output_csv(prob: Problem, placements: list[Placement]) -> bytes:
-    """One row per (group, period), exactly as in the organisers' output.csv."""
+    """One row per (group, period), exactly as in the organisers' output.csv -- except a class that one teacher gives to a pair of groups
+    together, which is ONE row (under the first group of the pair): the judges' validator counts such a subject once for the pair, so a
+    row for each group is "hours exceeded", a teacher / room / group clash all at once."""
     cfg = prob.config
     tid_of = cfg.timeslot_ids or {}
     days = cfg.day_labels or [f"D{i + 1}" for i in range(cfg.days)]
     rows = []
+    followers = prob.joint_followers()   # the 2nd, 3rd ... group of a joint class: its rows are the first group's rows
     for pl in placements:
+        if pl.course_id in followers:
+            continue
         c = prob.courses[pl.course_id]
         for i in range(pl.length):
             d, p = pl.day, pl.start + i

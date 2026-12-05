@@ -221,7 +221,7 @@ def _key(p):
     return (p.course_id, p.index, p.day, p.start, p.room_id)
 
 
-def compare(cur_prob, cur_run, draft_prob, draft_run, conditions: list) -> dict:
+def compare(cur_prob, cur_run, draft_prob, draft_run, conditions: list, sources=None, cur_conditions=None) -> dict:
     from . import rubric
     placed_a = sum(p.length for p in cur_run.placements)
     placed_b = sum(p.length for p in draft_run.placements)
@@ -236,12 +236,12 @@ def compare(cur_prob, cur_run, draft_prob, draft_run, conditions: list) -> dict:
     groups = [{"group_id": gid, "group": draft_prob.groups[gid].name if gid in draft_prob.groups else gid, "blocks_changed": n}
               for gid, n in sorted(moved_by_group.items(), key=lambda kv: -kv[1])]
 
-    def rub(prob, run):
+    def rub(prob, run, conds):
         try:
-            return {i["n"]: i for i in rubric.evaluate(prob, list(run.placements), run.verification, run.metrics)}
+            return {i["n"]: i for i in rubric.evaluate_for(prob, list(run.placements), run.verification, run.metrics, sources, conds)}
         except Exception:
             return {}
-    ra, rb = rub(cur_prob, cur_run), rub(draft_prob, draft_run)
+    ra, rb = rub(cur_prob, cur_run, cur_conditions), rub(draft_prob, draft_run, conditions)
     items = []
     for n in sorted(set(ra) | set(rb)):
         a, b = ra.get(n), rb.get(n)
