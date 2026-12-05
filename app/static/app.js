@@ -845,6 +845,7 @@ function wkReset() {
 }
 function weekPanel(g) {
   const on = !!wkDate; $("#wkpanel").hidden = !on; $("#wkclear").hidden = !on; wkLast = g;
+  if (!wkBuilt || on) wkRefresh();
   if (!on) { wkReset(); return; }
   wkReset();
   $("#wk_h").textContent = `ตารางสัปดาห์ ${g.label}`;
@@ -890,8 +891,36 @@ $("#wk_move").addEventListener("click", async () => {
 });
 $("#wk_swap").addEventListener("click", () => { if (wkSel) { wkMode = "swap"; wkMsg("กดคาบอีกคาบที่จะสลับด้วย (ต้องยาวเท่ากัน และห้ามชนใคร)"); } });
 $("#wk_cancel").addEventListener("click", async () => { if (wkSel && confirm("ยกเลิกคาบนี้เฉพาะสัปดาห์นี้ใช่หรือไม่? (ตารางหลักไม่เปลี่ยน)")) await weekSend({ kind: "cancel", ...wkSel }); });
-$("#wkdate").addEventListener("change", () => { wkDate = $("#wkdate").value || ""; wkReset(); if (view) loadGrid().catch((e) => toast(e.message, 6000)); });
-$("#wkclear").addEventListener("click", () => { wkDate = ""; $("#wkdate").value = ""; loadGrid().catch((e) => toast(e.message, 6000)); });
+/* the week is chosen from a list ("this week", "next week" ...), always a Monday: nobody has to read a date to know what they are looking at */
+const WK_MON = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+let wkBuilt = false, wkChanged = {};
+const wkIso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const wkAdd = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return wkIso(d); };
+function wkThisMonday() { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return wkIso(d); }
+function wkText(mon) {
+  const a = new Date(mon + "T12:00:00"), b = new Date(wkAdd(mon, 4) + "T12:00:00");
+  const span = a.getMonth() === b.getMonth() ? `${a.getDate()}–${b.getDate()} ${WK_MON[b.getMonth()]}` : `${a.getDate()} ${WK_MON[a.getMonth()]} – ${b.getDate()} ${WK_MON[b.getMonth()]}`;
+  const k = Math.round((new Date(mon + "T12:00:00") - new Date(wkThisMonday() + "T12:00:00")) / (7 * 864e5));
+  const rel = k === 0 ? "สัปดาห์นี้" : k === 1 ? "สัปดาห์หน้า" : k === -1 ? "สัปดาห์ที่แล้ว" : k > 1 ? `อีก ${k} สัปดาห์` : `${-k} สัปดาห์ที่แล้ว`;
+  return `${rel} · ${span} ${b.getFullYear() + 543}` + (wkChanged[mon] ? ` · ✎ แก้ไว้ ${wkChanged[mon]} รายการ` : "");
+}
+function wkBuild() {
+  const sel = $("#wkdate"), now = wkThisMonday(), weeks = new Set();
+  for (let i = -2; i <= 15; i++) weeks.add(wkAdd(now, 7 * i));
+  Object.keys(wkChanged).forEach((w) => weeks.add(w)); if (wkDate) weeks.add(wkDate);
+  sel.innerHTML = `<option value="">ตารางหลัก (ซ้ำทุกสัปดาห์)</option>` + [...weeks].sort().map((w) => `<option value="${w}">${esc(wkText(w))}</option>`).join("");
+  sel.value = wkDate; wkBuilt = true;
+}
+async function wkRefresh() {
+  try { const r = await api("/api/weeks"); wkChanged = Object.fromEntries((r.weeks || []).map((x) => [x.week, x.changes])); } catch { /* the list still works without the marks */ }
+  wkBuild();
+}
+function wkGo(mon) { wkDate = mon || ""; wkReset(); wkBuild(); if (view) loadGrid().catch((e) => toast(e.message, 6000)); }
+$("#wkdate").addEventListener("change", () => wkGo($("#wkdate").value));
+$("#wkthis").addEventListener("click", () => wkGo(wkThisMonday()));
+$("#wkprev").addEventListener("click", () => wkGo(wkAdd(wkDate || wkThisMonday(), -7)));
+$("#wknext").addEventListener("click", () => wkGo(wkAdd(wkDate || wkThisMonday(), 7)));
+$("#wkclear").addEventListener("click", () => wkGo(""));
 async function loadGrid() {
   const g = wkDate ? await api(`/api/week/timetable?week=${wkDate}&view=${view}&id=${encodeURIComponent(entId)}`) : await api(`/api/timetable?view=${view}&id=${encodeURIComponent(entId)}`);
   const name = ($("#ent").selectedOptions[0] || {}).textContent || "";

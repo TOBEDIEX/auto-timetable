@@ -1068,4 +1068,5 @@ dialog#mgdlg::backdrop{background:rgba(0,0,0,.45)}
 #wkpanel .wkitem{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line,#e5e7eb)}
 #wkpanel .wkitem.bad{color:var(--bad,#b91c1c)}
 #wk_msg.bad{color:var(--bad,#b91c1c)}#wk_msg.good{color:var(--ok,#15803d)}
-.chk.wkpick input[type=date]{width:auto;min-width:150px;height:auto;padding:6px 8px;margin-left:6px}
+.chk.wkpick{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.chk.wkpick select{width:auto;min-width:230px;max-width:100%;height:auto;padding:6px 8px}

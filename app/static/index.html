@@ -533,7 +533,12 @@
               <button data-v="room" aria-pressed="false">ห้อง</button>
             </div>
             <select id="ent" aria-label="เลือกรายการ"></select>
-            <label class="chk wkpick" title="ดูหรือแก้ตารางเฉพาะสัปดาห์ที่เลือก โดยตารางหลักไม่เปลี่ยน">สัปดาห์ <input type="date" id="wkdate" aria-label="เลือกวันในสัปดาห์ที่จะดู"></label>
+            <span class="chk wkpick" role="group" aria-label="เลือกสัปดาห์ที่จะดูหรือแก้" title="ดูหรือแก้ตารางเฉพาะสัปดาห์ที่เลือก โดยตารางหลักไม่เปลี่ยน">สัปดาห์
+              <button type="button" class="btn sm out" id="wkprev" aria-label="สัปดาห์ก่อนหน้า">‹</button>
+              <select id="wkdate" aria-label="เลือกสัปดาห์ที่จะดู"></select>
+              <button type="button" class="btn sm out" id="wknext" aria-label="สัปดาห์ถัดไป">›</button>
+              <button type="button" class="btn sm out" id="wkthis">สัปดาห์นี้</button>
+            </span>
             <button type="button" class="btn sm out" id="wkclear" hidden>กลับตารางหลัก</button>
             <label class="chk"><input type="checkbox" id="allperiods"> แสดงคาบถึง 20:00</label>
             <span class="spacer"></span>
