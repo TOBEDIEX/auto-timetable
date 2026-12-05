@@ -242,7 +242,8 @@ def check(files: list, out_bytes: bytes, specials: Optional[list] = None) -> dic
     n = 14
     for sp in specials:
         hits = {"teacher": lambda: _teacher_hits(sp, O), "room": lambda: _room_hits(sp, O), "group": lambda: _group_hits(sp, O, gname),
-                "block": lambda: _block_hits(sp, O),
+                "block": lambda: _block_hits(sp, O), "forbid": lambda: _forbid_hits(sp, O), "pin": lambda: _pin_hits(sp, O),
+                "tmax": lambda: _tmax_hits(sp, O),
                 "practice": lambda: _practice_hits(sp, O, subj, gname, partner, joint_subjects, reg)}.get(sp["kind"], lambda: None)()
         if hits is None:
             continue
@@ -285,6 +286,31 @@ def _group_hits(sp, O, gname):
     return [f"กลุ่ม {gname.get(o['group_id'], o['group_id'])} ถูกจัด {o['day']} คาบ {o['period']}" for o in O if o["group_id"] == sp["group"] and _hit_slot(o, sp["slots"])]
 
 
+def _forbid_hits(sp, O):
+    """A subject may not be taught in these times (for the groups named)."""
+    return [f"{o['subject_id']} ({o['group_id']}) ถูกจัด {o['day']} คาบ {o['period']}" for it in sp["items"] for o in O
+            if o["subject_id"] == it["subject"] and o["group_id"] in it["groups"] and _hit_slot(o, it["slots"])]
+
+
+def _pin_hits(sp, O):
+    """A subject must start at a fixed day / period (for the groups named)."""
+    out = []
+    for it in sp["items"]:
+        got = {(o["day"], _period_no(o["period"])) for o in O if o["subject_id"] == it["subject"] and o["group_id"] in it["groups"]}
+        if it["slot"] not in got:
+            out.append(f"{it['subject']} ไม่ได้ถูกจัดที่ {it['slot'][0]} คาบ {it['slot'][1]}")
+    return out
+
+
+def _tmax_hits(sp, O):
+    """A teacher teaches at most `value` periods a day (or a week). A joint class is one session: rows are already one per class."""
+    per = Counter()
+    for o in O:
+        if o["teacher_id"] == sp["teacher"]:
+            per[o["day"] if sp["per"] == "day" else "week"] += 1
+    return [f"ครู {sp['teacher']} สอน {n} คาบ{'ใน ' + k if sp['per'] == 'day' else 'ต่อสัปดาห์'} (ไม่เกิน {sp['value']})" for k, n in sorted(per.items(), key=str) if n > sp["value"]]
+
+
 def _block_hits(sp, O):
     return [f"มีคาบที่ {o['day']} คาบ {o['period']} ซึ่งห้ามใช้ทุกกลุ่ม" for o in O if _hit_slot(o, sp["slots"])]
 
@@ -325,6 +351,22 @@ def specials_from_conditions(prob, conditions: list) -> list:
             if who:
                 sp[who] = c.get(who)
             out.append(sp)
+        elif a in ("subject_forbid", "subject_pin"):
+            items = []   # one row of the sheet per condition, whatever number of courses it touched
+            for cid, extra in c.get("changes", []):
+                co = prob.courses.get(cid)
+                if co is None:
+                    continue
+                groups = {x.group_id for x in prob.courses.values() if co.joint and x.joint == co.joint} | {co.group_id}
+                code = co.code or co.id
+                if a == "subject_forbid":
+                    items.append({"subject": code, "groups": groups, "slots": {named(d, p) for d, p in extra}})
+                elif co.pin:
+                    items.append({"subject": code, "groups": groups, "slot": named(*co.pin)})
+            if items:
+                out.append({"kind": "forbid" if a == "subject_forbid" else "pin", "label": c.get("text", ""), "items": items})
+        elif a in ("teacher_max_per_day", "teacher_max_per_week") and c.get("teacher"):
+            out.append({"kind": "tmax", "label": c.get("text", ""), "teacher": c["teacher"], "per": "day" if a.endswith("day") else "week", "value": c.get("value")})
     cap = getattr(cfg, "practice_cap", None) or {}
     by_limit = defaultdict(set)
     for d, lim in cap.items():

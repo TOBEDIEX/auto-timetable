@@ -87,3 +87,36 @@ def test_specials_come_from_the_conditions_the_administrator_gave():
     sp = jv.specials_from_conditions(prob, conds)
     assert {s["kind"] for s in sp} == {"room", "teacher", "practice"}
     assert next(s for s in sp if s["kind"] == "teacher")["slots"] == {("THU", 1), ("THU", 2)}
+
+
+def _rows(*rows):
+    return [dict(zip(jv.HEADER, r)) for r in rows]
+
+
+def test_forbid_pin_and_teacher_max_are_checked_on_the_output():
+    O = _rows(("G01", "MON", "2", "S1", "T1", "R1"), ("G01", "MON", "3", "S1", "T1", "R1"), ("G01", "TUE", "1", "S2", "T1", "R1"))
+    assert jv._forbid_hits({"items": [{"subject": "S1", "groups": {"G01"}, "slots": {("MON", 3)}}]}, O)
+    assert not jv._forbid_hits({"items": [{"subject": "S1", "groups": {"G01"}, "slots": {("FRI", 3)}}]}, O)
+    assert not jv._forbid_hits({"items": [{"subject": "S1", "groups": {"G09"}, "slots": {("MON", 3)}}]}, O)   # another group's S1
+    assert not jv._pin_hits({"items": [{"subject": "S2", "groups": {"G01"}, "slot": ("TUE", 1)}]}, O)
+    assert jv._pin_hits({"items": [{"subject": "S2", "groups": {"G01"}, "slot": ("FRI", 1)}]}, O)
+    assert jv._tmax_hits({"teacher": "T1", "per": "day", "value": 1}, O)          # two periods on Monday
+    assert not jv._tmax_hits({"teacher": "T1", "per": "day", "value": 2}, O)
+    assert jv._tmax_hits({"teacher": "T1", "per": "week", "value": 2}, O) and not jv._tmax_hits({"teacher": "T1", "per": "week", "value": 3}, O)
+
+
+def test_more_kinds_of_special_come_from_conditions():
+    from app import conditions, loader
+    prob, _ = loader.auto_load(FILES)
+    g1 = next(c for c in prob.courses.values() if c.group_id == "G01")
+    conds = []
+    for a in [{"action": "subject_forbid", "subject": g1.subject, "group": "G01", "slots": "ศ"},
+              {"action": "subject_pin", "subject": g1.subject, "group": "G01", "day": "อังคาร", "period": 1},
+              {"action": "teacher_max_per_day", "teacher": "T04", "value": 3},
+              {"action": "group_unavailable", "group": "G01", "slots": "พ"}]:
+        clean, err = conditions.validate(prob, a)
+        assert clean, err
+        conditions.apply_conditions(prob, [clean], conds)
+    kinds = [s["kind"] for s in jv.specials_from_conditions(prob, conds)]
+    assert {"forbid", "pin", "tmax", "group"} <= set(kinds), kinds
+    assert next(s for s in jv.specials_from_conditions(prob, conds) if s["kind"] == "pin")["items"][0]["slot"] == ("TUE", 1)
