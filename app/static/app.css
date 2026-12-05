@@ -1079,3 +1079,5 @@ dialog#mgdlg::backdrop{background:rgba(0,0,0,.45)}
 #board.weekmode{outline:4px solid var(--gold);outline-offset:-2px;border-radius:12px}
 #board.weekmode .wkbanner{background:var(--gold-soft);color:var(--gold-ink);border-bottom-color:var(--gold)}
 #board.weekmode .wkbanner small{color:var(--gold-ink)}
+
+.wkhide{display:none!important}

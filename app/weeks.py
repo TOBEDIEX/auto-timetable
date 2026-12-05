@@ -41,6 +41,13 @@ def week_label(monday: str) -> str:
     return f"{d.day}/{d.month}/{d.year + 543} – {(d + dt.timedelta(days=4)).day}/{(d + dt.timedelta(days=4)).month}/{(d + dt.timedelta(days=4)).year + 543}"
 
 
+def week_dates(monday: str) -> tuple[str, str]:
+    """(Monday, Friday) as d/m/yyyy in the Buddhist era, for the header of a printed week."""
+    a = dt.date.fromisoformat(monday)
+    b = a + dt.timedelta(days=4)
+    return f"{a.day}/{a.month}/{a.year + 543}", f"{b.day}/{b.month}/{b.year + 543}"
+
+
 def _cancel(prob: Problem, placements: list[Placement], course_id: str, index: int):
     pl = editing.find_unit(placements, course_id, index)
     if pl is None:

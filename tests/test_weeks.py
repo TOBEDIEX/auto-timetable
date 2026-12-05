@@ -179,3 +179,24 @@ def test_a_change_that_no_longer_fits_is_listed_with_reasons_and_skipped_not_for
     assert [x["ok"] for x in rep] == [True, False] and rep[1]["errors"]
     moved = editing.find_unit(eff, c.course_id, c.index)
     assert (moved.day, moved.start) == (c.day, c.start)           # the second one stayed where the base has it
+
+
+def test_api_export_of_one_week_has_that_weeks_changes_dates_and_never_output_csv():
+    c = _setup()
+    base = c.get("/api/timetable?view=group").json()
+    cell = next(x for row in base["cells"] for x in row if x)
+    r = c.post("/api/week/change", json={"kind": "cancel", "week": "2026-12-02", "course_id": cell["course_id"], "index": cell["index"]})
+    assert r.json()["ok"], r.text
+    whole = c.get("/api/export/csv")
+    week = c.get("/api/export/csv?week=2026-12-03")                      # any day of the week
+    other = c.get("/api/export/csv?week=2026-12-09")                     # a week nobody touched
+    assert week.status_code == 200 and "week-2026-11-30" in week.headers["content-disposition"]
+    assert len(week.text.splitlines()) < len(whole.text.splitlines()) and other.text == whole.text   # the cancelled class is gone from that week only
+    pdf = c.get("/api/export/pdf?view=group&week=2026-12-02")
+    assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF" and "week-2026-11-30" in pdf.headers["content-disposition"]
+    x = c.get("/api/export/xlsx?style=form&view=group&week=2026-12-02")
+    assert x.status_code == 200 and x.content[:2] == b"PK"
+    assert c.get("/api/export/official?week=2026-12-02").status_code == 400      # the judges' file is the main timetable only
+    assert c.get("/api/export/official").status_code == 200
+    assert c.get("/api/export/csv?week=nope").status_code == 422
+    assert weeks.week_dates("2026-11-30") == ("30/11/2569", "4/12/2569")

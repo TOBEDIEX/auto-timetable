@@ -2172,22 +2172,34 @@ async def export_official_preview(limit: int = 400, _: dict = Depends(user)):
 
 
 @app.get("/api/export/{fmt}")
-async def export(fmt: str, view: str = "group", id: str = "", style: str = "form", _: dict = Depends(user)):
+async def export(fmt: str, view: str = "group", id: str = "", style: str = "form", week: str = "", _: dict = Depends(user)):
     r = _need_run()
     p = S.problem
+    placements, meta, tag = r.placements, None, ""
+    if week:   # ONE week of its own: the base with that week's changes (same rules as the page), dates of that week in the header
+        if fmt == "official":
+            raise HTTPException(400, "ไฟล์ output.csv ส่งได้เฉพาะตารางหลัก (กลับไปที่ “ตารางหลัก” แล้วโหลดใหม่)")
+        try:
+            mon = weeks.monday_of(week)
+        except weeks.WeekError as e:
+            raise HTTPException(422, str(e))
+        items, _stale = _week_items_now(r)
+        placements, _rep = weeks.effective(p, r.placements, [x for x in items if x["week"] == mon])
+        meta = {**_report_meta(), **dict(zip(("date_from", "date_to"), weeks.week_dates(mon)))}
+        tag = "_week-" + mon
     if fmt == "csv":
-        return Response(views.to_csv(p, r.placements), media_type="text/csv; charset=utf-8",
-                        headers={"Content-Disposition": 'attachment; filename="timetable.csv"'})
+        return Response(views.to_csv(p, placements), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="timetable{tag}.csv"'})
     if fmt == "xlsx" and style == "form":   # the college's own spreadsheet form: one sheet per teacher / class / room
         if view not in views.VIEWS:
             raise HTTPException(400)
-        return Response(report_xlsx.build(p, r.placements, view, id or None, _report_meta(), _logo_path()),
+        return Response(report_xlsx.build(p, placements, view, id or None, meta or _report_meta(), _logo_path()),
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        headers={"Content-Disposition": f'attachment; filename="timetable_{view}_form.xlsx"'})
+                        headers={"Content-Disposition": f'attachment; filename="timetable_{view}_form{tag}.xlsx"'})
     if fmt == "xlsx":
-        return Response(views.to_xlsx(p, r.placements),
+        return Response(views.to_xlsx(p, placements),
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        headers={"Content-Disposition": 'attachment; filename="timetable.xlsx"'})
+                        headers={"Content-Disposition": f'attachment; filename="timetable{tag}.xlsx"'})
     if fmt == "official":  # the organisers' output.csv (one row per group per period)
         return Response(official.to_output_csv(p, r.placements), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="output.csv"'})
@@ -2195,10 +2207,10 @@ async def export(fmt: str, view: str = "group", id: str = "", style: str = "form
         if view not in views.VIEWS:
             raise HTTPException(400)
         if style == "simple":   # the plain grid; the default is the college's printed form
-            data = views.to_pdf(p, r.placements, view, id or None)
+            data = views.to_pdf(p, placements, view, id or None)
         else:
-            data = report_pdf.build(p, r.placements, view, id or None, _report_meta(), _logo_path())
-        return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="timetable_{view}.pdf"'})
+            data = report_pdf.build(p, placements, view, id or None, meta or _report_meta(), _logo_path())
+        return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="timetable_{view}{tag}.pdf"'})
     raise HTTPException(404)
 
 

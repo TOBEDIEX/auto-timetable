@@ -944,6 +944,10 @@ async function loadGrid() {
   $("#xpdfall").href = `/api/export/pdf?view=${view}`;
   $("#xxlsx").href = `/api/export/xlsx?style=form&view=${view}&id=${encodeURIComponent(entId)}`;
   $("#xxlsxall").href = `/api/export/xlsx?style=form&view=${view}`;
+  $$('#exportmenu a[href^="/api/export"]').forEach((a) => {   // in a week of its own every file is that week's; output.csv is only for the main timetable
+    const u = new URL(a.getAttribute("href"), location.origin); u.searchParams.delete("week"); if (wkDate) u.searchParams.set("week", wkDate); a.setAttribute("href", u.pathname + u.search);
+  });
+  $("#xofficial").classList.toggle("wkhide", !!wkDate);
   fixExportLinks();
 }
 /* "complete" means every period was placed AND no input row was skipped on reading (the verifier's coverage check agrees) */
