@@ -147,6 +147,24 @@ def save_state(ws: Optional[State] = None):
             ws.sources_dirty = False
 
 
+def _audit(actor, action: str, cid=None, college: str = "", detail: str = "") -> None:
+    """One line in the audit log. A failure to write the log must never break the action that is being logged."""
+    try:
+        if isinstance(actor, dict):
+            actor = actor.get("username", "")
+        store.audit_add(actor, action, cid, college, detail)
+    except Exception:
+        pass
+
+
+def _snapshot_or_refuse(reason: str) -> None:
+    """A safety copy before something is deleted or replaced; if it cannot be made the step does not happen."""
+    try:
+        store.snapshot(reason)
+    except store.StoreError as e:
+        raise HTTPException(503, str(e))
+
+
 def _restore(ws: State, doc: dict) -> None:
     if doc.get("problem"):
         ws.problem = _problem_from_dict(doc["problem"])
@@ -330,6 +348,11 @@ class WorkspaceMiddleware:
             ws = _SCRATCH   # a limited account with nothing bound sees an empty workspace, never the college somebody else opened last
         if created:
             _LAST[0] = ws
+        if creator and can_write and not created and ws is not None and ws.college_id is not None and ws.problem is not None:
+            try:   # an upload over a college that already has a data set: keep the old one first (no copy, no replace)
+                store.snapshot("replace")
+            except store.StoreError as e:
+                return await JSONResponse({"detail": str(e)}, status_code=503)(scope, receive, send)
         token = _CTX.set(ws)
         status = {"code": 200}
 
@@ -380,8 +403,42 @@ class GuardMiddleware:
         await self.app(scope, receive, send)
 
 
+class AuditMiddleware:
+    """Writes who did what: every write request that succeeded (POST / PUT / DELETE / PATCH under /api), with the account and the college
+    the answer names. Routes that log themselves in more detail are listed in OWN and skipped here."""
+    OWN = ("/api/login", "/api/logout", "/api/me/password", "/api/assistant/chat", "/api/assistant/propose", "/api/jobs/")
+    SELF = re.compile(r"^/api/(colleges/\d+(/open)?$|admin/snapshots)")
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if scope["type"] != "http" or scope["method"] not in ("POST", "PUT", "DELETE", "PATCH") or not path.startswith("/api/") \
+                or path.startswith(self.OWN) or self.SELF.match(path):
+            return await self.app(scope, receive, send)
+        seen = {"code": 0, "college": None}
+
+        async def send2(message):
+            if message["type"] == "http.response.start":
+                seen["code"] = message["status"]
+                for k, v in message.get("headers", []):
+                    if k == b"x-college":
+                        seen["college"] = v.decode("latin1")
+            await send(message)
+
+        await self.app(scope, receive, send2)
+        if 0 < seen["code"] < 400:
+            user_ = (scope.get("session") or {}).get("user") or {}
+            cid = int(seen["college"]) if (seen["college"] or "").isdigit() else None
+            info = store.get(cid) if cid is not None else None
+            label = re.sub(r"/\d+(?=/|$)", "/{id}", path)
+            _audit(user_.get("username", ""), f"{scope['method']} {label}", cid, (info or {}).get("name", ""))
+
+
 app.add_middleware(WorkspaceMiddleware)
 app.add_middleware(GuardMiddleware)
+app.add_middleware(AuditMiddleware)
 app.add_middleware(SessionMiddleware, secret_key=os.environ.get("TT_SECRET", "dev-secret-change-me"),
                    max_age=60 * 60 * 12, same_site="lax")
 
@@ -442,6 +499,7 @@ async def login(request: Request):
     acc = users.authenticate(name, str(body.get("password", "")), USERS, bool(adm.get("builtin_off")))
     if not acc:
         adm.login_failed(key)
+        _audit(name[:40], "login_failed", detail=(request.client.host if request.client else "-"))
         raise HTTPException(401, "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง")
     if acc.get("status") == "pending":
         raise HTTPException(403, "บัญชีนี้รอผู้ดูแลระบบอนุมัติ ยังเข้าระบบไม่ได้ กรุณารอหรือติดต่อผู้ดูแล")
@@ -452,6 +510,7 @@ async def login(request: Request):
     if adm.get("maintenance") and acc["role"] != "admin":
         raise HTTPException(503, adm.get("maintenance_message") or "ระบบปิดปรับปรุงชั่วคราว")
     adm.login_ok(key)
+    _audit(acc["username"], "login", detail=(request.client.host if request.client else "-"))
     if acc["uid"] is not None:
         store.user_login_mark(acc["uid"], request.client.host if request.client else "")
     request.session["user"] = {"username": acc["username"], "role": acc["role"], "at": time.time(), "uid": acc["uid"], "display": acc["display"]}
@@ -1322,8 +1381,10 @@ async def colleges_files(cid: int, _: dict = Depends(admin)):
 @app.put("/api/colleges/{cid}")
 async def colleges_rename(cid: int, request: Request, _: dict = Depends(admin)):
     """Change a college's name (the form header follows it unless the admin typed another). A name another college has is refused."""
-    if store.get(cid) is None:
+    _prev = store.get(cid)
+    if _prev is None:
         raise HTTPException(404, "ไม่พบวิทยาลัยนี้")
+    old_name = _prev["name"]
     body = await _json(request)
     try:
         store.rename(cid, str(body.get("name", "")))
@@ -1332,6 +1393,7 @@ async def colleges_rename(cid: int, request: Request, _: dict = Depends(admin)):
     ws = _load_workspace(cid)
     if ws is not None:
         ws.college_name = store.get(cid)["name"]
+    _audit(_, "college_rename", cid, store.get(cid)["name"], f"จาก {old_name}")
     return {"id": cid, "name": store.get(cid)["name"]}
 
 
@@ -1347,11 +1409,13 @@ async def colleges_delete(cid: int, request: Request, _: dict = Depends(admin)):
         body = {}
     if store.norm(str(body.get("confirm_name", ""))) != store.norm(info["name"]) or not str(body.get("confirm_name", "")).strip():
         raise HTTPException(422, "ชื่อที่พิมพ์ยืนยันไม่ตรงกับชื่อวิทยาลัย จึงยังไม่ลบ")
+    _snapshot_or_refuse("delete")   # fail closed: no safety copy, no delete
     ws = _load_workspace(cid)
     if ws is not None:
         _discard_workspace(ws)
     else:
         store.delete(cid)
+    _audit(_, "college_delete", cid, info["name"], "มีสำเนาสำรองก่อนลบ")
     return {"deleted": cid, "name": info["name"]}
 
 
@@ -2071,6 +2135,50 @@ async def admin_status(_: dict = Depends(admin)):
     return {"system": {**info, "colleges": len(store.list_colleges(with_data_only=False)), "loaded": len(WORKSPACES)},
             "checks": adm.health_checks(info, INSECURE, llm), "running": _running_jobs(),
             "history": store.job_log_list(100), "last24h": store.job_log_counts(time.time() - 86400)}
+
+
+@app.get("/api/admin/audit")
+async def admin_audit(limit: int = 200, college: Optional[int] = None, _: dict = Depends(admin)):
+    return {"rows": store.audit_list(max(1, min(int(limit), 1000)), college)}
+
+
+@app.get("/api/admin/snapshots")
+async def admin_snapshots(_: dict = Depends(admin)):
+    return {"snapshots": store.snapshot_list()}
+
+
+@app.post("/api/admin/snapshots")
+async def admin_snapshot_now(u: dict = Depends(admin)):
+    try:
+        name = store.snapshot("manual")
+    except store.StoreError as e:
+        raise HTTPException(503, str(e))
+    _audit(u, "snapshot_manual", detail=name)
+    return {"name": name}
+
+
+@app.get("/api/admin/snapshots/{name}/colleges")
+async def admin_snapshot_colleges(name: str, _: dict = Depends(admin)):
+    try:
+        return {"colleges": store.snapshot_colleges(name)}
+    except store.StoreError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/api/admin/snapshots/{name}/restore-college")
+async def admin_snapshot_restore(name: str, request: Request, u: dict = Depends(admin)):
+    """Bring one college back from a safety copy as a NEW college "<name> (กู้คืน)"; nothing existing is touched."""
+    body = await _json(request)
+    try:
+        old_id = int(body.get("college_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(422, "ต้องระบุวิทยาลัยที่จะกู้คืน")
+    try:
+        got = store.restore_college(name, old_id)
+    except store.StoreError as e:
+        raise HTTPException(404 if "ไม่พบ" in str(e) else 422, str(e))
+    _audit(u, "college_restore", got["id"], got["name"], f"จากไฟล์ {name}")
+    return got
 
 
 @app.post("/api/admin/jobs/{job_id}/cancel")

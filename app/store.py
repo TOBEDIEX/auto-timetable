@@ -9,9 +9,13 @@ done in transactions (WAL mode), so a crash never leaves half a college.
 """
 from __future__ import annotations
 
+import gzip
 import json
+import os
 import re
+import shutil
 import sqlite3
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -73,6 +77,15 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL,
   updated REAL NOT NULL,
   updated_by TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL,
+  actor TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL,
+  college_id INTEGER,
+  college TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS job_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -460,3 +473,159 @@ def user_active_admins() -> list[int]:
 def user_pending_count() -> int:
     with _LOCK:
         return _db().execute("SELECT COUNT(*) n FROM users WHERE status='pending'").fetchone()["n"]
+
+
+# ---------------------------------------------------------------- audit log: who did what (append-only, newest AUDIT_KEEP rows)
+AUDIT_KEEP = 20000
+
+
+def audit_add(actor: str, action: str, college_id: Optional[int] = None, college: str = "", detail: str = "") -> None:
+    with _Tx() as db:
+        db.execute("INSERT INTO audit_log(ts, actor, action, college_id, college, detail) VALUES(?,?,?,?,?,?)",
+                   (time.time(), str(actor or "")[:80], str(action)[:60], college_id, str(college or "")[:120], str(detail or "")[:500]))
+        db.execute("DELETE FROM audit_log WHERE id <= (SELECT MAX(id) FROM audit_log) - ?", (AUDIT_KEEP,))
+
+
+def audit_list(limit: int = 200, college_id: Optional[int] = None) -> list[dict]:
+    with _LOCK:
+        if college_id is None:
+            rows = _db().execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (int(limit),))
+        else:
+            rows = _db().execute("SELECT * FROM audit_log WHERE college_id=? ORDER BY id DESC LIMIT ?", (college_id, int(limit)))
+        return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------- safety copies taken before a college is deleted or replaced
+# (the daily whole-database copy is tools/backup.py; these are the ones taken at the moment of a destructive step, and they let
+#  ONE college come back without touching the others)
+SNAP_PREFIX = "pre-"
+SNAP_KEEP = {"delete": 40, "replace": 20, "manual": 20}   # one pool per reason: a run of re-uploads can never push out the copy taken before a delete
+_SNAP_RE = re.compile(r"^pre-(\d{8}-\d{6})(?:-\d+)?-([a-z]+)\.db\.gz$")
+
+
+def snapshot_dir() -> Path:
+    if _PATH is None:
+        raise StoreError("ฐานข้อมูลยังไม่พร้อม")
+    return _PATH.parent / "snapshots"
+
+
+def snapshot(reason: str) -> str:
+    """A consistent, integrity-checked, gzipped copy of the whole database, named pre-<time>-<reason>.db.gz. Raises StoreError when it
+    cannot be made (the caller must then NOT go on with the destructive step). Returns the file name."""
+    reason = re.sub(r"[^a-z]", "", str(reason).lower())[:12]
+    reason = reason if reason in SNAP_KEEP else "manual"
+    d = snapshot_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    need = db_bytes() * 2 + 1_000_000
+    if shutil.disk_usage(d).free < need:
+        raise StoreError("พื้นที่ดิสก์ไม่พอสำหรับสำเนาสำรองก่อนลบ จึงยังไม่ลบ")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    name, n = f"{SNAP_PREFIX}{stamp}-{reason}.db.gz", 1
+    while (d / name).exists():
+        n += 1
+        name = f"{SNAP_PREFIX}{stamp}-{n}-{reason}.db.gz"
+    try:
+        with tempfile.TemporaryDirectory(dir=d) as tmp:
+            plain = Path(tmp) / "copy.db"
+            with _LOCK:   # one lock: nothing is written while the page copy runs, so the copy is of one moment
+                src = sqlite3.connect(f"file:{_PATH}?mode=ro", uri=True)
+                dst = sqlite3.connect(plain)
+                try:
+                    src.backup(dst)
+                finally:
+                    dst.close()
+                    src.close()
+            chk = sqlite3.connect(f"file:{plain}?mode=ro", uri=True)
+            try:
+                ok = chk.execute("PRAGMA integrity_check").fetchone()[0]
+            finally:
+                chk.close()
+            if ok != "ok":
+                raise StoreError("สำเนาสำรองไม่ผ่านการตรวจ จึงยังไม่ลบ")
+            part = d / (name + ".part")
+            with open(plain, "rb") as f, gzip.open(part, "wb", compresslevel=6) as g:
+                shutil.copyfileobj(f, g)
+            os.replace(part, d / name)
+    except StoreError:
+        raise
+    except Exception as e:   # disk full, permission ...: the same answer, never a silent skip
+        raise StoreError(f"ทำสำเนาสำรองก่อนลบไม่ได้ ({type(e).__name__}) จึงยังไม่ลบ")
+    os.chmod(d / name, 0o600)
+    mine = sorted(p.name for p in d.glob("pre-*.db.gz") if (m := _SNAP_RE.match(p.name)) and m.group(2) == reason)
+    for old in mine[:-SNAP_KEEP.get(reason, 20)]:
+        (d / old).unlink(missing_ok=True)
+    return name
+
+
+def snapshot_list() -> list[dict]:
+    d = snapshot_dir()
+    out = []
+    for p in sorted(d.glob("pre-*.db.gz"), reverse=True) if d.exists() else []:
+        m = _SNAP_RE.match(p.name)
+        if m:
+            out.append({"name": p.name, "reason": m.group(2), "size": p.stat().st_size, "time": p.stat().st_mtime})
+    return out
+
+
+def snapshot_path(name: str) -> Optional[Path]:
+    """The file for a name from snapshot_list(), or None. The name is matched against the listing, never joined into a path as typed."""
+    for x in snapshot_list():
+        if x["name"] == name:
+            return snapshot_dir() / x["name"]
+    return None
+
+
+def _open_snapshot(name: str):
+    p = snapshot_path(name)
+    if p is None:
+        raise StoreError("ไม่พบไฟล์สำรองนี้")
+    tmp = tempfile.TemporaryDirectory(dir=snapshot_dir())
+    plain = Path(tmp.name) / "snap.db"
+    with gzip.open(p, "rb") as g, open(plain, "wb") as f:
+        shutil.copyfileobj(g, f)
+    con = sqlite3.connect(f"file:{plain}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    return tmp, con
+
+
+def snapshot_colleges(name: str) -> list[dict]:
+    """The colleges inside a safety copy (id, name, whether it holds a data set), so the administrator can pick one to bring back."""
+    tmp, con = _open_snapshot(name)
+    try:
+        out = []
+        for r in con.execute("SELECT id, name, updated, summary FROM colleges ORDER BY updated DESC"):
+            sm = json.loads(r["summary"] or "{}")
+            if sm.get("groups"):
+                out.append({"id": r["id"], "name": r["name"], "updated": r["updated"], "groups": sm.get("groups")})
+        return out
+    finally:
+        con.close()
+        tmp.cleanup()
+
+
+def restore_college(name: str, old_id: int) -> dict:
+    """Bring ONE college back from a safety copy as a NEW college named "<name> (กู้คืน)" (never over an existing one, never touching
+    the others, accounts or settings). Returns {id, name}."""
+    tmp, con = _open_snapshot(name)
+    try:
+        r = con.execute("SELECT name, summary, logo FROM colleges WHERE id=?", (old_id,)).fetchone()
+        st = con.execute("SELECT doc FROM states WHERE college_id=?", (old_id,)).fetchone()
+        if r is None or st is None:
+            raise StoreError("ไม่พบวิทยาลัยนี้ในไฟล์สำรอง")
+        srcs = con.execute("SELECT idx, name, data, edited FROM sources WHERE college_id=? ORDER BY idx", (old_id,)).fetchall()
+        with _Tx() as db:
+            base = f"{r['name']} (กู้คืน)"
+            nm, n = base, 1
+            while db.execute("SELECT 1 FROM colleges WHERE norm=?", (norm(nm),)).fetchone():
+                n += 1
+                nm = f"{base} {n}"
+            now = time.time()
+            cid = int(db.execute("INSERT INTO colleges (name, norm, created, updated, summary, logo) VALUES (?,?,?,?,?,?)",
+                                 (nm, norm(nm), now, now, r["summary"], r["logo"])).lastrowid)
+            db.execute("INSERT INTO states (college_id, doc) VALUES (?,?)", (cid, st["doc"]))
+            db.executemany("INSERT INTO sources (college_id, idx, name, data, edited) VALUES (?,?,?,?,?)",
+                           [(cid, s["idx"], s["name"], bytes(s["data"]), s["edited"]) for s in srcs])
+        return {"id": cid, "name": nm}
+    finally:
+        con.close()
+        tmp.cleanup()
