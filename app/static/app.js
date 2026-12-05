@@ -1724,7 +1724,7 @@ function admShow(tab) {
   admTab = tab; admStop();
   $$("#admsub button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.a === tab)));
   $("#adm-status").hidden = tab !== "status"; $("#adm-settings").hidden = tab !== "settings"; $("#adm-users").hidden = tab !== "users";
-  if (tab === "status") { admLoadStatus(); admTimer = setInterval(admLoadStatus, 5000); } else if (tab === "users") admLoadUsers(); else admLoadSettings();
+  if (tab === "status") { admLoadStatus(); admLoadSafety(); admTimer = setInterval(admLoadStatus, 5000); } else if (tab === "users") admLoadUsers(); else admLoadSettings();
 }
 $$("#admsub button").forEach((b) => b.addEventListener("click", () => admShow(b.dataset.a)));
 const admFmtTime = (t) => t ? new Date(t * 1000).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "–";
@@ -1753,6 +1753,36 @@ async function admLoadStatus() {
     : '<p class="muted">ยังไม่มีประวัติ (บันทึกตั้งแต่เริ่มใช้เวอร์ชันนี้)</p>';
   $("#adm_refresh").textContent = "หน้านี้อัปเดตเองทุก 5 วินาที · ล่าสุด " + new Date().toLocaleTimeString("th-TH");
 }
+const SNAP_WHY = { delete: "ก่อนลบวิทยาลัย", replace: "ก่อนอัปโหลดทับ", manual: "สั่งเอง" };
+async function admLoadSafety() {
+  try {
+    const sn = (await api("/api/admin/snapshots")).snapshots;
+    $("#adm_snaps").innerHTML = sn.length
+      ? `<table><tr><th>เมื่อ</th><th>เหตุผล</th><th>ขนาด</th><th></th></tr>${sn.map((x) => `<tr><td>${admFmtTime(x.time)}</td><td>${esc(SNAP_WHY[x.reason] || x.reason)}</td><td>${x.size >= 1048576 ? (x.size / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(x.size / 1024)) + " KB"}</td><td><button class="btn sm out" type="button" data-snap="${esc(x.name)}">ดูวิทยาลัยในสำเนานี้</button></td></tr><tr hidden data-box="${esc(x.name)}"><td colspan="4"></td></tr>`).join("")}</table>`
+      : '<p class="muted">ยังไม่มีสำเนา (จะมีเมื่อมีการลบวิทยาลัยหรืออัปโหลดทับข้อมูลเดิม)</p>';
+    $$("#adm_snaps [data-snap]").forEach((b) => b.addEventListener("click", async () => {
+      const box = $(`#adm_snaps [data-box="${CSS.escape(b.dataset.snap)}"]`), cell = box.firstElementChild;
+      if (!box.hidden) { box.hidden = true; return; }
+      try {
+        const cs = (await api(`/api/admin/snapshots/${encodeURIComponent(b.dataset.snap)}/colleges`)).colleges;
+        cell.innerHTML = cs.length ? cs.map((c) => `<div class="row"><span>${esc(c.name)} <small class="muted">${c.groups} กลุ่ม · แก้ไขล่าสุด ${admFmtTime(c.updated)}</small></span><button class="btn sm primary" type="button" data-restore="${c.id}">กู้คืนเป็นวิทยาลัยใหม่</button></div>`).join("") : '<span class="muted">ไม่มีวิทยาลัยที่มีข้อมูลในสำเนานี้</span>';
+        box.hidden = false;
+        $$("[data-restore]", cell).forEach((r) => r.addEventListener("click", async () => {
+          if (!confirm("กู้คืนวิทยาลัยนี้เป็นวิทยาลัยใหม่ (ไม่แตะข้อมูลที่มีอยู่) ใช่หรือไม่?")) return;
+          try { const g = await api(`/api/admin/snapshots/${encodeURIComponent(b.dataset.snap)}/restore-college`, { json: { college_id: Number(r.dataset.restore) } }); toast(`กู้คืนแล้ว: ${g.name}`, 5000); admLoadSafety(); } catch (e) { toast(e.message, 6000); }
+        }));
+      } catch (e) { toast(e.message, 6000); }
+    }));
+    const au = (await api("/api/admin/audit?limit=200")).rows;
+    $("#adm_audit").innerHTML = au.length
+      ? `<table><tr><th>เมื่อ</th><th>ผู้ใช้</th><th>การกระทำ</th><th>วิทยาลัย</th><th>รายละเอียด</th></tr>${au.map((x) => `<tr><td>${admFmtTime(x.ts)}</td><td>${esc(x.actor || "–")}</td><td>${esc(x.action)}</td><td>${esc(x.college || "–")}</td><td>${esc(x.detail || "")}</td></tr>`).join("")}</table>`
+      : '<p class="muted">ยังไม่มีบันทึก</p>';
+  } catch (e) { $("#adm_snap_msg").textContent = e.message; }
+}
+$("#adm_snap_now").addEventListener("click", async () => {
+  $("#adm_snap_msg").textContent = "กำลังสำรอง…";
+  try { await api("/api/admin/snapshots", { json: {} }); $("#adm_snap_msg").textContent = "สำรองแล้ว"; admLoadSafety(); } catch (e) { $("#adm_snap_msg").textContent = e.message; }
+});
 let admSpecs = [];
 async function admLoadSettings() {
   let d; try { d = await api("/api/admin/settings"); } catch (e) { toast(e.message, 6000); return; }

@@ -685,6 +685,11 @@
         <section class="panel"><h3>ตรวจสุขภาพระบบ</h3><ul class="admchecks" id="adm_checks"></ul></section>
         <section class="panel"><h3>งานจัดตารางที่กำลังทำ</h3><div id="adm_running"></div></section>
         <section class="panel"><h3>ประวัติการจัดตาราง <small class="muted">100 ครั้งล่าสุด ทุกวิทยาลัย</small></h3><p class="muted" id="adm_24h"></p><div class="tablewrap" id="adm_history"></div></section>
+        <section class="panel"><h3>สำเนาสำรองก่อนลบ / แทนที่ข้อมูล <small class="muted">ระบบทำให้เองทุกครั้งที่ลบวิทยาลัยหรืออัปโหลดทับข้อมูลเดิม</small></h3>
+          <p class="muted">กู้คืนได้ทีละวิทยาลัย โดยได้วิทยาลัยใหม่ชื่อ “… (กู้คืน)” ไม่แตะข้อมูลที่มีอยู่ ส่วนสำเนาทั้งฐานข้อมูลรายวันใช้ <code>tools/backup.py</code> (ดู DEPLOY.md)</p>
+          <div class="row"><button class="btn out sm" type="button" id="adm_snap_now">สำรองตอนนี้</button><span class="muted" id="adm_snap_msg" role="status"></span></div>
+          <div class="tablewrap" id="adm_snaps"></div></section>
+        <section class="panel"><h3>บันทึกการใช้งาน <small class="muted">ใครทำอะไรเมื่อไร 200 รายการล่าสุด</small></h3><div class="tablewrap" id="adm_audit"></div></section>
         <p class="muted" id="adm_refresh"></p>
       </div>
       <div id="adm-users" hidden>
