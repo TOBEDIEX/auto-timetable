@@ -533,13 +533,16 @@
               <button data-v="room" aria-pressed="false">ห้อง</button>
             </div>
             <select id="ent" aria-label="เลือกรายการ"></select>
-            <span class="chk wkpick" role="group" aria-label="เลือกสัปดาห์ที่จะดูหรือแก้" title="ดูหรือแก้ตารางเฉพาะสัปดาห์ที่เลือก โดยตารางหลักไม่เปลี่ยน">สัปดาห์
+            <div class="seg" id="wkmode" role="group" aria-label="ตารางที่ดูอยู่" title="ตารางหลักคือแพตเทิร์นที่ซ้ำทุกสัปดาห์ รายสัปดาห์คือแก้เฉพาะสัปดาห์ที่เลือก โดยตารางหลักไม่เปลี่ยน">
+              <button type="button" data-m="main" aria-pressed="true">ตารางหลัก</button>
+              <button type="button" data-m="week" aria-pressed="false">รายสัปดาห์</button>
+            </div>
+            <span class="chk wkpick" id="wkpick" hidden role="group" aria-label="เลือกสัปดาห์">
               <button type="button" class="btn sm out" id="wkprev" aria-label="สัปดาห์ก่อนหน้า">‹</button>
               <select id="wkdate" aria-label="เลือกสัปดาห์ที่จะดู"></select>
               <button type="button" class="btn sm out" id="wknext" aria-label="สัปดาห์ถัดไป">›</button>
               <button type="button" class="btn sm out" id="wkthis">สัปดาห์นี้</button>
             </span>
-            <button type="button" class="btn sm out" id="wkclear" hidden>กลับตารางหลัก</button>
             <label class="chk"><input type="checkbox" id="allperiods"> แสดงคาบถึง 20:00</label>
             <span class="spacer"></span>
             <details class="menu" id="exportmenu">
@@ -558,7 +561,8 @@
             </details>
           </div>
           <section class="panel dash" id="dashbox" hidden><div class="dashhead"><h3 id="dash_h">ภาพรวม</h3><button class="btn sm out" id="dash_toggle" type="button" aria-expanded="false" aria-controls="dash">แสดง</button></div><div id="dash" hidden></div></section>
-          <div class="board">
+          <div class="board" id="board">
+            <div class="wkbanner" id="wkbanner" role="status"></div>
             <div class="board-head" id="gridhead"></div>
             <div class="tablewrap" id="grid"></div>
           </div>

@@ -844,7 +844,8 @@ function wkReset() {
   $("#wk_sel").textContent = "กดที่คาบในตารางด้านบนเพื่อเลือก แล้วเลือกว่าจะย้าย สลับ หรือยกเลิกเฉพาะสัปดาห์นี้";
 }
 function weekPanel(g) {
-  const on = !!wkDate; $("#wkpanel").hidden = !on; $("#wkclear").hidden = !on; wkLast = g;
+  const on = !!wkDate; $("#wkpanel").hidden = !on; wkLast = g;
+  wkShowMode(g);
   if (!wkBuilt || on) wkRefresh();
   if (!on) { wkReset(); return; }
   wkReset();
@@ -908,19 +909,28 @@ function wkBuild() {
   const sel = $("#wkdate"), now = wkThisMonday(), weeks = new Set();
   for (let i = -2; i <= 15; i++) weeks.add(wkAdd(now, 7 * i));
   Object.keys(wkChanged).forEach((w) => weeks.add(w)); if (wkDate) weeks.add(wkDate);
-  sel.innerHTML = `<option value="">ตารางหลัก (ซ้ำทุกสัปดาห์)</option>` + [...weeks].sort().map((w) => `<option value="${w}">${esc(wkText(w))}</option>`).join("");
+  sel.innerHTML = [...weeks].sort().map((w) => `<option value="${w}">${esc(wkText(w))}</option>`).join("");
   sel.value = wkDate; wkBuilt = true;
 }
 async function wkRefresh() {
   try { const r = await api("/api/weeks"); wkChanged = Object.fromEntries((r.weeks || []).map((x) => [x.week, x.changes])); } catch { /* the list still works without the marks */ }
   wkBuild();
 }
+function wkShowMode(g) {   // one unmistakable answer to "which timetable am I looking at?"
+  const on = !!wkDate;
+  $$("#wkmode button").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.m === "week") === on)));
+  $("#wkpick").hidden = !on; $("#board").classList.toggle("weekmode", on);
+  $("#wkbanner").innerHTML = on
+    ? `<span>📅 กำลังดูตารางเฉพาะ ${esc(g && g.label ? "สัปดาห์ " + g.label : wkText(wkDate))}</span><small>ไม่ใช่ตารางหลัก · การแก้มีผลเฉพาะสัปดาห์นี้</small><span class="spacer"></span><button type="button" class="btn sm out" id="wkclear">กลับตารางหลัก</button>`
+    : `<span>📌 ตารางหลัก</span><small>แพตเทิร์นที่ซ้ำทุกสัปดาห์ · ตัวที่ส่งออกเป็นไฟล์ · ถ้าจะแก้เฉพาะสัปดาห์ใดสัปดาห์หนึ่ง กด “รายสัปดาห์”</small>`;
+  const c = $("#wkclear"); if (c) c.addEventListener("click", () => wkGo(""));
+}
 function wkGo(mon) { wkDate = mon || ""; wkReset(); wkBuild(); if (view) loadGrid().catch((e) => toast(e.message, 6000)); }
 $("#wkdate").addEventListener("change", () => wkGo($("#wkdate").value));
 $("#wkthis").addEventListener("click", () => wkGo(wkThisMonday()));
 $("#wkprev").addEventListener("click", () => wkGo(wkAdd(wkDate || wkThisMonday(), -7)));
 $("#wknext").addEventListener("click", () => wkGo(wkAdd(wkDate || wkThisMonday(), 7)));
-$("#wkclear").addEventListener("click", () => wkGo(""));
+$$("#wkmode button").forEach((b) => b.addEventListener("click", () => wkGo(b.dataset.m === "week" ? (wkDate || wkThisMonday()) : "")));
 async function loadGrid() {
   const g = wkDate ? await api(`/api/week/timetable?week=${wkDate}&view=${view}&id=${encodeURIComponent(entId)}`) : await api(`/api/timetable?view=${view}&id=${encodeURIComponent(entId)}`);
   const name = ($("#ent").selectedOptions[0] || {}).textContent || "";
