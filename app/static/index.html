@@ -9,6 +9,7 @@
 <link rel="preload" href="/static/fonts/BaiJamjuree-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/desktop.css" media="screen">
+<link rel="stylesheet" href="/static/regional.css" media="screen">
 </head>
 <body>
 
@@ -16,6 +17,7 @@
 <div id="login" class="entry" hidden>
   <div class="entry-toolbar">
     <button class="iconbtn entry-theme" type="button" id="themebtn2" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง"><svg width="18" height="18"><use href="#i-moon"/></svg></button>
+    <button class="skin-switch" type="button" aria-pressed="false"><svg aria-hidden="true"><use href="#i-layers"/></svg>หน้าตาระดับภาค</button>
   </div>
   <section class="entry-art" aria-hidden="true">
     <div class="art-grid" id="artgrid"></div>
@@ -102,6 +104,7 @@
       <a href="#admin" data-t="admin" class="admin-only">ผู้ดูแลระบบ</a>
     </nav>
     <div class="bar-right">
+      <button class="skin-switch" type="button" aria-pressed="false"><svg aria-hidden="true"><use href="#i-layers"/></svg>หน้าตาระดับภาค</button>
       <button class="iconbtn" id="themebtn" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง"><svg width="18" height="18"><use href="#i-moon"/></svg></button>
       <button class="iconbtn" id="guidebtn" aria-label="เปิดคู่มือแบบภาพ" title="คู่มือแบบภาพ" hidden style="font:700 18px var(--display)">?</button>
       <button class="iconbtn" id="bigtext" aria-label="ตัวอักษรใหญ่ขึ้น" aria-pressed="false" title="ตัวอักษรใหญ่ขึ้น" style="font:600 17px var(--display)">ก+</button>
@@ -339,6 +342,7 @@
       <a href="#" data-v="manual"><svg class="mi" aria-hidden="true"><use href="#i-book"/></svg><span class="ml">คู่มือการใช้งาน</span></a>
       <a href="#" data-v="admin" class="admin-only"><svg class="mi" aria-hidden="true"><use href="#i-shield"/></svg><span class="ml">ผู้ดูแลระบบ</span><span class="tabcount" id="menupending" hidden></span></a>
     </nav>
+    <button class="skin-switch" type="button" aria-pressed="false"><svg aria-hidden="true"><use href="#i-layers"/></svg>หน้าตาระดับภาค</button>
   </aside>
   <div class="sidebackdrop" id="sidebackdrop"></div>
   <main>
@@ -447,10 +451,9 @@
           <ol>
             <li><b>ใส่ไฟล์ข้อมูล</b><span>ไฟล์ CSV หรือ Excel ที่มีอยู่แล้ว ไม่ต้องจัดรูปแบบใหม่</span></li>
             <li><b>ระบบตรวจและจัดตาราง</b><span>ตรวจไฟล์ จัดตารางไม่ให้ครู ห้อง หรือกลุ่มเรียนชนกัน แล้วตรวจซ้ำอีกรอบ</span></li>
-            <li><b>ดูและปรับ</b><span>พิมพ์เงื่อนไขเป็นภาษาไทย เช่น “ครูสมชายไม่ว่างวันศุกร์” ระบบจัดให้ใหม่</span></li>
-            <li><b>ส่งออก</b><span>PDF หรือ Excel ตามแบบฟอร์มของวิทยาลัย</span></li>
+            <li><b>ตั้งเงื่อนไขและดูตาราง</b><span>เลือกครู ห้อง หรือคาบที่ต้องการ แล้วตรวจผลก่อนส่งออก</span></li>
+            <li><b>ส่งออก</b><span>ดาวน์โหลด CSV สำหรับกรรมการ หรือ PDF และ Excel สำหรับวิทยาลัย</span></li>
           </ol>
-          <p class="muted">ยังไม่มีไฟล์? กดข้อมูลตัวอย่างด้านซ้ายเพื่อลองก่อน</p>
         </aside>
       </div>
 
@@ -482,7 +485,7 @@
       <div id="schedbody" hidden>
         <div id="notice" class="notice" hidden role="status" aria-live="polite"></div>
         <div class="sum" id="sum"></div>
-        <div class="shortbar admin-only" id="shortbar" hidden>
+        <div class="shortbar" id="shortbar" hidden>
           <span id="shorttext"></span>
           <button type="button" class="btn sm" id="shortbtn">ดูทางเลือกเมื่อจัดตารางไม่ครบ</button>
         </div>

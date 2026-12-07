@@ -50,6 +50,29 @@ function toggleTheme() {
 $("#themebtn").addEventListener("click", toggleTheme);
 $("#themebtn2").addEventListener("click", toggleTheme);
 
+/* Appearance follows this browser. A link can opt in without changing the saved preference. */
+const skinSwitches = $$(".skin-switch");
+function applySkin(regional) {
+  const root = document.documentElement;
+  if (regional) root.dataset.skin = "regional";
+  else delete root.dataset.skin;
+  skinSwitches.forEach((button) => button.setAttribute("aria-pressed", String(regional)));
+}
+let regionalPreference = false;
+try { regionalPreference = localStorage.getItem("tt-skin") === "regional"; } catch { /* storage unavailable */ }
+const regionalLink = () => new URLSearchParams(location.search).get("skin") === "regional";
+applySkin(regionalLink() || regionalPreference);
+skinSwitches.forEach((button) => button.addEventListener("click", () => {
+  const regional = document.documentElement.dataset.skin !== "regional";
+  applySkin(regional);
+  try { localStorage.setItem("tt-skin", regional ? "regional" : ""); } catch { /* storage unavailable */ }
+  if (regionalLink()) {
+    const url = new URL(location.href);
+    url.searchParams.delete("skin");
+    history.replaceState(history.state, "", url);
+  }
+}));
+
 /* ---------- login ---------- */
 function paintArt() {
   const g = $("#artgrid"); if (!g) return;
@@ -162,7 +185,11 @@ $("#sg_save").addEventListener("click", async () => {
 });
 $("#loginform").addEventListener("submit", async (e) => {
   e.preventDefault(); const err = $("#lerr"); err.hidden = true;
-  try { await api("/api/login", { json: { username: $("#lu").value, password: $("#lp").value } }); await boot(); }
+  try {
+    await api("/api/login", { json: { username: $("#lu").value, password: $("#lp").value } });
+    window.scrollTo(0, 0);
+    await boot();
+  }
   catch (ex) { err.textContent = ex.message; err.hidden = false; }
 });
 $("#logout").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); forgetCollege(); location.reload(); });
@@ -965,6 +992,7 @@ async function loadScheduleInner() {
   document.body.classList.remove("reviewing");
   let rep;
   try { rep = await api("/api/report"); } catch {
+    paintShortBar(0);
     let st = null; try { st = await api("/api/status"); } catch { /* ignore */ }
     if (st && st.has_problem && me.role === "admin") { setSetupMode(true); await loadConditions(); return; }
     $("#noschedule").hidden = false; $("#schedbody").hidden = true; return;
