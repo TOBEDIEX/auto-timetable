@@ -65,14 +65,15 @@ function mgOpen(mode, row) {
   $("#mgd_warn").hidden = !(MG.hasSchedule || MG.conds);
   const box = $("#mgd_fields"); box.replaceChildren();
   d.columns.forEach((c) => {
-    const val = row ? row.cells[c.i] : "";
+    const suggest = !row && c.own && d.next_code;   // a new row: the next free code is filled in (it can still be changed)
+    const val = row ? row.cells[c.i] : (suggest ? d.next_code : "");
     let inp;
     if (c.ref) {
       inp = mgEl("select", { id: "mgf_" + c.i });
       const opts = (d.refs || {})[c.ref] || [];
       inp.append(mgEl("option", { value: "", text: c.free ? "(ไม่ระบุ)" : "– เลือก –" }));
       let hit = false;
-      opts.forEach((o) => { const sel = o.id === val; hit = hit || sel; inp.append(mgEl("option", { value: o.id, text: o.label ? `${o.id} · ${o.label}` : o.id, selected: sel })); });
+      opts.forEach((o) => { const ov = c.free && o.label ? o.label : o.id, sel = ov === val || o.id === val; hit = hit || sel; inp.append(mgEl("option", { value: ov, text: o.label ? `${o.id} · ${o.label}` : o.id, selected: sel })); });   // a person written as a name in the file stays a name
       if (val && !hit) { const byName = opts.find((o) => o.label === val); if (byName) inp.value = byName.id; else inp.append(mgEl("option", { value: val, text: val + " (ไม่พบในระบบ)", selected: true })); }
     } else {
       inp = mgEl("input", { id: "mgf_" + c.i, type: c.num ? "number" : "text", value: val, maxLength: 200 });
@@ -81,6 +82,7 @@ function mgOpen(mode, row) {
     }
     const lab = mgEl("label", { className: "mgfield" }, [mgEl("span", { text: c.label }), inp]);
     if (c.own && mode === "edit") lab.append(mgEl("small", { className: "muted", text: "รหัสแก้ไม่ได้ ถ้าจะเปลี่ยน ให้ลบแล้วเพิ่มใหม่" }));
+    else if (suggest) lab.append(mgEl("small", { className: "muted", text: "ระบบใส่รหัสถัดไปให้ เปลี่ยนได้ถ้าต้องการ" }));
     else if (c.help) lab.append(mgEl("small", { className: "muted", text: c.help }));
     box.append(lab);
   });

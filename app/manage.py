@@ -29,8 +29,11 @@ LABEL = {"capacity": "ความจุ (ที่นั่ง)", "type": "ป�
          "subject": "ชื่อวิชา", "group_id": "กลุ่มเรียน", "teacher_id": "ครู", "subject_id": "วิชา", "periods": "คาบต่อสัปดาห์", "room_type": "ประเภทห้องที่ใช้",
          "block": "คาบติดกัน", "fixed_time": "ล็อกเวลา", "joint": "เรียนรวมกับ", "max_per_day": "สอนสูงสุดต่อวัน (คาบ)", "unavailable": "เวลาที่ไม่ว่าง",
          "role": "ตำแหน่ง", "dept": "แผนก", "every_day": "ต้องสอนทุกวัน", "min_per_week": "สอนอย่างน้อย/สัปดาห์", "max_per_week": "สอนไม่เกิน/สัปดาห์",
-         "theory": "ทฤษฎี (ชม.)", "practice": "ปฏิบัติ (ชม.)", "credit": "หน่วยกิต"}
-NUMERIC = {"capacity", "size", "student_count", "periods", "block", "max_per_day", "min_per_week", "max_per_week", "theory", "practice", "credit"}
+         "theory": "ทฤษฎี (ชม.)", "practice": "ปฏิบัติ (ชม.)", "credit": "หน่วยกิต",
+         # the competition's own column names
+         "group_code": "รหัสกลุ่มตามทะเบียน", "advisor_name": "ครูที่ปรึกษา", "department": "แผนก", "room_type": "ประเภทห้อง",
+         "theory_hours": "ทฤษฎี (ชม.)", "practice_hours": "ปฏิบัติ (ชม.)"}
+NUMERIC = {"capacity", "size", "student_count", "periods", "block", "max_per_day", "min_per_week", "max_per_week", "theory", "practice", "credit", "theory_hours", "practice_hours"}
 HELP = {"unavailable": "เช่น จ.1;จ.2;ศ (ใช้ ; คั่น)", "fixed_time": "เช่น พ.8;พ.9 (เว้นว่างถ้าให้ระบบจัดเอง)", "joint": "ชื่อเดียวกันของวิชาที่เรียนรวมกัน", "every_day": "ใส่ 1 ถ้าใช่",
         "type": "เช่น ทั่วไป แล็บ สนาม", "room_type": "เช่น ทั่วไป แล็บ สนาม"}
 
@@ -68,7 +71,7 @@ def _columns(role: str, headers: list) -> list[dict]:
         name = (key == "name" or (role == "courses" and key == "subject")) or (off and role in OFFICIAL_NAME and h == OFFICIAL_NAME[role])
         ref = None
         if not own:
-            if key == "advisor":
+            if key in ("advisor", "advisor_name"):
                 ref = "teachers"
             elif key == "teacher_id" and role != "teachers":
                 ref = "teachers"
@@ -81,9 +84,9 @@ def _columns(role: str, headers: list) -> list[dict]:
         elif name and role in NAME_LABEL:
             label = NAME_LABEL[role]
         else:
-            label = LABEL.get(key) or h or f"คอลัมน์ {i + 1}"
+            label = ("ประเภทห้อง" if role == "rooms" and key in ("type", "room_type") else LABEL.get(key)) or h or f"คอลัมน์ {i + 1}"
         cols.append({"i": i, "header": h, "label": label, "own": bool(own), "name": bool(name), "ref": ref, "num": key in NUMERIC, "help": HELP.get(key, ""),
-                     "free": key == "advisor"})
+                     "free": key in ("advisor", "advisor_name")})
     return cols
 
 
@@ -169,6 +172,18 @@ def _used(use: dict, role: str, r: list, own: Optional[int], nm: Optional[int]) 
     return d.get(code, 0) + (d.get(name, 0) if name and name != code else 0)
 
 
+def next_code(codes: list) -> str:
+    """The code the next new row would naturally have (G05 -> G06, T014 -> T015); '' when the existing codes show no pattern."""
+    pats = [re.fullmatch(r"(\D*)(\d+)", c.strip()) for c in codes if c.strip()]
+    pats = [m for m in pats if m]
+    if not pats:
+        return ""
+    prefix = max({m.group(1) for m in pats}, key=lambda p: sum(1 for m in pats if m.group(1) == p))
+    same = [m for m in pats if m.group(1) == prefix]
+    width = max(len(m.group(2)) for m in same)
+    return prefix + str(max(int(m.group(2)) for m in same) + 1).zfill(width)
+
+
 def rows(files: list, key: str, q: str, offset: int, limit: int) -> dict:
     tabs = tables(files)
     t = next((x for x in tabs if x["key"] == key), None)
@@ -188,7 +203,8 @@ def rows(files: list, key: str, q: str, offset: int, limit: int) -> dict:
         hit.append({"r": i, "cells": r, "used": _used(use, t["role"], r, own, nm)})
     need = {c["ref"] for c in cols if c["ref"]}
     opts = {k: v for k, v in _entity_options(files, tabs).items() if k in need}
-    return {**{k: t[k] for k in ("key", "role", "title", "hint", "file", "idx", "sheet", "columns", "version")}, "total": len(hit), "offset": offset,
+    codes = [r[own].strip() for _i, r in _data_rows(grid, t["head"], len(cols))] if own is not None and t["role"] in ENTITY else []
+    return {**{k: t[k] for k in ("key", "role", "title", "hint", "file", "idx", "sheet", "columns", "version")}, "next_code": next_code(codes), "total": len(hit), "offset": offset,
             "rows": hit[offset:offset + limit], "refs": opts}
 
 

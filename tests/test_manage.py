@@ -81,3 +81,33 @@ def test_stale_page_is_refused(api):
     c, h = api
     t = _tab(c, h, "rooms")
     assert _save(c, h, t, op="add", values={"0": "R9", "1": "ห้องใหม่"}, version="stale").status_code == 422
+
+
+JD = os.path.join(os.path.dirname(__file__), "fixtures", "judges_ds")
+
+
+def _judges(c):
+    files = [("files", (n, open(os.path.join(JD, n), "rb").read(), "text/csv")) for n in sorted(os.listdir(JD)) if n.endswith(".csv")]
+    r = c.post("/api/auto/import", files=files, data={"start": "false"}, headers={"X-College-New": quote("วิทยาลัยกรรมการ" + os.urandom(3).hex())})
+    assert r.status_code == 200, r.text
+    return {"X-College": r.headers["x-college"]}
+
+
+def test_the_judges_own_columns_are_named_in_thai_and_the_next_code_is_offered(api):
+    c, _ = api
+    h = _judges(c)
+    g = _tab(c, h, "groups")
+    assert [x["label"] for x in g["columns"]] == ["รหัสกลุ่ม", "รหัสกลุ่มตามทะเบียน", "ชื่อกลุ่ม", "ครูที่ปรึกษา"]
+    adv = next(x for x in g["columns"] if x["label"] == "ครูที่ปรึกษา")
+    assert adv["ref"] == "teachers" and adv["free"]                      # a list of teachers, not a box to type in
+    d = _rows(c, h, g["key"])
+    assert d["next_code"] == "G06"                                       # the new group's code is suggested
+    assert {o["label"] for o in d["refs"]["teachers"]}                    # the teachers to choose from
+    room = _tab(c, h, "rooms")
+    assert "ประเภทห้อง" in [x["label"] for x in room["columns"]]
+    assert [x["label"] for x in _tab(c, h, "subjects")["columns"]][-3:] == ["ทฤษฎี (ชม.)", "ปฏิบัติ (ชม.)", "หน่วยกิต"]
+
+
+def test_next_code_follows_the_codes_already_there():
+    from app.manage import next_code
+    assert next_code(["G01", "G02", "G05"]) == "G06" and next_code(["T009", "T010"]) == "T011" and next_code([]) == "" and next_code(["ครู", "ก"]) == ""
