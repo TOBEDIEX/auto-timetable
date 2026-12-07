@@ -1246,6 +1246,7 @@ function renderTests(rep) {
 /* ---------- picture guide: opens on entry (unless switched off), from the ? button, and sits in the manual ---------- */
 let guideSlides = [], gi = 0;
 function showSlide(i) {
+  if (document.documentElement.dataset.skin === "regional") return;
   gi = Math.max(0, Math.min(guideSlides.length - 1, i));
   $("#gimg").src = guideSlides[gi]; $("#gimg").alt = `คู่มือแบบภาพ ภาพที่ ${gi + 1} จาก ${guideSlides.length}`;
   $("#gcount").textContent = `${gi + 1} / ${guideSlides.length}`;
@@ -1254,8 +1255,14 @@ function showSlide(i) {
   $("#gnext").textContent = last ? "เริ่มใช้งาน ✓" : "ถัดไป ▶";
 }
 function openGuide() {
-  if (!guideSlides.length) return;
+  const regional = document.documentElement.dataset.skin === "regional";
+  if (!regional && !guideSlides.length) return;
   const d = $("#guide"); if (!d.open) d.showModal();
+  if (regional) {
+    $("#gviewer").hidden = me?.role === "admin";
+    $("#gnext").textContent = "เริ่มใช้งาน";
+    return;
+  }
   showSlide(0);
 }
 function closeGuide() {
@@ -1276,7 +1283,10 @@ $("#guidebtn").addEventListener("click", openGuide);
 $("#gopen").addEventListener("click", openGuide);
 $("#gclose").addEventListener("click", closeGuide);
 $("#gprev").addEventListener("click", () => showSlide(gi - 1));
-$("#gnext").addEventListener("click", () => { if (gi >= guideSlides.length - 1) closeGuide(); else showSlide(gi + 1); });
+$("#gnext").addEventListener("click", () => {
+  if (document.documentElement.dataset.skin === "regional" || gi >= guideSlides.length - 1) closeGuide();
+  else showSlide(gi + 1);
+});
 $("#gskip").addEventListener("change", () => { try { localStorage.setItem("tt_guide_off", $("#gskip").checked ? "1" : "0"); } catch { /* ignore */ } });
 $("#guide").addEventListener("click", (e) => { if (e.target === $("#guide")) closeGuide(); });   // click on the dim backdrop
 $("#guide").addEventListener("keydown", (e) => { if (e.key === "ArrowRight") showSlide(gi + 1); else if (e.key === "ArrowLeft") showSlide(gi - 1); });
@@ -1342,7 +1352,7 @@ function applyStep(n) {   // on the schedule page
   if (n === 2 || n === 3) { showPrep(n); loadPrep(); return; }
   if (n === 4) { applySview(); if (hasS) { hidePrep(); goTab("settings"); setStepper(4); } else showPrep(4); return; }
   if (!hasS) return;
-  hidePrep(); $("#exportmenu").open = false; goTab("grid"); setStepper(5);
+  hidePrep(); $("#exportmenu").open = false; goTab("grid"); setStepper(n);
   if (n === 6) { $("#exportmenu").open = true; $("#exportmenu").scrollIntoView({ behavior: "smooth", block: "center" }); }
 }
 function goStep(n) {

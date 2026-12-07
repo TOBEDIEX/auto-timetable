@@ -106,7 +106,7 @@
     <div class="bar-right">
       <button class="skin-switch" type="button" aria-pressed="false"><svg aria-hidden="true"><use href="#i-layers"/></svg>หน้าตาระดับภาค</button>
       <button class="iconbtn" id="themebtn" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง"><svg width="18" height="18"><use href="#i-moon"/></svg></button>
-      <button class="iconbtn" id="guidebtn" aria-label="เปิดคู่มือแบบภาพ" title="คู่มือแบบภาพ" hidden style="font:700 18px var(--display)">?</button>
+      <button class="iconbtn" id="guidebtn" aria-label="เปิดคู่มือการใช้งาน" title="คู่มือการใช้งาน" hidden style="font:700 18px var(--display)">?</button>
       <button class="iconbtn" id="bigtext" aria-label="ตัวอักษรใหญ่ขึ้น" aria-pressed="false" title="ตัวอักษรใหญ่ขึ้น" style="font:600 17px var(--display)">ก+</button>
       <div class="who"><button class="whobtn" id="whobtn" type="button" disabled aria-label="โปรไฟล์ของฉัน"><span class="avatar" id="avatar">A</span><span class="whoinfo"><b id="whoname">admin</b><small id="whorole"></small></span></button><button class="iconbtn account-action" id="chgpw" type="button" hidden aria-label="เปลี่ยนรหัสผ่าน" title="เปลี่ยนรหัสผ่าน"><svg width="18" height="18" aria-hidden="true"><use href="#i-key"/></svg></button><button class="iconbtn account-action" id="logout" type="button" aria-label="ออกจากระบบ" title="ออกจากระบบ"><svg width="18" height="18" aria-hidden="true"><use href="#i-logout"/></svg></button></div>
     </div>
@@ -117,6 +117,17 @@
     <div class="gbox">
       <div class="ghead"><b id="guidetitle">คู่มือเริ่มต้นใช้งาน</b><span id="gcount" class="muted"></span><button class="btn sm" id="gclose" type="button" aria-label="ปิดคู่มือ">ปิด ✕</button></div>
       <div class="gstage"><img id="gimg" alt="คู่มือแบบภาพ"></div>
+      <div class="regional-guide regional-only">
+        <ol class="admin-only">
+          <li><b>เพิ่มไฟล์ต้นทาง</b><span>ตั้งชื่อวิทยาลัยและเลือกไฟล์ หรือเริ่มจากข้อมูลตัวอย่าง</span></li>
+          <li><b>ตรวจข้อมูลและจัดตาราง</b><span>ดูแถบขั้นตอนด้านบนเพื่อตรวจไฟล์ รวมข้อมูล และใส่เงื่อนไขก่อนกดจัดตาราง</span></li>
+          <li><b>ดูตารางและส่งออก</b><span>เลือกกลุ่มเรียน ครู หรือห้องจากแผงเลือกตาราง แล้วอ่านผลตรวจเหนือกระดานก่อนดาวน์โหลด</span></li>
+        </ol>
+        <ol id="gviewer" hidden>
+          <li><b>เปิดวิทยาลัย</b><span>เลือกวิทยาลัยที่คุณมีสิทธิ์จากเมนูวิทยาลัย</span></li>
+          <li><b>ดูตารางหรือค้นหา</b><span>เลือกตารางหลักหรือรายสัปดาห์จากแผงเลือกตาราง แตะคาบเพื่อดูรายละเอียด</span></li>
+        </ol>
+      </div>
       <div class="gnav">
         <button class="btn lg" id="gprev" type="button">◀ ก่อนหน้า</button>
         <button class="btn primary lg" id="gnext" type="button">ถัดไป ▶</button>
@@ -409,40 +420,51 @@
 
     <!-- ============ นำเข้าข้อมูล ============ -->
     <section id="overview" class="page">
-
+      <div class="regional-intake regional-only">
+        <div>
+          <h2>เริ่มจัดตารางเรียน</h2>
+          <p>ตั้งชื่อวิทยาลัยและเพิ่มไฟล์ต้นทาง ระบบจะตรวจข้อมูลก่อนให้คุณตั้งเงื่อนไขและจัดตาราง</p>
+        </div>
+        <div class="intake-pattern" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
       <div class="homegrid solo" id="homegrid">
         <section class="import admin-only" id="import" aria-labelledby="imph">
-          <h2 id="imph">นำเข้าข้อมูล</h2>
+          <h2 id="imph"><span class="classic-only">นำเข้าข้อมูล</span><span class="regional-only">เพิ่มไฟล์ต้นทาง</span></h2>
           <form class="setup" id="setup" onsubmit="return false">
-            <label for="cname">ชื่อวิทยาลัย</label>
-            <input id="cname" list="cnames" autocomplete="off" maxlength="120" placeholder="เช่น วิทยาลัยเทคนิคร้อยเอ็ด">
-            <datalist id="cnames"></datalist>
-            <label class="drop" id="drop" for="files" tabindex="0">
-              <svg width="28" height="28" aria-hidden="true"><use href="#i-up"/></svg>
-              <b>วางไฟล์ที่นี่ หรือคลิกเลือกไฟล์</b>
-              <span>CSV · Excel · JSON · ZIP เลือกได้หลายไฟล์</span>
-            </label>
-            <input id="files" type="file" multiple accept=".csv,.xlsx,.xlsm,.json,.tsv,.txt,.zip,.rar,.7z,.tar,.gz,.tgz" hidden>
-            <div class="staged" id="staged" hidden aria-live="polite">
-              <p class="staged-h"><b>ไฟล์ที่เลือกไว้ (ยังไม่ได้ส่ง)</b> <span id="staged_hint" class="muted"></span></p>
-              <ul id="staged_list"></ul>
-              <p class="muted" id="staged_miss" hidden></p>
-              <div class="row"><button class="btn primary" type="button" id="stage_go">เริ่มอ่านไฟล์</button><button class="btn out" type="button" id="stage_more">เพิ่มไฟล์</button><button class="btn out" type="button" id="stage_clear">ล้างรายการ</button></div>
+            <div class="import-fields">
+              <label for="cname">ชื่อวิทยาลัย</label>
+              <input id="cname" list="cnames" autocomplete="off" maxlength="120" placeholder="เช่น วิทยาลัยเทคนิคร้อยเอ็ด">
+              <datalist id="cnames"></datalist>
+              <label class="drop" id="drop" for="files" tabindex="0">
+                <svg width="28" height="28" aria-hidden="true"><use href="#i-up"/></svg>
+                <b>วางไฟล์ที่นี่ หรือคลิกเลือกไฟล์</b>
+                <span>CSV · Excel · JSON · ZIP เลือกได้หลายไฟล์</span>
+              </label>
+              <input id="files" type="file" multiple accept=".csv,.xlsx,.xlsm,.json,.tsv,.txt,.zip,.rar,.7z,.tar,.gz,.tgz" hidden>
+              <div class="staged" id="staged" hidden aria-live="polite">
+                <p class="staged-h"><b>ไฟล์ที่เลือกไว้ (ยังไม่ได้ส่ง)</b> <span id="staged_hint" class="muted"></span></p>
+                <ul id="staged_list"></ul>
+                <p class="muted" id="staged_miss" hidden></p>
+                <div class="row"><button class="btn primary" type="button" id="stage_go">เริ่มอ่านไฟล์</button><button class="btn out" type="button" id="stage_more">เพิ่มไฟล์</button><button class="btn out" type="button" id="stage_clear">ล้างรายการ</button></div>
+              </div>
             </div>
-            <p class="hero-sample"><span>ไม่มีไฟล์ ลองข้อมูลตัวอย่าง</span><button class="chip" data-sample="small" type="button">เล็ก</button><button class="chip" data-sample="medium" type="button">กลาง</button><button class="chip" data-sample="large" type="button">ใหญ่</button></p>
-            <p class="hero-template"><span>แม่แบบไฟล์ (ดูรูปแบบแล้วแก้เป็นข้อมูลของคุณ)</span><a class="chip" href="/api/template/official" download>ชุด 7 ไฟล์ CSV (ZIP)</a><a class="chip" href="/api/template/xlsx" download>Excel</a><a class="chip" href="/api/template/csv" download>CSV แบบตารางเดียว (ZIP)</a><a class="chip" href="/api/template/json" download>JSON</a></p>
-            <details class="more" id="moreopt">
-              <summary>ตัวเลือกเพิ่มเติม</summary>
-              <fieldset class="opt">
-                <legend>วิธีจัดตาราง</legend>
-                <div class="methods" id="methods">
-                  <label class="mcard"><input type="radio" name="method" value="cpsat" checked><span><b>CP-SAT <em>แนะนำ</em></b><small>แม่นยำ ไม่ให้คาบชนกัน</small></span></label>
-                  <label class="mcard"><input type="radio" name="method" value="ga"><span><b>Genetic Algorithm</b><small>สุ่มและคัดเลือกตารางที่ดี</small></span></label>
-                  <label class="mcard"><input type="radio" name="method" value="greedy"><span><b>Greedy</b><small>เร็ว วิธีพื้นฐาน</small></span></label>
-                  <label class="mcard"><input type="radio" name="method" value="compare"><span><b>เทียบทุกวิธี</b><small>ใช้ตอนนำเสนอ ช้ากว่า</small></span></label>
-                </div>
-              </fieldset>
-            </details>
+            <div class="import-resources">
+              <h3 class="regional-only">ข้อมูลสำหรับเริ่มต้น</h3>
+              <p class="hero-sample"><span>ไม่มีไฟล์ ลองข้อมูลตัวอย่าง</span><button class="chip" data-sample="small" type="button">เล็ก</button><button class="chip" data-sample="medium" type="button">กลาง</button><button class="chip" data-sample="large" type="button">ใหญ่</button></p>
+              <p class="hero-template"><span>แม่แบบไฟล์ (ดูรูปแบบแล้วแก้เป็นข้อมูลของคุณ)</span><a class="chip" href="/api/template/official" download>ชุด 7 ไฟล์ CSV (ZIP)</a><a class="chip" href="/api/template/xlsx" download>Excel</a><a class="chip" href="/api/template/csv" download>CSV แบบตารางเดียว (ZIP)</a><a class="chip" href="/api/template/json" download>JSON</a></p>
+              <details class="more" id="moreopt">
+                <summary>ตัวเลือกเพิ่มเติม</summary>
+                <fieldset class="opt">
+                  <legend>วิธีจัดตาราง</legend>
+                  <div class="methods" id="methods">
+                    <label class="mcard"><input type="radio" name="method" value="cpsat" checked><span><b>CP-SAT <em>แนะนำ</em></b><small>แม่นยำ ไม่ให้คาบชนกัน</small></span></label>
+                    <label class="mcard"><input type="radio" name="method" value="ga"><span><b>Genetic Algorithm</b><small>สุ่มและคัดเลือกตารางที่ดี</small></span></label>
+                    <label class="mcard"><input type="radio" name="method" value="greedy"><span><b>Greedy</b><small>เร็ว วิธีพื้นฐาน</small></span></label>
+                    <label class="mcard"><input type="radio" name="method" value="compare"><span><b>เทียบทุกวิธี</b><small>ใช้ตอนนำเสนอ ช้ากว่า</small></span></label>
+                  </div>
+                </fieldset>
+              </details>
+            </div>
           </form>
         </section>
 
@@ -535,23 +557,29 @@
           </div>
 
           <div class="toolbar">
-            <div class="seg" id="vm" role="group" aria-label="มุมมอง">
-              <button data-v="group" aria-pressed="true">กลุ่มเรียน</button>
-              <button data-v="teacher" aria-pressed="false">ครู</button>
-              <button data-v="room" aria-pressed="false">ห้อง</button>
+            <div class="view-fields">
+              <h3 class="regional-only">เลือกตาราง</h3>
+              <div class="seg" id="vm" role="group" aria-label="มุมมอง">
+                <button data-v="group" aria-pressed="true">กลุ่มเรียน</button>
+                <button data-v="teacher" aria-pressed="false">ครู</button>
+                <button data-v="room" aria-pressed="false">ห้อง</button>
+              </div>
+              <select id="ent" aria-label="เลือกรายการ"></select>
             </div>
-            <select id="ent" aria-label="เลือกรายการ"></select>
-            <div class="seg" id="wkmode" role="group" aria-label="ตารางที่ดูอยู่" title="ตารางหลักคือแพตเทิร์นที่ซ้ำทุกสัปดาห์ รายสัปดาห์คือแก้เฉพาะสัปดาห์ที่เลือก โดยตารางหลักไม่เปลี่ยน">
-              <button type="button" data-m="main" aria-pressed="true">ตารางหลัก</button>
-              <button type="button" data-m="week" aria-pressed="false">รายสัปดาห์</button>
+            <div class="view-period">
+              <h3 class="regional-only">ช่วงเวลา</h3>
+              <div class="seg" id="wkmode" role="group" aria-label="ตารางที่ดูอยู่" title="ตารางหลักคือแพตเทิร์นที่ซ้ำทุกสัปดาห์ รายสัปดาห์คือแก้เฉพาะสัปดาห์ที่เลือก โดยตารางหลักไม่เปลี่ยน">
+                <button type="button" data-m="main" aria-pressed="true">ตารางหลัก</button>
+                <button type="button" data-m="week" aria-pressed="false">รายสัปดาห์</button>
+              </div>
+              <span class="chk wkpick" id="wkpick" hidden role="group" aria-label="เลือกสัปดาห์">
+                <button type="button" class="btn sm out" id="wkprev" aria-label="สัปดาห์ก่อนหน้า">‹</button>
+                <select id="wkdate" aria-label="เลือกสัปดาห์ที่จะดู"></select>
+                <button type="button" class="btn sm out" id="wknext" aria-label="สัปดาห์ถัดไป">›</button>
+                <button type="button" class="btn sm out" id="wkthis">สัปดาห์นี้</button>
+              </span>
+              <label class="chk"><input type="checkbox" id="allperiods"> แสดงถึง 20:00</label>
             </div>
-            <span class="chk wkpick" id="wkpick" hidden role="group" aria-label="เลือกสัปดาห์">
-              <button type="button" class="btn sm out" id="wkprev" aria-label="สัปดาห์ก่อนหน้า">‹</button>
-              <select id="wkdate" aria-label="เลือกสัปดาห์ที่จะดู"></select>
-              <button type="button" class="btn sm out" id="wknext" aria-label="สัปดาห์ถัดไป">›</button>
-              <button type="button" class="btn sm out" id="wkthis">สัปดาห์นี้</button>
-            </span>
-            <label class="chk"><input type="checkbox" id="allperiods"> แสดงถึง 20:00</label>
             <span class="spacer"></span>
             <details class="menu" id="exportmenu">
               <summary class="btn primary">ส่งออกและพิมพ์</summary>
@@ -742,9 +770,9 @@
     </section>
 
     <section id="manual" class="page manual" hidden>
-      <div class="card" id="manual-pics" hidden><div class="cardhead">คู่มือแบบภาพ</div><div class="cardbody">
+      <div class="card" id="manual-pics" hidden><div class="cardhead"><span class="classic-only">คู่มือแบบภาพ</span><span class="regional-only">คู่มือเริ่มต้นใช้งาน</span></div><div class="cardbody">
         <div class="gallery" id="gallery"></div>
-        <button class="btn lg" id="gopen" type="button">เปิดดูทีละภาพ</button>
+        <button class="btn lg" id="gopen" type="button"><span class="classic-only">เปิดดูทีละภาพ</span><span class="regional-only">ดูวิธีเริ่มใช้งาน</span></button>
       </div></div>
       <div class="card"><div class="cardbody">
         <p style="margin:0 0 6px"><b>ระบบจัดตารางสอนอัตโนมัติ</b> รับไฟล์ข้อมูลของวิทยาลัย แล้วจัดตารางกลุ่มเรียน ครู และห้อง ให้ไม่ชนกันตามเงื่อนไขที่กำหนด พร้อมรายงานและส่งออกไฟล์</p>
@@ -760,7 +788,7 @@
           <li><b>นำเข้าข้อมูล</b> ใส่ชื่อวิทยาลัยแล้ววางไฟล์ (หรือใช้ข้อมูลตัวอย่าง) ระบบตรวจและรวมไฟล์ให้</li>
           <li><b>กด จัดตาราง</b> ปุ่มเดียว ระบบเลือกวิธีแบ่งคาบเอง แล้วดูผลที่ <b>ตารางทั้งหมด</b> และ <b>สรุปผล</b></li>
         </ol>
-        <p>เมนูซ้ายเรียงตามลำดับการทำงาน: หน้าแรก · วิทยาลัย · นำเข้าข้อมูล · จัดการข้อมูล · เงื่อนไข · จัดตาราง · ตารางทั้งหมด · ค้นหา · สรุปผล เมนูสีจางคือยังเปิดไม่ได้ กดแล้วระบบบอกเหตุผล</p>
+        <p><span class="classic-only">เมนูซ้ายเรียงตามลำดับการทำงาน: หน้าแรก · วิทยาลัย · นำเข้าข้อมูล · จัดการข้อมูล · เงื่อนไข · จัดตาราง · ตารางทั้งหมด · ค้นหา · สรุปผล</span><span class="regional-only">แถบขั้นตอนพาจากอัปโหลดไปจนถึงส่งออก ใช้เมนูหลักเพื่อเปิดวิทยาลัย ค้นหา หรือดูสรุปผล</span> เมนูสีจางคือยังเปิดไม่ได้ กดแล้วระบบบอกเหตุผล</p>
         <p>ใช้รหัสผ่านที่ระบบตั้งตอนติดตั้ง หรือขอรหัสผ่านจากผู้ดูแลระบบ</p>
         <table class="kv"><tr><th>บัญชีเริ่มต้น</th><th>สิทธิ์</th></tr>
           <tr><td class="mono">admin</td><td>ผู้ดูแล: นำเข้า จัดตาราง ตั้งค่า</td></tr>
