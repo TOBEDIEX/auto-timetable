@@ -5,6 +5,9 @@ description: How the OR-Tools CP-SAT timetable model in app/solvers/cpsat.py is 
 
 # CP-SAT modeling for the timetable
 
+> **Keep current - always.** What is written here comes from the rules, data and code of the rounds seen so far (state: Dec 2026, regional prep). When the judges hand out a new rule, column, lottery list or validator behaviour, **that comes first**: follow it, probe the judges' real validator, then update this skill (and `retc-rules-catalog`) in the same change. If this file and the validator disagree, the validator wins.
+
+
 ## Shape of the model (`app/solvers/cpsat.py`)
 - **Unit** = one session of a course (`Problem.units()`, block lengths from `piece_lengths`). Each unit has options (day, start) from `common.build_options`, filtered by teacher/group/room availability, forbids, pins and breaks.
 - **Stage 1** chooses *when*. Rooms are not variables here: a **Hall-type capacity constraint** per room type and size threshold is enough because eligible rooms are nested (capacity ≥ group size). This keeps hundreds of groups tractable.
@@ -31,3 +34,33 @@ description: How the OR-Tools CP-SAT timetable model in app/solvers/cpsat.py is 
 - Short runs leave subjects unplaced; judges' data needs about 20-45 s. Never export a timetable from a 5 s run as a fixture.
 - Do not read a variable's value after a timeout without checking solver status.
 - Do not rely on exact placements in tests; assert properties (no clash, all placed, rule respected).
+
+## Standalone essentials (rebuild from this alone)
+Model sketch with OR-Tools (`pip install ortools`): one boolean per (unit, option), exactly-one-or-unplaced per unit, no-overlap by resource and slot, a big reward for placing.
+```python
+from ortools.sat.python import cp_model
+m = cp_model.CpModel()
+BIG = 10_000                                   # placing a period is worth far more than any wish
+x = {}                                         # x[u, o] = unit u starts at option o = (day, start)
+for u in units:                                # unit = one block of a course (length 1..4 periods)
+    for o in options[u]:                       # options pre-filtered: teacher free, group free, not in break, inside a run
+        x[u, o] = m.NewBoolVar(f"x{u}_{o}")
+    placed = sum(x[u, o] for o in options[u])
+    m.Add(placed <= 1)                         # NOT == 1: a unit may stay unplaced, so the model is never infeasible
+def covers(u, o):                              # the (day, period) cells a unit occupies
+    d, s = o; return [(d, s + i) for i in range(length[u])]
+for res in ("teacher", "group"):               # at most one unit per resource per cell
+    for key, cell in resource_cells[res]:
+        m.Add(sum(x[u, o] for u, o in cell_users[res][key, cell]) <= 1)
+# rooms (stage 1): Hall-type bound per room type per cell: units needing type T <= number of rooms of type T
+m.Maximize(BIG * sum(length[u] * sum(x[u, o] for o in options[u]) for u in units) - soft_penalty)
+solver = cp_model.CpSolver(); solver.parameters.max_time_in_seconds = limit; solver.parameters.random_seed = 1
+solver.parameters.num_workers = 1              # deterministic; more workers = faster but may differ run to run
+```
+- **Two phases**: A maximise placements only; B fix `placed >= A` and minimise soft terms, with A's solution as a hint (`m.AddHint`). Wishes must never cost a placement.
+- **Rooms in two stages**: stage 1 decides *when*, with a Hall-type count per room type (eligible rooms are nested by capacity); stage 2 assigns concrete rooms best-fit first.
+- **Joint classes**: force paired groups to the same option; count the teacher and room once.
+- **Stable regenerate**: add `KEEP_WEIGHT * (1 - x[u, previous_option])` so a new rule moves as few blocks as possible.
+- **Block policy**: block lengths from `piece_lengths(periods, max_block)`; options only start inside an unbroken run (never across lunch/break); default max block 4 (5 if a 5-period unbroken afternoon exists). Rule "ห้ามซอยคาบ" = fewest blocks, one block per day per subject (see `retc-rules-catalog` §5.1).
+- Scale: > ~60,000 start variables -> batches of groups with already-fixed occupancy; fall back to greedy for a batch that cannot finish. Time limit about `10 + units/8` s (max 240); real judge-size data needs 20-45 s.
+- Tests assert **properties** (no clash, all placed, rule respected), never exact placements.

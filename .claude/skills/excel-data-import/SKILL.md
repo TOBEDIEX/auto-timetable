@@ -5,6 +5,9 @@ description: How the system reads timetable data from the competition's 7 CSV fi
 
 # Excel / CSV data import
 
+> **Keep current - always.** What is written here comes from the rules, data and code of the rounds seen so far (state: Dec 2026, regional prep). When the judges hand out a new rule, column, lottery list or validator behaviour, **that comes first**: follow it, probe the judges' real validator, then update this skill (and `retc-rules-catalog`) in the same change. If this file and the validator disagree, the validator wins.
+
+
 ## Formats (README "รูปแบบข้อมูลนำเข้า")
 - **Format 0 - the judges' 7 CSVs** (`app/official.py`): `teacher, room, student_group, subject, teach, timeslot, register`. Hours of a subject = theory + practice; teachers come only from `teach.csv`. Optional columns (position, department, hour range, unavailable, preferred-avoid, room capacity/type, advisor, joint, fixed time, consecutive periods, credit) and `config.csv` (name,value pairs).
 - **Format 1 - relational Excel** (`app/relational.py`): sheets recognised by their headers, not names (study plan, teachable-by, teachers, rooms, groups, students, courses, unavailability, days/periods, conditions, registrations). Missing teachers are chosen by `assign.py` (cap per week, balanced).
@@ -31,3 +34,10 @@ description: How the system reads timetable data from the competition's 7 CSV fi
 
 ## Debugging "why was this row skipped"
 Open the Issues list from `auto_load`; each carries file, row, message and fix. Check encoding first, then header row detection, then id folding (spaces, `.0` suffixes).
+
+## Standalone essentials (rebuild from this alone)
+The competition's input (see `retc-rules-catalog` §2 for the authoritative columns): `teacher(teacher_id, teacher_name)`, `room(room_id, room_name)`, `student_group(group_id, group_name, student_count, advisor)`, `subject(subject_id, subject_name, theory, practice, credit)`, `teach(teacher_id, subject_id)`, `timeslot(timeslot_id, day, period, start, end, teaching_allowed)`, `register(group_id, subject_id)`.
+Sample rows: `T001,ครูสมชาย` · `R101,ห้อง 101` · `G01,ชทส.1,30,T001` · `20000-1004,กฎหมายแรงงาน,2,0,2` · `T001,20000-1004` · `Mon,1,08:00,09:00,true` · `G01,20000-1004`.
+Tolerances that mattered: UTF-8 with/without BOM, then cp874/TIS-620 Thai legacy encodings; `,` `;` tab `|` delimiters (sniffed); header names in Thai or English with spaces/case differences (`theory` vs `theory_hours`); file kind found by file name first, **header shape second**; ZIP and multi-sheet Excel (one sheet = one file); trimmed ids; duplicate ids reported not fatal; period labels like "คาบ 3" -> 3; `teaching_allowed` as true/false/1/0/yes/ใช่; the header not on the first line (detect it). Every automatic repair is **reported** to the user; a repair that changes meaning is not allowed - it becomes a finding instead.
+Severity: weight 0-100; >= 80 stops generation. Missing optional data -> feature says "ตรวจไม่ได้" rather than guessing.
+Adding a column: read it with several header aliases, keep it optional, show it in the manage page with a Thai label, include it in the template download, test with and without it.

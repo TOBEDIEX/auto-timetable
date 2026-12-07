@@ -5,6 +5,9 @@ description: How to create realistic synthetic timetable datasets for the RETC s
 
 # Synthetic timetable data
 
+> **Keep current - always.** What is written here comes from the rules, data and code of the rounds seen so far (state: Dec 2026, regional prep). When the judges hand out a new rule, column, lottery list or validator behaviour, **that comes first**: follow it, probe the judges' real validator, then update this skill (and `retc-rules-catalog`) in the same change. If this file and the validator disagree, the validator wins.
+
+
 ## Existing generators
 - `app/sample.py` `sample_files(size, seed, with_errors)` - sizes `small` (6 groups, 9 teachers, 4 rooms, 2 labs), `medium` (20/32/14/6), `large` (60/95/34/22), `huge` (150/240/80/58); Thai subject names, lab vs general subjects; returns the 7 files as bytes. `with_errors=True` plants common mistakes.
 - `tools/make_demo_data.py` → `docs/demo-data/paper_set` (competition-paper case: 3 classes, positions, hour ranges, typed rooms, scouts' joint class) and `paper_broken` (registrations point at missing subjects: system must stop).
@@ -28,3 +31,11 @@ description: How to create realistic synthetic timetable datasets for the RETC s
 
 ## Capacity sanity for generated data
 Total periods needed ≤ usable slots × groups; each teacher's load ≤ usable slots − unavailable; each room type ≤ rooms × slots × ~0.9. Otherwise the case is impossible by accident.
+
+## Standalone essentials (rebuild from this alone)
+**Planted-answer method** (valid by construction): build the answer first, derive the data from it.
+1. Choose D days, P periods (with a break), G groups, T teachers, R rooms (some typed: computer lab, field).
+2. Fill each group's week with subjects so no clash exists (assign teacher/room per cell without reuse).
+3. Output `register`, `subject` (hours = counted cells), `teach` (the planted teacher plus 1-2 extra eligible), `teacher`, `room`, `student_group`, `timeslot`; the planted rows are a valid `output.csv` - run them through the real validator once to prove the generator.
+Variants: **messy** (BOM, odd headers, duplicate ids, trailing spaces, Excel with a title row), **impossible** (a teacher with 40 required periods, a lab shortage), **tight** (utilisation > 90%), **paired** groups `X/1`,`X/2` with shared subjects, **large** (hundreds of groups) for batch tests.
+Rules: never export a timetable from a 5-second run as a fixture; every fixture is validated by the real validator; keep a small (~6 groups), medium (~35 groups) and large set; seed the random generator and record the seed.

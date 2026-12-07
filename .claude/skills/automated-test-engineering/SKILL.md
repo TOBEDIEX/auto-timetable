@@ -5,6 +5,9 @@ description: How to test the RETC auto-timetable system - pytest layout, API tes
 
 # Automated test engineering
 
+> **Keep current - always.** What is written here comes from the rules, data and code of the rounds seen so far (state: Dec 2026, regional prep). When the judges hand out a new rule, column, lottery list or validator behaviour, **that comes first**: follow it, probe the judges' real validator, then update this skill (and `retc-rules-catalog`) in the same change. If this file and the validator disagree, the validator wins.
+
+
 ## Layout
 `tests/` (~560 tests, ~11 min): unit and API tests per area (`test_conditions`, `test_judge_validator`, `test_weeks`, `test_official`, `test_messy_import`, `test_security`, `test_special_form`, ...), fixtures in `tests/fixtures/`. `tools/fuzz.py` (planted-answer stress), `tools/rehearse.py` (condition rehearsal), `tools/ui_smoke_*.js` and ad-hoc Playwright scripts (UI).
 
@@ -44,3 +47,12 @@ Playwright (preinstalled Chromium): seed a demo data dir, start uvicorn on its o
 
 ## Flaky tests
 Re-run alone; if it passes alone and fails in the suite, look for shared state (module-level `S`, staged uploads, data dir). If timing-based, widen the time limit, not the assertion.
+
+## Standalone essentials (rebuild from this alone)
+- Layout: one test module per feature; API tests with FastAPI `TestClient`; pure tests for importers/checkers; a UI smoke script with Playwright (real browser, screenshot, console errors) for anything visual.
+- The solver is non-deterministic across machines: assert **properties** (no clash, everything placed, rule respected, verifier ok), not exact cells; for hard cases fix `seed` and one worker.
+- Every rule needs a **positive** test (the rule bites) and a **negative** one (it does not over-trigger); every importer fix needs a before/after pair; every regression gets a test first.
+- Expectations come from the **real validator** (record the verdict of a known file and assert the mirror agrees), not from our own checker.
+- Fuzz: random messy files must never crash (error or partial result only).
+- The full suite takes ~11 minutes (560 tests at Dec 2026). **A background run dies when the session pauses** (seen twice): start it with `setsid nohup`, watch it with a monitor *inside the same turn*, and only end the turn when it finishes. Stop demo servers before a full run.
+- Rule: **commit and push only after the full suite passes**; if it cannot finish, say so and do not commit. Never skip a failing test to get green.

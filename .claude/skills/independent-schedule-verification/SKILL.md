@@ -5,6 +5,9 @@ description: How to prove a produced timetable is correct without trusting the s
 
 # Independent schedule verification
 
+> **Keep current - always.** What is written here comes from the rules, data and code of the rounds seen so far (state: Dec 2026, regional prep). When the judges hand out a new rule, column, lottery list or validator behaviour, **that comes first**: follow it, probe the judges' real validator, then update this skill (and `retc-rules-catalog`) in the same change. If this file and the validator disagree, the validator wins.
+
+
 The solver says what it *placed*; verification says whether that is *right*. They must not share code, otherwise one bug fools both.
 
 ## Layers
@@ -30,3 +33,21 @@ The solver says what it *placed*; verification says whether that is *right*. The
 
 ## Independent checker in fuzz
 `tools/fuzz.py` re-checks every case with its own small checker (not verify.py): no clash, no rule broken, wall time in limit, report matches placement, impossible case never "complete".
+
+## Standalone essentials (rebuild from this alone)
+The checker must read only the **output rows + the input files**, share no code with the solver, and say "cannot check" when data is missing. Core checks (pseudocode):
+```python
+from collections import Counter
+rows = read_output_csv()                      # group_id, day, period, subject_id, teacher_id, room_id
+cnt = lambda key: Counter(key(r) for r in rows)
+teacher_clash = [k for k, n in cnt(lambda r: (r.teacher_id, r.day, r.period)).items() if n > 1 and not same_joint_row]
+room_clash    = [k for k, n in cnt(lambda r: (r.room_id, r.day, r.period)).items() if n > 1]
+group_clash   = [k for k, n in cnt(lambda r: (merged(r.group_id), r.day, r.period)).items() if n > 1]
+unregistered  = [r for r in rows if (r.group_id, r.subject_id) not in register]
+wrong_teacher = [r for r in rows if (r.teacher_id, r.subject_id) not in teach]
+hours = cnt(lambda r: (merged(r.group_id), r.subject_id)); need = {(merged(g), s): theory[s] + practice[s] for g, s in register}
+bad_hours = {k: (hours[k], v) for k, v in need.items() if hours[k] != v}      # short AND excess
+bad_slot = [r for r in rows if (r.day, r.period) not in allowed_slots]       # includes the lunch break
+```
+`merged(g)`: paired groups `X/1`+`X/2` are one group; a subject both registered counts once. Then: block contiguity and no block across break/day end; special-rule hits (teacher/group/room/time/forbid/pin/cap/practice-per-day); duplicate rows; ids exist.
+Three layers: (1) own checker (this), (2) score-sheet readings, (3) **mirror of the judges' validator** - and finally (4) the **real validator** on the exact `output.csv` (the only ground truth; use the bundled Playwright script in `retc-competition-day`). A disagreement between layers is a bug in the layer that disagrees with layer 4.

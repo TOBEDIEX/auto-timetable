@@ -5,6 +5,9 @@ description: Engineering side of the competition's "lucky challenge" - special c
 
 # Lucky-challenge adaptation
 
+> **Keep current - always.** What is written here comes from the rules, data and code of the rounds seen so far (state: Dec 2026, regional prep). When the judges hand out a new rule, column, lottery list or validator behaviour, **that comes first**: follow it, probe the judges' real validator, then update this skill (and `retc-rules-catalog`) in the same change. If this file and the validator disagree, the validator wins.
+
+
 Lottery rules change each round and arrive as short Thai sentences. The system must absorb one in minutes, change as little of the timetable as possible, and still pass the validator. For the step-by-step day routine see `retc-competition-day`; this skill is about being ready for kinds we have not seen.
 
 ## Seen so far (map to condition kinds)
@@ -36,3 +39,9 @@ Regeneration with all rules takes 20-45 s on the judges' data; budget it. Do not
 - A rule that only the validator sees (e.g. practice kind merged across pairs) must be mirrored in our checker or we will report "ready" falsely.
 - Entering a rule on the wrong day/period: always read back the Thai sentence the form shows.
 - Specials not entered at all: the validator row shows "ตรวจไม่ได้" in-site, which is not a pass.
+
+## Standalone essentials (rebuild from this alone)
+On the day the judges draw special constraints. Routine: (1) copy the sentence verbatim; (2) map to a kind (table in `timetable-constraint-engine`); (3) enter it via the structured form; (4) regenerate (stable: few blocks move); (5) read the impact ("ย้ายกี่บล็อก"); (6) run the **real validator** on the exact file; (7) submit only if every Special row says ok.
+Rehearsal: keep 10+ sentences of each kind, apply each to the medium dataset, record blocks moved (target: a handful out of hundreds), unplaced count (target 0), and validator verdict. Known readings: practice-per-day = theory 1 / practice 4 subjects, pair counted once; blocks of a joint class move together.
+If a rule has **no kind**: write the smallest dataset + rule, decide hard or wish, add the kind end to end (validate/apply/revert/solver/checker/form/validator mapping/tests), expect about a day - so keep the kinds generic (teacher|group|room|subject x slots/caps/counts) instead of one-off.
+If the rule cannot be satisfied with the data: say so with the arithmetic, offer the nearest feasible version, never submit a file that breaks a Hard rule to satisfy a Special one - ask the judges.

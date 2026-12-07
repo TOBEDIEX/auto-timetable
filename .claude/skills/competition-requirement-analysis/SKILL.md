@@ -5,6 +5,9 @@ description: Turn the RETC / auto-timetable competition brief (rules document, s
 
 # Competition requirement analysis
 
+> **Keep current - always.** What is written here comes from the rules, data and code of the rounds seen so far (state: Dec 2026, regional prep). When the judges hand out a new rule, column, lottery list or validator behaviour, **that comes first**: follow it, probe the judges' real validator, then update this skill (and `retc-rules-catalog`) in the same change. If this file and the validator disagree, the validator wins.
+
+
 A timetable that is clever but breaks one hard rule scores worse than a plain one that obeys all of them. The job here is to turn every sentence the judges give us into something checkable, so nothing depends on memory.
 
 ## Sources, in order of authority
@@ -29,3 +32,14 @@ A matrix plus a short list: covered / covered-but-unverified / gap / cannot-chec
 ## Pitfalls we hit
 - Our in-site checker over-flagged practice subjects because we counted all subjects with practice hours; the validator counted only theory=1/practice=4 merged by pair. Always compare against the real validator before trusting a reading.
 - Reading a rule from the score sheet when the validator uses a different one. Check both sources.
+
+## Standalone essentials (no repo needed)
+- The baseline matrix already exists: **`retc-rules-catalog`** (input 7 CSVs, 6-column output, validator rows Hard 1-10, 17-row score sheet, lottery kinds, readings). Start from it, do not rebuild it from memory; update it when new rules arrive.
+- Matrix template (copy into the reply or a doc):
+
+| ID | Rule (Thai, verbatim) | Type (Hard/Soft/Special/Format/Data) | Source + date | How checked (validator row / own checker) | Our reading | Where built | Test | Status |
+|---|---|---|---|---|---|---|---|---|
+
+- Status vocabulary: **covered** (built + tested + validator agrees) / **covered-unverified** / **gap** / **cannot-check** (data lacks the columns). Never write "pass" for cannot-check.
+- Order gaps by score impact: Hard rule broken > unplaced periods > Special rule > wish > cosmetics.
+- When new rules arrive on the day: paste them verbatim, classify, find the nearest existing kind, decide "expressible now / needs a new kind", and only then touch code.

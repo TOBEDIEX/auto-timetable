@@ -5,6 +5,9 @@ description: How to find and explain why a timetable cannot place everything - b
 
 # Infeasibility diagnosis
 
+> **Keep current - always.** What is written here comes from the rules, data and code of the rounds seen so far (state: Dec 2026, regional prep). When the judges hand out a new rule, column, lottery list or validator behaviour, **that comes first**: follow it, probe the judges' real validator, then update this skill (and `retc-rules-catalog`) in the same change. If this file and the validator disagree, the validator wins.
+
+
 Our model is never infeasible: unplaced blocks cost a lot but are allowed. So the question is never "did it fail?" but **"what is the smallest reason these periods could not be placed, and what is the cheapest fix?"**
 
 ## Tools in the codebase
@@ -31,3 +34,14 @@ Our model is never infeasible: unplaced blocks cost a lot but are allowed. So th
 - Reporting a lab utilisation problem as a solver problem.
 - Showing a score for a draft computed against a different condition set than the main run.
 - Diagnosing a stale run after conditions changed: `_refresh_run` first.
+
+## Standalone essentials (rebuild from this alone)
+Before blaming the solver do the arithmetic (all numbers in periods; D = days, P = teaching periods per day):
+- **Teacher**: sum of periods the teacher MUST teach (subjects only they can teach) <= D*P minus their blocked slots. Also <= any per-day cap x D.
+- **Group**: sum of the group's periods <= D * min(P, group_max_per_day) minus blocked slots; minus break.
+- **Room type (Hall)**: for each room type, periods needing that type <= (rooms of that type) x D x P; check nested capacity classes too.
+- **Joint class**: the paired groups need the same free slot - the intersection of their free slots must hold the block.
+- **Block vs run**: a block of length L needs L consecutive teaching periods in one run; a 5-period subject with a longest run of 3 must split.
+- **Rule collisions**: pinned subject on a blocked slot; teacher "every day" with fewer periods than days; scouts only Wednesday 15-17 but the group already has classes then.
+- **Score-sheet math**: rows 1-2 (18 h per teacher) are *unavoidable* when total demand < 18 x teachers - show the multiplication.
+Explain per unplaced block: the **tightest resource** (teacher / room type / group / slot) with its numbers, then offer repairs ranked by cost: (1) relax a wish, (2) allow another eligible teacher/room, (3) move a pinned block, (4) lower a minimum (`relax_minimums`), (5) ask the college to add a teacher/room. Compare drafts side by side before the user applies one. Short runs leave subjects unplaced: re-run with a longer limit before diagnosing.

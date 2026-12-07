@@ -5,6 +5,9 @@ description: Map of the auto-timetable (RETC Auto Table) codebase - data flow fr
 
 # System architecture
 
+> **Keep current - always.** What is written here comes from the rules, data and code of the rounds seen so far (state: Dec 2026, regional prep). When the judges hand out a new rule, column, lottery list or validator behaviour, **that comes first**: follow it, probe the judges' real validator, then update this skill (and `retc-rules-catalog`) in the same change. If this file and the validator disagree, the validator wins.
+
+
 Python 3.13, FastAPI, SQLite (one DB, per-college workspaces), vanilla JS front end, OR-Tools CP-SAT. Run: `./run.sh` or `uvicorn app.main:app`. Tests: `PYTHONPATH=. pytest -q tests` (~11 min).
 
 ## Data flow
@@ -39,3 +42,16 @@ upload ─► loader.py / official.py / relational.py ─► autofix.py (repairs
 
 ## Working rules
 Work on `fix/regional-prep`; never touch `claude/initial-import` without explicit permission. Add a test with every change; commit after the suite passes.
+
+## Standalone essentials (rebuild from this alone)
+Minimum viable architecture for a competition timetable web, in build order:
+1. **Data model**: Teacher, Room(type, capacity), Group(size, advisor), Course(group, subject, teacher candidates, theory+practice hours, room type), Config(days, periods, break periods, group max/day, block policy). Hours of a course = theory + practice.
+2. **Importer** reading the 7 CSVs / Excel / ZIP tolerantly -> Problem + a list of reported fixes and findings.
+3. **Severity gate**: findings with weight; fatal ones stop the run with a Thai explanation.
+4. **Conditions** (rules) layered on the Problem (see `timetable-constraint-engine`).
+5. **Solver** with partial results (see `cp-sat-modeling`); fallback engines.
+6. **Independent verifier** with no shared code (see `independent-schedule-verification`) + a mirror of the judges' validator rows.
+7. **API** (FastAPI is fine): login/me, import, problem, generate (as a cancellable job), timetable, conditions CRUD, special-form options/check/apply, status, export (csv/pdf/xlsx/output.csv), manage rows, colleges, admin.
+8. **UI**: pages in task order (Home, Upload, Check, Rules, Generate, Review, Export) - see `web-ux-playbook`; features in `retc-feature-inventory`.
+9. **Storage**: SQLite per-college workspace + snapshots/audit.
+Principles: verifier independent; model never infeasible; LLM proposes, code decides; stop instead of lying; show every assumption; one source of truth per setting (file column > config file > document default); conditions are undoable records.

@@ -5,6 +5,9 @@ description: Playbook for building or reshaping a web app so ordinary (non-techn
 
 # Web UX playbook
 
+> **Keep current - always.** What is written here comes from the rules, data and code of the rounds seen so far (state: Dec 2026, regional prep). When the judges hand out a new rule, column, lottery list or validator behaviour, **that comes first**: follow it, probe the judges' real validator, then update this skill (and `retc-rules-catalog`) in the same change. If this file and the validator disagree, the validator wins.
+
+
 The goal of every web page is that the person in front of it knows three things within five seconds: **where am I, what is the state of my work, and what is the one thing to do next.** Everything below serves that. The mistakes file exists because each item there was a real bug or a real confusion for the user - read it before shipping.
 
 ## How to work (in this order)
@@ -33,3 +36,7 @@ The goal of every web page is that the person in front of it knows three things 
 - `references/ui-ux-checklist.md` - what a complete web app contains: pages, navigation, states, forms, accessibility, Thai typography, security/PDPA, export/backup, help. Read when planning or reviewing a page.
 - `references/mistakes.md` - mistakes already made here (UX confusions, engineering slips, process errors) with the rule each one produced. Read before you ship anything.
 - `references/verify.md` - how to check a change: Playwright patterns, running the full suite in the background, verifying against an external source of truth.
+
+## Related and a lesson
+Product features and their priority: `retc-feature-inventory`; rules the UI must explain: `retc-rules-catalog`.
+**"New look" is not "new workflow".** When the user asks for a different design for another competition level (regional/national), they mean the *same functions and steps* with a new look unless they say otherwise - ask once if unsure; do not invent a new workflow. Implement it as an opt-in **skin** (a CSS layer scoped by `data-skin="..."` loaded after the base styles; same HTML/JS, so tests are shared) with the fonts bundled; show real pages (screenshots of the actual app with the skin applied) before building in the repo, in light, dark and mobile; keep the menu complete at 1400px wide.

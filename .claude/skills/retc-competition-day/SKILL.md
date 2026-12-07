@@ -5,6 +5,9 @@ description: Step-by-step routine for the RETC Auto Table timetable competition 
 
 # RETC competition day
 
+> **Keep current - always.** What is written here comes from the rules, data and code of the rounds seen so far (state: Dec 2026, regional prep). When the judges hand out a new rule, column, lottery list or validator behaviour, **that comes first**: follow it, probe the judges' real validator, then update this skill (and `retc-rules-catalog`) in the same change. If this file and the validator disagree, the validator wins.
+
+
 The competition scores `output.csv` with the judges' own web validator (https://aitimetablevalidatorbytarn.vercel.app/). The app's in-site checker mirrors it, but only the real validator decides. Run the steps in order; each one exists because skipping it cost points or time in rehearsal.
 
 ## 0. Ground rules
@@ -46,3 +49,6 @@ CP-SAT is non-deterministic: two runs can differ, so validate the exact file tha
 
 ## 5. What the user still decides
 Per-week changes, PDPA scope and the "natural-looking" indicator are separate features; do not start them during the competition. See `references/notes.md` for the background on how the validator reads the data.
+
+## Related
+Rules and readings: `retc-rules-catalog`. What the product should have: `retc-feature-inventory`. If the judges change anything on the day, **their new text beats this routine**: follow it, then update this skill afterwards.
