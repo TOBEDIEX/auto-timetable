@@ -1,7 +1,8 @@
 """Changes for ONE calendar week on top of the timetable (the weekly pattern that repeats every week).
 
 The base timetable is never touched: a week's changes are kept as a short list ("move this block", "swap these two", "cancel this
-block") and applied to a copy whenever that week is shown. Every change is checked with the same hard rules the solver and the manual
+block", "make up a cancelled block") and applied to a copy whenever that week is shown. A cancelled block stays on the list of
+คาบค้างสอน (`owed`) until a make-up names it; the make-up may be in the same week or any other. Every change is checked with the same hard rules the solver and the manual
 edit use, so a week can never be given a teacher / room / group clash that the base does not have.
 
 A change is tied to the timetable (run) it was made on: after a new timetable is generated the old changes no longer describe it, so
@@ -17,8 +18,9 @@ from typing import Optional
 from . import editing
 from .model import Placement, Problem
 
-KINDS = ("move", "swap", "cancel")
+KINDS = ("move", "swap", "cancel", "makeup")
 NOTE_MAX = 200
+MAKEUP_BASE = 1000   # the index of a make-up block: never the index of a block of the main timetable, so the two can sit in one week
 
 
 class WeekError(Exception):
@@ -56,9 +58,26 @@ def _cancel(prob: Problem, placements: list[Placement], course_id: str, index: i
     return [p for p in placements if id(p) not in gone], []
 
 
+def _makeup(prob: Problem, placements: list[Placement], item: dict):
+    """Put a cancelled block back, in this week, at (day, start). A joint class comes back as one: every group's half, one room."""
+    blocks = list(item["blocks"])
+    if not blocks or any(cid not in prob.courses for cid in blocks):
+        return placements, ["ไม่พบวิชาของคาบที่จะชดเชย"]
+    idx = int(item["index"])
+    if any(p.course_id in blocks and p.index == idx for p in placements):
+        return placements, ["ลงชดเชยคาบนี้ไว้แล้วในสัปดาห์นี้"]
+    day, start, length = int(item["day"]), int(item["start"]), int(item["length"])
+    # added first (where it will go), then checked by the same move rule as every manual edit: _occupancy leaves the block itself out
+    with_new = placements + [Placement(cid, idx, day, start, length, "") for cid in blocks]
+    new, errs = editing.move(prob, with_new, blocks[0], idx, day, start, item.get("room_id") or None)
+    return (placements, errs) if errs else (new, [])
+
+
 def apply_one(prob: Problem, placements: list[Placement], item: dict):
     """(new placements, [reasons it cannot be done])."""
     k = item.get("kind")
+    if k == "makeup":
+        return _makeup(prob, placements, item)
     if k == "move":
         return editing.move(prob, placements, item["course_id"], int(item["index"]), int(item["day"]), int(item["start"]), item.get("room_id") or None)
     if k == "swap":
@@ -85,11 +104,106 @@ def effective(prob: Problem, base: list[Placement], items: list[dict]):
     return cur, report
 
 
-def clean_item(prob: Problem, body: dict) -> dict:
-    """The change as it will be stored, or WeekError. (Whether it FITS is decided by trying it: see add_change.)"""
+def _cancelled_unit(prob: Problem, base: list[Placement], cancel: dict) -> list[Placement]:
+    """The blocks of the main timetable a cancel took away (a joint class: every group's half)."""
+    pl = editing.find_unit(base, cancel["course_id"], int(cancel["index"]))
+    return editing._members(prob, base, pl) if pl else []
+
+
+def _makeup_of(items: list[dict], cancel_id: str) -> Optional[dict]:
+    return next((x for x in items if x.get("kind") == "makeup" and x.get("of") == cancel_id), None)
+
+
+def owed(prob: Problem, base: list[Placement], items: list[dict]) -> list[dict]:
+    """คาบค้างสอน: every cancelled block that has no make-up yet, oldest week first."""
+    out = []
+    for it in sorted((x for x in items if x.get("kind") == "cancel"), key=lambda x: x["week"]):
+        if _makeup_of(items, it["id"]):
+            continue
+        unit = _cancelled_unit(prob, base, it)
+        if not unit:
+            continue
+        c = prob.courses[unit[0].course_id]
+        out.append({"id": it["id"], "week": it["week"], "label": week_label(it["week"]), "note": it.get("note", ""),
+                    "course_id": c.id, "code": c.code or c.id, "subject": c.subject, "length": unit[0].length,
+                    "group_id": c.group_id, "groups": " + ".join(prob.groups[prob.courses[p.course_id].group_id].name for p in unit),
+                    "teacher": " + ".join(dict.fromkeys(prob.teachers[prob.courses[p.course_id].teacher_id].name for p in unit))})
+    return out
+
+
+def _makeup_item(prob: Problem, body: dict, base: list[Placement], items: list[dict]) -> dict:
+    cancel = next((x for x in items if x.get("kind") == "cancel" and x.get("id") == str(body.get("of", ""))), None)
+    if cancel is None:
+        raise WeekError("ไม่พบคาบที่ยกเลิกไว้ (อาจถูกลบไปแล้ว)")
+    if _makeup_of(items, cancel["id"]):
+        raise WeekError("คาบนี้ลงชดเชยไว้แล้ว ถ้าจะเปลี่ยนเวลา ให้ลบการชดเชยเดิมก่อน")
+    unit = _cancelled_unit(prob, base, cancel)
+    if not unit:
+        raise WeekError("คาบที่ยกเลิกไม่อยู่ในตารางหลักแล้ว")
+    blocks = [p.course_id for p in unit]
+    used = [int(x["index"]) for x in items if x.get("kind") == "makeup" and set(x.get("blocks", [])) & set(blocks)]
+    out = {"id": uuid.uuid4().hex[:10], "kind": "makeup", "week": monday_of(body.get("week", "")), "note": str(body.get("note", "")).strip()[:NOTE_MAX],
+           "of": cancel["id"], "of_week": cancel["week"], "course_id": blocks[0], "index": max(used, default=MAKEUP_BASE - 1) + 1,
+           "blocks": blocks, "length": unit[0].length}
+    try:
+        out["day"], out["start"] = int(body["day"]), int(body["start"])
+    except (KeyError, TypeError, ValueError):
+        raise WeekError("ข้อมูลไม่ครบ")
+    if body.get("room_id"):
+        out["room_id"] = str(body["room_id"])
+    return out
+
+
+def unnatural(prob: Problem, placements: list[Placement], blocks: list[str], day: int, start: int, length: int) -> Optional[str]:
+    """Why a make-up at (day, start) would give a group a day nobody would really study (None = it reads like a normal day).
+    The block is never split; on top of that it must (1) not leave an idle gap in a group's day (09-11 then again at 16:00 is refused),
+    (2) not end after 16:00 unless the group already studies that late that day, (3) on a day with no class, start the morning or the
+    afternoon. These are facts about the day, not a score: the team's rule is that a timetable must be one people can really follow."""
+    from .solvers.common import late_from
+    cfg = prob.config
+    late, end = late_from(cfg), start + length
+    first_after_break = {p + 1 for p in cfg.break_set()}
+    for gid in dict.fromkeys(prob.courses[b].group_id for b in blocks):
+        name = prob.groups[gid].name
+        own = {q for p in placements if p.day == day and prob.courses[p.course_id].group_id == gid for q in range(p.start, p.start + p.length)}
+        if not own:
+            if start != 0 and start not in first_after_break:
+                return f"กลุ่ม {name} ไม่มีเรียนวันนี้ ถ้าลงชดเชยต้องเริ่มคาบแรกของเช้าหรือบ่าย ไม่ให้มาเรียนคาบเดียวกลางวัน"
+        else:
+            before = {cfg.rank(q) for q in own}
+            after = before | {cfg.rank(q) for q in range(start, end)}
+            gaps = lambda r: (max(r) - min(r) + 1) - len(r)   # lunch is not a gap: rank() skips breaks
+            if gaps(after) > gaps(before):
+                return f"กลุ่ม {name} จะมีคาบว่างคั่นกลางวัน (ต้องลงติดกับคาบที่เรียนอยู่แล้ว)"
+        if end > late and end > max(own, default=-1) + 1:
+            return f"กลุ่ม {name} จะเลิกหลัง 16:00 ซึ่งปกติวันนี้ไม่ได้เรียนถึงเวลานั้น"
+    return None
+
+
+def makeup_options(prob: Problem, base: list[Placement], items: list[dict], week: str, cancel_id: str) -> list[list]:
+    """[[day, start, room, why_not_natural or None]] where the cancelled block can be made up in `week` without breaking any hard
+    rule; the natural ones (why = None) first."""
+    mon = monday_of(week)
+    probe = _makeup_item(prob, {"of": cancel_id, "week": mon, "day": 0, "start": 0}, base, items)
+    cur, _rep = effective(prob, base, [x for x in items if x["week"] == mon])
+    out = []
+    for d in range(prob.config.days):
+        for s in range(prob.config.periods):
+            new, errs = _makeup(prob, cur, {**probe, "day": d, "start": s})
+            if not errs:
+                out.append([d, s, editing.find_unit(new, probe["course_id"], probe["index"]).room_id,
+                            unnatural(prob, cur, probe["blocks"], d, s, probe["length"])])
+    return sorted(out, key=lambda x: x[3] is not None)
+
+
+def clean_item(prob: Problem, body: dict, base: Optional[list[Placement]] = None, items: Optional[list[dict]] = None) -> dict:
+    """The change as it will be stored, or WeekError. (Whether it FITS is decided by trying it: see add_change.)
+    A make-up needs the main timetable and the changes so far (`base`, `items`): it names the cancel it makes up for."""
     kind = str(body.get("kind", ""))
     if kind not in KINDS:
         raise WeekError("ชนิดการแก้ไม่ถูกต้อง")
+    if kind == "makeup":
+        return _makeup_item(prob, body, base or [], list(items or []))
     out = {"id": uuid.uuid4().hex[:10], "kind": kind, "week": monday_of(body.get("week", "")), "note": str(body.get("note", "")).strip()[:NOTE_MAX]}
     try:
         out["course_id"], out["index"] = str(body["course_id"]), int(body["index"])
@@ -101,6 +215,8 @@ def clean_item(prob: Problem, body: dict) -> dict:
             out["course_id2"], out["index2"] = str(body["course_id2"]), int(body["index2"])
     except (KeyError, TypeError, ValueError):
         raise WeekError("ข้อมูลไม่ครบ")
+    if out["index"] >= MAKEUP_BASE or out.get("index2", 0) >= MAKEUP_BASE:
+        raise WeekError("คาบชดเชยย้าย สลับ หรือยกเลิกไม่ได้ ให้ลบการชดเชยแล้วลงใหม่")
     for cid in (out["course_id"], out.get("course_id2", out["course_id"])):
         if cid not in prob.courses:
             raise WeekError("ไม่พบวิชานี้")
@@ -112,6 +228,10 @@ def add_change(prob: Problem, base: list[Placement], items: list[dict], new: dic
     it does not fit (nothing is stored then)."""
     week_items = [x for x in items if x["week"] == new["week"]]
     cur, _rep = effective(prob, base, week_items)
+    if new["kind"] == "makeup":
+        why = unnatural(prob, cur, new["blocks"], int(new["day"]), int(new["start"]), int(new["length"]))
+        if why:
+            raise WeekError(why)
     after, errs = apply_one(prob, cur, new)
     if errs:
         raise WeekError("; ".join(errs))
@@ -132,6 +252,9 @@ def describe(prob: Problem, it: dict) -> str:
     name = f"{c.subject} ({prob.groups[c.group_id].name})" if c else "?"
     if it["kind"] == "cancel":
         return f"ยกเลิก {name}"
+    if it["kind"] == "makeup":
+        groups = " + ".join(prob.groups[prob.courses[b].group_id].name for b in it.get("blocks", []) if b in prob.courses) or "?"
+        return f"ชดเชย {c.subject if c else '?'} ({groups}) {it['length']} คาบ ไป {DAY_SHORT[it['day']]}{it['start'] + 1} · ที่ยกเลิกสัปดาห์ {week_label(it['of_week'])}"
     if it["kind"] == "move":
         return f"ย้าย {name} ไป {DAY_SHORT[it['day']]}{it['start'] + 1}"
     c2 = prob.courses.get(it.get("course_id2"))

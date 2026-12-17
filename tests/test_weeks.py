@@ -102,6 +102,111 @@ def test_swap_of_different_lengths_and_cancel_of_a_joint_class():
     assert errs and "เรียนรวม" in errs[0]
 
 
+def test_a_cancel_is_owed_until_made_up_in_another_week_and_the_makeup_keeps_every_rule():
+    from app.verify import verify
+    prob, base = _solved()
+    pl = base[0]
+    cancel = weeks.clean_item(prob, {"kind": "cancel", "week": "2026-12-02", "course_id": pl.course_id, "index": pl.index, "note": "ครูลา"})
+    items = [cancel]
+    owed = weeks.owed(prob, base, items)
+    assert [o["id"] for o in owed] == [cancel["id"]] and owed[0]["length"] == pl.length and owed[0]["note"] == "ครูลา"
+    slots = weeks.makeup_options(prob, base, items, "2026-12-09", cancel["id"])
+    assert slots and slots[0][3] is None, "a cancelled block should fit naturally somewhere in a week that has its usual timetable"
+    day, start, _room, _why = slots[0]
+    mk = weeks.clean_item(prob, {"kind": "makeup", "week": "2026-12-10", "of": cancel["id"], "day": day, "start": start}, base, items)
+    assert mk["week"] == "2026-12-07" and mk["index"] >= weeks.MAKEUP_BASE and mk["length"] == pl.length
+    weeks.add_change(prob, base, items, mk)
+    items.append(mk)
+    assert weeks.owed(prob, base, items) == []
+    later, rep = weeks.effective(prob, base, [x for x in items if x["week"] == "2026-12-07"])
+    assert rep[0]["ok"] and len(later) == len(base) + 1 and verify(prob, later)["conflicts"] == 0
+    extra = editing.find_unit(later, pl.course_id, mk["index"])
+    assert (extra.day, extra.start, extra.length) == (day, start, pl.length)
+    first, _ = weeks.effective(prob, base, [x for x in items if x["week"] == "2026-11-30"])
+    assert len(first) == len(base) - 1                                # the cancelled week really has one block less
+    assert "ชดเชย" in weeks.describe(prob, mk)
+    try:
+        weeks.clean_item(prob, {"kind": "makeup", "week": "2026-12-10", "of": cancel["id"], "day": day, "start": start}, base, items)
+    except weeks.WeekError as e:
+        assert "ชดเชยไว้แล้ว" in str(e)
+    else:
+        raise AssertionError("one cancel is made up once")
+
+
+def test_a_makeup_in_the_same_week_may_use_the_freed_slot_and_a_clash_or_bad_reference_is_refused():
+    prob, base = _solved()
+    pl = base[0]
+    cancel = weeks.clean_item(prob, {"kind": "cancel", "week": "2026-12-02", "course_id": pl.course_id, "index": pl.index})
+    items = [cancel]
+    slots = weeks.makeup_options(prob, base, items, "2026-12-02", cancel["id"])
+    assert [pl.day, pl.start] in [s[:2] for s in slots]              # its own place is free again in the week it was cancelled
+    g = prob.courses[pl.course_id].group_id
+    busy = next(p for p in base if p is not pl and prob.courses[p.course_id].group_id == g)
+    assert [busy.day, busy.start] not in [s[:2] for s in slots]
+    bad = weeks.clean_item(prob, {"kind": "makeup", "week": "2026-12-02", "of": cancel["id"], "day": busy.day, "start": busy.start}, base, items)
+    try:
+        weeks.add_change(prob, base, items, bad)
+    except weeks.WeekError as e:
+        assert str(e)
+    else:
+        raise AssertionError("a make-up onto the group's own other class must be refused")
+    for body in ({"kind": "makeup", "week": "2026-12-02", "of": "nope", "day": 0, "start": 0},
+                 {"kind": "cancel", "week": "2026-12-02", "course_id": pl.course_id, "index": weeks.MAKEUP_BASE}):
+        try:
+            weeks.clean_item(prob, body, base, items)
+        except weeks.WeekError:
+            continue
+        raise AssertionError(body)
+
+
+def test_a_makeup_must_read_like_a_real_day_never_a_gap_or_a_lone_late_class():
+    """Team rule: a block is never split, and a make-up may not leave a group studying 09-11 and again at 16:00."""
+    from app.solvers.common import late_from
+    prob, base = _solved()
+    pl = base[0]
+    cfg = prob.config
+    cancel = weeks.clean_item(prob, {"kind": "cancel", "week": "2026-12-02", "course_id": pl.course_id, "index": pl.index})
+    items = [cancel]
+    slots = weeks.makeup_options(prob, base, items, "2026-12-09", cancel["id"])
+    natural = [s for s in slots if s[3] is None]
+    odd = [s for s in slots if s[3] is not None]
+    assert natural and odd, "a full grid has both kinds of free slot"
+    assert slots == natural + odd                                       # natural ones are offered first
+    g = prob.courses[pl.course_id].group_id
+    for d, s, _r, _w in natural:                                        # every natural slot touches the group's day or opens a morning/afternoon
+        own = {q for p in base if p.day == d and prob.courses[p.course_id].group_id == g for q in range(p.start, p.start + p.length)}
+        ranks = {cfg.rank(q) for q in own | set(range(s, s + pl.length))}
+        assert (max(ranks) - min(ranks) + 1 - len(ranks)) <= (max({cfg.rank(q) for q in own}) - min({cfg.rank(q) for q in own}) + 1 - len(own) if own else 0)
+    d, s, _r, why = odd[0]
+    bad = weeks.clean_item(prob, {"kind": "makeup", "week": "2026-12-09", "of": cancel["id"], "day": d, "start": s}, base, items)
+    try:
+        weeks.add_change(prob, base, items, bad)
+    except weeks.WeekError as e:
+        assert str(e) == why
+    else:
+        raise AssertionError("an unnatural make-up must be refused")
+    assert weeks.unnatural(prob, [], [pl.course_id], 0, 0, 1) is None   # a free day: starting the morning is fine
+    mid = next(p for p in range(1, late_from(cfg)) if not cfg.is_break(p) and not cfg.is_break(p - 1))
+    assert "คาบแรก" in weeks.unnatural(prob, [], [pl.course_id], 0, mid, 1)   # a lone class in the middle of an empty day is not
+
+
+def test_a_joint_class_is_made_up_as_one_for_every_group():
+    files = [(os.path.basename(f), open(f, "rb").read()) for f in sorted(glob.glob(JD + "/*.csv"))]
+    prob, _ = loader.auto_load(files)
+    conditions.default_conditions(prob, [])
+    base = run_agent(prob, "cpsat", 1, 20).placements
+    pl = next(p for p in base if prob.courses[p.course_id].joint)
+    cancel = weeks.clean_item(prob, {"kind": "cancel", "week": "2026-12-02", "course_id": pl.course_id, "index": pl.index})
+    items = [cancel]
+    assert " + " in weeks.owed(prob, base, items)[0]["groups"]
+    day, start, _room, _why = weeks.makeup_options(prob, base, items, "2026-12-02", cancel["id"])[0]
+    mk = weeks.clean_item(prob, {"kind": "makeup", "week": "2026-12-02", "of": cancel["id"], "day": day, "start": start}, base, items)
+    eff, rep = weeks.effective(prob, base, items + [mk])
+    assert all(x["ok"] for x in rep) and len(eff) == len(base)
+    back = [p for p in eff if p.index == mk["index"]]
+    assert len(back) == 2 and len({(p.day, p.start, p.room_id) for p in back}) == 1
+
+
 def _login(c):
     assert c.post("/api/login", json={"username": "admin", "password": "admin1234"}).status_code == 200
 
@@ -165,6 +270,30 @@ def test_api_refuses_a_clash_stale_changes_are_ignored_and_only_admin_may_write(
     assert c.post("/api/week/change", json={"kind": "bogus", "week": "2026-12-02"}).json()["ok"] is False
     assert c.get("/api/week/timetable?week=nope&view=group").status_code == 422
     assert c.delete("/api/week/change/doesnotexist").status_code == 404
+
+
+def test_api_owed_makeup_and_the_order_of_deleting():
+    c = _setup()
+    base = c.get("/api/timetable?view=group").json()
+    cell = next(x for row in base["cells"] for x in row if x)
+    cid = c.post("/api/week/change", json={"kind": "cancel", "week": "2026-12-02", "course_id": cell["course_id"], "index": cell["index"], "note": "ครูลา"}).json()["id"]
+    owed = c.get("/api/week/owed").json()
+    assert [o["id"] for o in owed["owed"]] == [cid] and owed["made_up"] == 0
+    slots = c.get(f"/api/week/makeup-options?week=2026-12-09&of={cid}").json()["slots"]
+    day, start, _room, why = slots[0]
+    assert why is None
+    r = c.post("/api/week/change", json={"kind": "makeup", "week": "2026-12-09", "of": cid, "day": day, "start": start})
+    assert r.json()["ok"], r.text
+    mid = r.json()["id"]
+    assert c.get("/api/week/owed").json() == {"owed": [], "made_up": 1}
+    wk = c.get(f"/api/week/timetable?week=2026-12-09&view=group&id={base['id']}").json()
+    assert wk["cells"][day][start]["makeup"] and wk["cells"][day][start]["changed"]
+    assert c.delete(f"/api/week/change/{cid}").status_code == 409                    # the make-up depends on it
+    assert c.delete(f"/api/week/change/{mid}").status_code == 200
+    assert [o["id"] for o in c.get("/api/week/owed").json()["owed"]] == [cid]       # owed again
+    assert c.delete(f"/api/week/change/{cid}").status_code == 200
+    assert c.get("/api/week/makeup-options?week=2026-12-09&of=gone").status_code == 422
+    assert TestClient(app).get(f"/api/week/makeup-options?week=2026-12-09&of={cid}").status_code in (401, 403)
 
 
 def test_a_change_that_no_longer_fits_is_listed_with_reasons_and_skipped_not_forced():

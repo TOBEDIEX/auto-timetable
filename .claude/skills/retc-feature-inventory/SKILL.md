@@ -66,6 +66,8 @@ Statuses: **HAVE** (built and tested), **PART** (partly), **GAP** (not built / d
 |---|---|---|
 | P0 | Timetable per group, per teacher, per room; weekly grid with break column | HAVE |
 | P1 | Main timetable vs per-week overlay (change one week only) | HAVE |
+| P1 | Cancel a class for one week -> it stays on the list of คาบค้างสอน until a make-up (ชดเชย) is placed in that or any week, checked by the same hard rules; a joint class is made up as one | HAVE (weekdays only; weekend make-ups are GAP) |
+| P1 | Substitute teacher (สอนแทน) for one week; teacher leave request -> proposed fixes -> admin approval | GAP |
 | P1 | Drag/move a block with legal-target hints and undo; clash explained, not blocked silently | HAVE |
 | P1 | Search anything (teacher/group/room/subject) | HAVE |
 | P1 | Student/teacher personal pages after sign-in | HAVE |

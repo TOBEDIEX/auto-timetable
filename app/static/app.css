@@ -1067,6 +1067,11 @@ dialog#mgdlg::backdrop{background:rgba(0,0,0,.45)}
 .tt td.wkchg .blk{outline:3px solid var(--warn,#d97706);outline-offset:-1px}
 #wkpanel .wkitem{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line,#e5e7eb)}
 #wkpanel .wkitem.bad{color:var(--bad,#b91c1c)}
+.tt td.wkmk .blk{outline:3px dashed var(--ok,#15803d);outline-offset:-1px}
+.tt td.wkmk .blk::before{content:"ชดเชย";display:inline-block;align-self:flex-start;font-size:.8em;font-weight:600;padding:0 6px;border-radius:6px;background:var(--ok,#15803d);color:#fff;margin-bottom:2px}
+#wkpanel .wkowed{margin-top:14px}
+#wkpanel .wkowed h4{margin:0 0 4px;display:flex;align-items:center;gap:8px}
+#wkpanel .wkowed .badge{background:var(--warn,#d97706);color:#fff;border-radius:999px;padding:0 8px;font-size:.8em}
 #wk_msg.bad{color:var(--bad,#b91c1c)}#wk_msg.good{color:var(--ok,#15803d)}
 .chk.wkpick{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
 .chk.wkpick[hidden]{display:none}

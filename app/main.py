@@ -1778,6 +1778,8 @@ async def week_timetable(week: str, view: str = "group", id: str = "", _: dict =
         for q, cell in enumerate(row):
             if cell and not (base_cells[d][q] and base_cells[d][q]["course_id"] == cell["course_id"] and base_cells[d][q]["index"] == cell["index"]):
                 cell["changed"] = True
+            if cell and cell["index"] >= weeks.MAKEUP_BASE:
+                cell["makeup"] = True
     gone = []
     for d, row in enumerate(base_cells):   # a block of the base that this week does not have in that place any more
         for q, cell in enumerate(row):
@@ -1803,6 +1805,26 @@ async def week_options(week: str, course_id: str, index: int, _: dict = Depends(
     return {"slots": editing.options_for(S.problem, eff, pl), "length": pl.length}
 
 
+@app.get("/api/week/owed")
+async def week_owed(_: dict = Depends(user)):
+    """คาบค้างสอน: blocks cancelled in some week that have not been made up yet."""
+    r = _need_run()
+    items, _stale = _week_items_now(r)
+    return {"owed": weeks.owed(S.problem, r.placements, items),
+            "made_up": sum(1 for x in items if x.get("kind") == "makeup")}
+
+
+@app.get("/api/week/makeup-options")
+async def week_makeup_options(week: str, of: str, _: dict = Depends(admin)):
+    """Where a cancelled block can be made up in `week` without a clash: [[day, start, room]]."""
+    r = _need_run()
+    items, _stale = _week_items_now(r)
+    try:
+        return {"slots": weeks.makeup_options(S.problem, r.placements, items, week, of)}
+    except weeks.WeekError as e:
+        raise HTTPException(422, str(e))
+
+
 @app.post("/api/week/change")
 async def week_change(request: Request, _: dict = Depends(admin)):
     """Move / swap / cancel a block for ONE week. It must fit the same hard rules as a manual edit; if it does not, nothing is stored."""
@@ -1812,7 +1834,7 @@ async def week_change(request: Request, _: dict = Depends(admin)):
         r = _need_run()
         items, _stale = _week_items_now(r)
         try:
-            item = weeks.clean_item(S.problem, body)
+            item = weeks.clean_item(S.problem, body, r.placements, items)
             weeks.add_change(S.problem, r.placements, items, item)
         except weeks.WeekError as e:
             return JSONResponse({"ok": False, "errors": str(e).split("; ")}, status_code=200)
@@ -1829,6 +1851,8 @@ async def week_change_delete(change_id: str, _: dict = Depends(admin)):
     _refuse_if_stopped("แก้ตารางรายสัปดาห์")
     with S.lock:
         _need_run()
+        if any(x.get("kind") == "makeup" and x.get("of") == change_id for x in S.week_items):
+            raise HTTPException(409, "คาบนี้ลงชดเชยไว้แล้ว ลบการชดเชยก่อน แล้วจึงลบการยกเลิกได้")
         before = len(S.week_items)
         S.week_items[:] = [x for x in S.week_items if x["id"] != change_id]
         if len(S.week_items) == before:
