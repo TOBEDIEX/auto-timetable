@@ -1802,7 +1802,7 @@ async def week_options(week: str, course_id: str, index: int, _: dict = Depends(
     pl = editing.find_unit(eff, course_id, index)
     if pl is None:
         raise HTTPException(404, "ไม่พบบล็อกนี้ในสัปดาห์นี้")
-    return {"slots": editing.options_for(S.problem, eff, pl), "length": pl.length}
+    return {"slots": weeks.move_options(S.problem, eff, pl), "length": pl.length}
 
 
 @app.get("/api/week/owed")

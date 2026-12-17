@@ -919,13 +919,17 @@ $("#wk_move").addEventListener("click", async () => {
   if (!wkSel) return; wkMode = "move"; $$("#grid .ok-slot").forEach((c) => c.classList.remove("ok-slot"));
   try {
     const r = await api(`/api/week/options?week=${wkDate}&course_id=${encodeURIComponent(wkSel.course_id)}&index=${wkSel.index}`);
+    // only places that keep every group's day natural: no idle gap (also on the day it leaves), no lone class after 16:00
+    const good = r.slots.filter((x) => !x[3]), odd = r.slots.length - good.length;
     let shown = 0;
-    r.slots.forEach(([d, s]) => { const c = $(`#grid td[data-d="${d}"][data-p="${s}"]:not([data-course])`); if (c) { c.classList.add("ok-slot"); shown++; } });
-    const hid = r.slots.length - shown;
-    wkMsg(r.slots.length ? `ย้ายไปได้ ${r.slots.length} ช่อง` + (shown ? ` (สีเขียว ${shown} ช่อง กดช่องที่ต้องการ)` : "") + (hid ? ` · อีก ${hid} ช่องอยู่ในคาบท้ายวันที่ซ่อนไว้ ติ๊ก “แสดงคาบถึง 20:00” เพื่อเห็นทั้งหมด` : "") : "คาบนี้ไม่มีช่องที่ย้ายไปได้โดยไม่ชนใคร", r.slots.length ? "" : "bad");
+    good.forEach(([d, s]) => { const c = $(`#grid td[data-d="${d}"][data-p="${s}"]:not([data-course])`); if (c) { c.classList.add("ok-slot"); shown++; } });
+    const hid = good.length - shown;
+    const why = odd ? ` · ไม่เสนออีก ${odd} ช่องที่ทำให้ตารางไม่เป็นธรรมชาติ (มีคาบว่างคั่น หรือเลิกหลัง 16:00)` : "";
+    wkMsg(good.length ? `ย้ายไปได้ ${good.length} ช่อง` + (shown ? ` (สีเขียว ${shown} ช่อง กดช่องที่ต้องการ)` : "") + (hid ? ` · อีก ${hid} ช่องอยู่ในคาบท้ายวันที่ซ่อนไว้ ติ๊ก “แสดงถึง 20:00” เพื่อเห็นทั้งหมด` : "") + why
+      : (r.slots.length ? "คาบนี้ย้ายไปที่ไหนก็ทำให้ตารางไม่เป็นธรรมชาติ ลองสลับกับคาบอื่น หรือยกเลิกแล้วลงชดเชย" : "คาบนี้ไม่มีช่องที่ย้ายไปได้โดยไม่ชนใคร") + why, good.length ? "" : "bad");
   } catch (e) { wkMsg(e.message, "bad"); }
 });
-$("#wk_swap").addEventListener("click", () => { if (wkSel) { wkMode = "swap"; wkMsg("กดคาบอีกคาบที่จะสลับด้วย (ต้องยาวเท่ากัน และห้ามชนใคร)"); } });
+$("#wk_swap").addEventListener("click", () => { if (wkSel) { wkMode = "swap"; wkMsg("กดคาบอีกคาบที่จะสลับด้วย (ต้องยาวเท่ากัน ห้ามชนใคร และตารางต้องยังเป็นธรรมชาติ ไม่มีคาบว่างคั่น)"); } });
 $("#wk_cancel").addEventListener("click", async () => { if (wkSel && confirm("ยกเลิกคาบนี้เฉพาะสัปดาห์นี้ใช่หรือไม่? (ตารางหลักไม่เปลี่ยน)\nคาบนี้จะไปอยู่ในรายการ คาบค้างสอน และลงชดเชยในสัปดาห์ใดก็ได้ภายหลัง")) await weekSend({ kind: "cancel", ...wkSel }); });
 /* the week is chosen from a list ("this week", "next week" ...), always a Monday: nobody has to read a date to know what they are looking at */
 const WK_MON = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];

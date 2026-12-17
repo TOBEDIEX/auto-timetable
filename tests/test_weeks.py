@@ -190,6 +190,74 @@ def test_a_makeup_must_read_like_a_real_day_never_a_gap_or_a_lone_late_class():
     assert "คาบแรก" in weeks.unnatural(prob, [], [pl.course_id], 0, mid, 1)   # a lone class in the middle of an empty day is not
 
 
+def _gaps(prob, placements, g, d):
+    own = {q for p in placements if p.day == d and prob.courses[p.course_id].group_id == g for q in range(p.start, p.start + p.length)}
+    r = {prob.config.rank(q) for q in own}
+    return (max(r) - min(r) + 1 - len(r)) if r else 0
+
+
+def test_a_move_or_swap_that_leaves_a_gap_anywhere_is_refused_and_natural_moves_are_offered_first():
+    """Team rule for every hand edit of a week: no new idle gap on the day it lands NOR on the day it leaves, no lone late class."""
+    prob, base = _solved(official.sample_files(groups=4), 8)
+    tried_move = tried_swap = 0
+    for pl in base:
+        opts = weeks.move_options(prob, base, pl)
+        assert opts == [o for o in opts if o[3] is None] + [o for o in opts if o[3] is not None]
+        g = prob.courses[pl.course_id].group_id
+        for d, s, _room, why in opts:
+            new, errs = editing.move(prob, base, pl.course_id, pl.index, d, s)
+            assert not errs
+            worse = any(_gaps(prob, new, g, x) > _gaps(prob, base, g, x) for x in {pl.day, d})
+            assert (why is not None) >= worse, (pl, d, s)            # a move that adds a gap on either day is always flagged
+            if why and tried_move < 5:
+                tried_move += 1
+                it = weeks.clean_item(prob, {"kind": "move", "week": "2026-12-02", "course_id": pl.course_id, "index": pl.index, "day": d, "start": s})
+                try:
+                    weeks.add_change(prob, base, [], it)
+                except weeks.WeekError as e:
+                    assert str(e) == why
+                else:
+                    raise AssertionError("an unnatural move must be refused")
+    assert tried_move, "a full grid has places that would leave a gap"
+    for i, a in enumerate(base):                                         # swaps go through the same rule
+        for b in base[i + 1:]:
+            new, errs = editing.swap(prob, base, a.course_id, a.index, b.course_id, b.index)
+            if errs:
+                continue
+            why = weeks.unnatural_change(prob, base, new)
+            it = weeks.clean_item(prob, {"kind": "swap", "week": "2026-12-02", "course_id": a.course_id, "index": a.index, "course_id2": b.course_id, "index2": b.index})
+            try:
+                weeks.add_change(prob, base, [], it)
+                assert why is None
+            except weeks.WeekError as e:
+                assert str(e) == why
+                tried_swap += 1
+            if tried_swap >= 3:
+                break
+        if tried_swap >= 3:
+            break
+
+
+def test_unnatural_change_reads_the_three_facts_of_a_day():
+    from app.solvers.common import late_from
+    from app.model import Placement
+    prob, base = _solved()
+    cfg = prob.config
+    cid = base[0].course_id
+    one = lambda d, s, n=1, i=0: Placement(cid, 900 + i, d, s, n, "")
+    starts = [p for p in range(late_from(cfg)) if not cfg.is_break(p)]
+    a, b = starts[0], starts[1]
+    far = next(p for p in starts if p > b + 1 and not any(cfg.is_break(q) for q in range(b + 1, p)))
+    assert weeks.unnatural_change(prob, [], [one(0, a)]) is None                                   # a free day opened in the morning
+    assert "คาบแรก" in weeks.unnatural_change(prob, [], [one(0, b)])                              # a lone class mid-morning
+    assert weeks.unnatural_change(prob, [one(0, a)], [one(0, a), one(0, b, i=1)]) is None          # right after the last class
+    assert "ว่างคั่น" in weeks.unnatural_change(prob, [one(0, a)], [one(0, a), one(0, far, i=1)])   # 09-10 then again later
+    assert "ว่างคั่น" in weeks.unnatural_change(prob, [one(0, a), one(0, b, i=1), one(0, b + 1, i=2)], [one(0, a), one(0, b + 1, i=2)])  # a hole left behind
+    if late_from(cfg) < cfg.periods and not cfg.is_break(late_from(cfg)) and not cfg.is_break(late_from(cfg) - 1):
+        L = late_from(cfg)
+        assert "16:00" in weeks.unnatural_change(prob, [one(0, L - 1)], [one(0, L - 1), one(0, L, i=1)])
+
+
 def test_a_joint_class_is_made_up_as_one_for_every_group():
     files = [(os.path.basename(f), open(f, "rb").read()) for f in sorted(glob.glob(JD + "/*.csv"))]
     prob, _ = loader.auto_load(files)
@@ -234,7 +302,8 @@ def test_api_a_week_is_separate_from_the_base_and_other_weeks_and_survives_a_rel
     gid = base["id"]
     cell = next(x for row in base["cells"] for x in row if x)
     opts = c.get(f"/api/week/options?week=2026-12-02&course_id={cell['course_id']}&index={cell['index']}").json()["slots"]
-    day, start, _room = opts[0]
+    day, start, _room, why = opts[0]
+    assert why is None                                                   # natural places are offered first
     r = c.post("/api/week/change", json={"kind": "move", "week": "2026-12-02", "course_id": cell["course_id"], "index": cell["index"], "day": day, "start": start, "note": "ประชุม"})
     assert r.json()["ok"], r.text
     wk = c.get(f"/api/week/timetable?week=2026-12-03&view=group&id={gid}").json()     # a different day of the same week: same Monday

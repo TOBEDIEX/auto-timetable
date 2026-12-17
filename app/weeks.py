@@ -16,7 +16,7 @@ import uuid
 from typing import Optional
 
 from . import editing
-from .model import Placement, Problem
+from .model import DAY_NAMES, Placement, Problem
 
 KINDS = ("move", "swap", "cancel", "makeup")
 NOTE_MAX = 200
@@ -154,30 +154,53 @@ def _makeup_item(prob: Problem, body: dict, base: list[Placement], items: list[d
     return out
 
 
-def unnatural(prob: Problem, placements: list[Placement], blocks: list[str], day: int, start: int, length: int) -> Optional[str]:
-    """Why a make-up at (day, start) would give a group a day nobody would really study (None = it reads like a normal day).
-    The block is never split; on top of that it must (1) not leave an idle gap in a group's day (09-11 then again at 16:00 is refused),
-    (2) not end after 16:00 unless the group already studies that late that day, (3) on a day with no class, start the morning or the
-    afternoon. These are facts about the day, not a score: the team's rule is that a timetable must be one people can really follow."""
+def _group_days(prob: Problem, placements: list[Placement]) -> dict:
+    """{(group, day): set of periods the group sits in class}."""
+    out: dict = {}
+    for p in placements:
+        out.setdefault((prob.courses[p.course_id].group_id, p.day), set()).update(range(p.start, p.start + p.length))
+    return out
+
+
+def unnatural_change(prob: Problem, before: list[Placement], after: list[Placement]) -> Optional[str]:
+    """Why `after` gives some group a day nobody would really study, where `before` did not (None = every changed day still reads like a
+    normal day). Team rule: a timetable must be one people can really follow, so a move / swap / make-up must, for every group day it
+    touches, (1) not add an idle gap between classes (09-11 then again at 16:00 is refused; lunch is not a gap), (2) not make the day end
+    after 16:00 later than it already did, (3) on a day that had no class, start the morning or the afternoon. The block is never split.
+    Only made WORSE is refused: a day the main timetable already has stays as it is. Facts about the day, not a score."""
     from .solvers.common import late_from
     cfg = prob.config
-    late, end = late_from(cfg), start + length
-    first_after_break = {p + 1 for p in cfg.break_set()}
-    for gid in dict.fromkeys(prob.courses[b].group_id for b in blocks):
-        name = prob.groups[gid].name
-        own = {q for p in placements if p.day == day and prob.courses[p.course_id].group_id == gid for q in range(p.start, p.start + p.length)}
-        if not own:
-            if start != 0 and start not in first_after_break:
-                return f"กลุ่ม {name} ไม่มีเรียนวันนี้ ถ้าลงชดเชยต้องเริ่มคาบแรกของเช้าหรือบ่าย ไม่ให้มาเรียนคาบเดียวกลางวัน"
-        else:
-            before = {cfg.rank(q) for q in own}
-            after = before | {cfg.rank(q) for q in range(start, end)}
-            gaps = lambda r: (max(r) - min(r) + 1) - len(r)   # lunch is not a gap: rank() skips breaks
-            if gaps(after) > gaps(before):
-                return f"กลุ่ม {name} จะมีคาบว่างคั่นกลางวัน (ต้องลงติดกับคาบที่เรียนอยู่แล้ว)"
-        if end > late and end > max(own, default=-1) + 1:
-            return f"กลุ่ม {name} จะเลิกหลัง 16:00 ซึ่งปกติวันนี้ไม่ได้เรียนถึงเวลานั้น"
+    late = late_from(cfg)
+    starts = {0} | {p + 1 for p in cfg.break_set()}
+    gaps = lambda s: 0 if not s else (max(cfg.rank(q) for q in s) - min(cfg.rank(q) for q in s) + 1) - len(s)
+    b, a = _group_days(prob, before), _group_days(prob, after)
+    for key in sorted(set(b) | set(a), key=lambda k: (k[1], k[0])):
+        old, new = b.get(key, set()), a.get(key, set())
+        if old == new or not new:
+            continue
+        name, day = prob.groups[key[0]].name, DAY_NAMES[key[1]]
+        if not old and min(new) not in starts:
+            return f"กลุ่ม {name} ไม่มีเรียนวัน{day} ถ้าจะลงต้องเริ่มคาบแรกของเช้าหรือบ่าย ไม่ให้มาเรียนคาบเดียวกลางวัน"
+        if gaps(new) > gaps(old):
+            return f"กลุ่ม {name} จะมีคาบว่างคั่นกลางวัน{day} (ต้องอยู่ติดกับคาบที่เรียนอยู่แล้ว)"
+        if max(new) + 1 > late and max(new) > max(old, default=-1):
+            return f"กลุ่ม {name} จะเลิกหลัง 16:00 วัน{day} ซึ่งปกติวันนั้นไม่ได้เรียนถึงเวลานั้น"
     return None
+
+
+def unnatural(prob: Problem, placements: list[Placement], blocks: list[str], day: int, start: int, length: int) -> Optional[str]:
+    """unnatural_change for adding `blocks` (one block each, e.g. a make-up) at (day, start) to `placements`."""
+    added = [Placement(cid, MAKEUP_BASE - 1, day, start, length, "") for cid in blocks]
+    return unnatural_change(prob, placements, placements + added)
+
+
+def move_options(prob: Problem, cur: list[Placement], pl: Placement) -> list[list]:
+    """[[day, start, room, why_not_natural or None]]: every legal place for `pl` in this week, the natural ones first."""
+    out = []
+    for d, s, room in editing.options_for(prob, cur, pl):
+        new, _errs = editing.move(prob, cur, pl.course_id, pl.index, d, s, room)
+        out.append([d, s, room, unnatural_change(prob, cur, new)])
+    return sorted(out, key=lambda x: x[3] is not None)
 
 
 def makeup_options(prob: Problem, base: list[Placement], items: list[dict], week: str, cancel_id: str) -> list[list]:
@@ -191,8 +214,7 @@ def makeup_options(prob: Problem, base: list[Placement], items: list[dict], week
         for s in range(prob.config.periods):
             new, errs = _makeup(prob, cur, {**probe, "day": d, "start": s})
             if not errs:
-                out.append([d, s, editing.find_unit(new, probe["course_id"], probe["index"]).room_id,
-                            unnatural(prob, cur, probe["blocks"], d, s, probe["length"])])
+                out.append([d, s, editing.find_unit(new, probe["course_id"], probe["index"]).room_id, unnatural_change(prob, cur, new)])
     return sorted(out, key=lambda x: x[3] is not None)
 
 
@@ -228,13 +250,13 @@ def add_change(prob: Problem, base: list[Placement], items: list[dict], new: dic
     it does not fit (nothing is stored then)."""
     week_items = [x for x in items if x["week"] == new["week"]]
     cur, _rep = effective(prob, base, week_items)
-    if new["kind"] == "makeup":
-        why = unnatural(prob, cur, new["blocks"], int(new["day"]), int(new["start"]), int(new["length"]))
-        if why:
-            raise WeekError(why)
     after, errs = apply_one(prob, cur, new)
     if errs:
         raise WeekError("; ".join(errs))
+    if new["kind"] in ("move", "swap", "makeup"):   # a cancel is a fact (the teacher is away); everything placed by hand must stay natural
+        why = unnatural_change(prob, cur, after)
+        if why:
+            raise WeekError(why)
     return after
 
 
