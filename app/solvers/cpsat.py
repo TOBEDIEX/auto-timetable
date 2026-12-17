@@ -80,17 +80,40 @@ def _say(kind: str, **kw) -> None:
             pass
 
 
+def _decoder(units, opts, x):
+    """For the live board: [(course_id, index, day or None, start, length)] of every block of this model in the solution the
+    callback holds now (None = not placed in it). Only real solver values: the page shows what the solver really has."""
+    keys = [(u, [(k, tm) for k, tm in enumerate(opts[u.uid].times) if (u.uid, k) in x]) for u in units]
+
+    def decode(cb):
+        out = []
+        for u, ks in keys:
+            hit = next((tm for k, tm in ks if cb.value(x[(u.uid, k)])), None)
+            out.append((u.course_id, u.index, hit[0] if hit else None, hit[1] if hit else 0, u.length))
+        return out
+    decode.size = sum(len(ks) for _u, ks in keys)
+    return decode
+
+
 class _Progress(cp_model.CpSolverSolutionCallback):
-    def __init__(self, t0, cancel, sink, tag, total=0):
+    def __init__(self, t0, cancel, sink, tag, total=0, decode=None):
         super().__init__()
-        self.t0, self.cancel, self.sink, self.tag, self.total = t0, cancel, sink, tag, total
+        self.t0, self.cancel, self.sink, self.tag, self.total, self.decode = t0, cancel, sink, tag, total, decode
         self.fn = getattr(_tl, "fn", None)     # created in the worker thread; the callback itself runs in solver threads
-        self.last, self.better = 0.0, 0
+        self.last, self.better, self.shown = 0.0, 0, 0.0
+        n = getattr(decode, "size", 0)
+        self.gap = 0.4 if n < 20000 else 1.2 if n < 120000 else None   # reading every value takes time on a big model: less often
 
     def on_solution_callback(self):
         self.sink.append((round(time.time() - self.t0, 2), self.tag, self.objective_value))
         self.better += 1
         now = time.time()
+        if self.fn is not None and self.decode is not None and self.gap is not None and now - self.shown >= self.gap:
+            self.shown = now
+            try:
+                self.fn("snapshot", {"stage": self.tag, "blocks": self.decode(self), "round": self.better})
+            except Exception:
+                pass
         if self.fn is not None and now - self.last >= (1.5 if self.tag == "A" else 2.5):
             self.last = now
             try:
@@ -511,7 +534,7 @@ def _build(prob: Problem, units, opts, w: dict, soft: bool, fixed: Optional[Fixe
     return M
 
 
-def _run(M, time_s, seed, workers, cancel, t0, progress, tag):
+def _run(M, time_s, seed, workers, cancel, t0, progress, tag, decode=None):
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = max(2.0, float(time_s))
     solver.parameters.random_seed = int(seed)
@@ -529,7 +552,7 @@ def _run(M, time_s, seed, workers, cancel, t0, progress, tag):
                 done.wait(0.2)
         threading.Thread(target=_watch, daemon=True).start()
     try:
-        status = solver.solve(M.m, _Progress(t0, cancel, progress, tag, getattr(M, "total_len", 0)))
+        status = solver.solve(M.m, _Progress(t0, cancel, progress, tag, getattr(M, "total_len", 0), decode))
     finally:
         done.set()
     return solver, status
@@ -613,7 +636,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
             if key in A.x:
                 A.m.add_hint(A.x[key], val)
         _say("phaseA", units=len(units))
-        solverA, stA = _run(A, budget, seed, workers, cancel, t0, progress, "A")
+        solverA, stA = _run(A, budget, seed, workers, cancel, t0, progress, "A", _decoder(units, use_opts, A.x))
         vals, ln = None, 0
         if stA in ok:
             vals = {k: solverA.value(v) for k, v in A.x.items()}
@@ -716,7 +739,7 @@ def _solve_subset(prob, units, opts, w, seed, time_limit, workers, hint, cancel,
             # time it took to place, instead of burning the whole limit
             remaining = min(remaining, max(B_MIN_SECONDS, B_FACTOR * (time.time() - started)))
         _say("phaseB", seconds=round(remaining))
-        solverB, stB = _run(B, remaining, seed, workers, cancel, t0, progress, "B")
+        solverB, stB = _run(B, remaining, seed, workers, cancel, t0, progress, "B", _decoder(units, opts, B.x))
         notes.append(f"B={solverB.status_name(stB)} ({time.time() - started:.1f}s)")
         if stB in ok:
             chosen, status_name, soft_ok = (solverB, B), solverB.status_name(stB), True

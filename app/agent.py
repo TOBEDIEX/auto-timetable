@@ -186,8 +186,10 @@ def _demotable(prob: Problem, only: Optional[set] = None) -> list:
 def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: float = 30.0,
               deterministic: bool = False, weights: Optional[dict] = None, cancel=None,
               log: Optional[Callable[[str, str], None]] = None, quick: bool = False,
-              keep: Optional[list] = None) -> RunResult:
-    """keep: earlier placements to disturb as little as possible (set when only a condition changed)."""
+              keep: Optional[list] = None, live: Optional[Callable[[str, dict], None]] = None) -> RunResult:
+    """keep: earlier placements to disturb as little as possible (set when only a condition changed).
+    live(stage, board): the timetable the solver really holds right now, {(course_id, index): (day, start, length)}, sent after the
+    quick first timetable and again whenever the solver finds a better one (for the page to draw while it works)."""
     weights = {**DEFAULT_WEIGHTS, **(weights or {})}
     run = RunResult(uuid.uuid4().hex[:8], method, seed,
                     {"time_limit": time_limit, "deterministic": deterministic, "weights": weights})
@@ -246,8 +248,29 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
 
     # ---- live narration: the solver reports what it is doing, a heartbeat keeps the page talking while nothing new happens
     phase = {"now": "place", "last": time.time()}
+    board: dict = {}            # the live board: one entry per block the solver has placed now
+    board_lock = threading.Lock()
+
+    def show(stage: str, blocks):
+        """Blocks of the solver's current answer onto the live board (a block it does not place now leaves the board)."""
+        if live is None:
+            return
+        with board_lock:
+            for cid, idx, d, s, ln in blocks:
+                if d is None:
+                    board.pop((cid, idx), None)
+                else:
+                    board[(cid, idx)] = (d, s, ln)
+            snap = dict(board)
+        try:
+            live(stage, snap)
+        except Exception:
+            pass
 
     def narrate(kind: str, kw: dict):
+        if kind == "snapshot":   # not a line of the log: the page draws it
+            show("polish" if kw["stage"] == "B" else "place", kw["blocks"])
+            return
         phase["last"] = time.time()
         if kind == "phaseA":
             phase["now"] = "place"
@@ -314,6 +337,7 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
         step("act", "ขั้นแรก: ไล่วางช่วงเรียนที่จัดยากที่สุดก่อน (ช่วงที่มีที่ลงน้อยที่สุด) ให้ได้ตารางตั้งต้นอย่างเร็ว")
         r = solve_greedy(prob, seed, cancel)
         results["greedy"] = r
+        show("first", [(p.course_id, p.index, p.day, p.start, p.length) for p in r.placements])
         step("act", f"ได้ตารางตั้งต้นแล้ว: วางได้ {sum(p.length for p in r.placements)} คาบ ใช้เวลา {r.seconds:.1f} วินาที")
         return r
 
@@ -361,6 +385,10 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
     # ---- CHECK
     hb_stop.set()
     _cp.set_notify(None)
+    if primary is not None:   # the answer it ends with (rooms too): the board shows exactly what will be saved
+        with board_lock:
+            board.clear()
+        show("final", [(p.course_id, p.index, p.day, p.start, p.length) for p in primary.placements])
     if primary is None:
         run.status = "cancelled"
         return run

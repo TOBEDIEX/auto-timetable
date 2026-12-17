@@ -573,7 +573,7 @@ function startWatch(promise) {
   promise.then((r) => {
     renderFixes(r.fixes);
     ["courses", "teachers", "groups", "rooms"].forEach((k) => ($("#s_" + k).textContent = (k === "courses" ? (r.summary.subjects ?? r.summary.courses) : r.summary[k]) ?? "–"));
-    watchJob(r.job_id, { bar: "#jbar", trace: "#trace", now: "#nowline", steps: true, done: async () => { toast("จัดตารางเสร็จแล้ว"); await loadOverview(); setTimeout(() => { location.hash = "#schedule"; }, 1900); } });
+    watchJob(r.job_id, { bar: "#jbar", trace: "#trace", now: "#nowline", live: "#live1", steps: true, done: async () => { toast("จัดตารางเสร็จแล้ว"); await loadOverview(); setTimeout(() => { location.hash = "#schedule"; }, 1900); } });
   }).catch((e) => { $("#job").hidden = true; toast(e.message, 8000); });
 }
 $("#files").addEventListener("change", (e) => { if (e.target.files.length) sendFiles(e.target.files); e.target.value = ""; });
@@ -645,8 +645,84 @@ function setSteps(trace, status) {
     li.classList.toggle("on", status !== "done" && i === cur);
   });
 }
+/* ---------- live popup: the timetable the solver REALLY holds right now (from /api/jobs/{id}/live) ----------
+   It opens the moment the button is pressed. Every class in it is a block of the solver's current answer: nothing is invented.
+   It walks through the groups one after another and the classes pop into their cells, so the whole college is seen filling up;
+   when the solver finds a better answer, the classes that moved pop again. */
+const LIVE_STAGE = { first: "ได้ตารางตั้งต้นแล้ว (จัดเร็ว ไล่วิชาที่จัดยากก่อน)", place: "กำลังวางให้ครบ ไม่ให้ครู ห้อง หรือกลุ่มชนกัน",
+  polish: "กำลังขัดเกลา: ลดคาบว่างคั่น ไม่เลิกดึก กระจายคาบให้พอดี", final: "ได้ตารางสุดท้ายแล้ว กำลังจัดห้องและตรวจซ้ำ" };
+function liveBoard(id) {
+  const dlg = $("#livedlg");
+  let seq = 0, stop = false, L = null, gi = 0, last = { g: -1, keys: new Set() }, finished = false, cycle = 0;
+  const t0 = performance.now();
+  $("#lv_title").textContent = "กำลังจัดตาราง"; $("#lv_stage").textContent = "เริ่มแล้ว กำลังอ่านข้อมูล…";
+  $("#lv_placed").textContent = "0"; $("#lv_groups").textContent = "0"; $("#lv_sec").textContent = "0.0";
+  $("#lv_bar").style.width = "3%"; $("#lv_table").innerHTML = '<p class="lvwait">กำลังเตรียมข้อมูล…</p>';
+  $("#lv_gname").innerHTML = "&nbsp;"; $("#lv_gidx").textContent = ""; $("#lv_view").hidden = true; dlg.classList.remove("done");
+  if (!dlg.open) dlg.showModal();
+  const clock = setInterval(() => { if (!finished) $("#lv_sec").textContent = ((performance.now() - t0) / 1000).toFixed(1); }, 100);
+  function table(g) {
+    const brk = new Set(L.breaks), at = L.days.map(() => Array(L.periods).fill(null));
+    L.blocks.forEach((b) => { if (b[0] === g) at[b[1]][b[2]] = b; });
+    const before = last.g === g ? last.keys : null, keys = new Set();
+    let h = "<table><thead><tr><th></th>" + L.times.map((t, p) => brk.has(p) ? '<th class="brk">พัก</th>' : `<th>${p + 1}<small>${esc(t)}</small></th>`).join("") + "</tr></thead><tbody>", n = 0;
+    L.days.forEach((dn, d) => {
+      h += `<tr><th>${esc(dn)}</th>`;
+      for (let p = 0; p < L.periods;) {
+        const b = at[d][p];
+        if (!b) { h += `<td${brk.has(p) ? ' class="brk"' : ""}></td>`; p++; continue; }
+        const [code, name] = L.subjects[b[4]], key = `${d},${p},${b[3]},${b[4]},${b[5]}`;
+        keys.add(key);
+        const pop = !before || !before.has(key);
+        h += `<td colspan="${b[3]}" class="on${pop ? " pop" : ""}" style="--k:${pop ? n++ : 0}"><b>${esc(name)}</b><small>${esc(code)}${L.teachers[b[5]] ? " · " + esc(L.teachers[b[5]]) : ""}</small></td>`;
+        p += b[3];
+      }
+      h += "</tr>";
+    });
+    $("#lv_table").innerHTML = h + "</tbody></table>";
+    $("#lv_gname").textContent = L.groups[g]; $("#lv_gidx").textContent = `กลุ่มที่ ${g + 1} จาก ${L.groups.length}`;
+    last = { g, keys };
+  }
+  function stats() {
+    $("#lv_stage").textContent = LIVE_STAGE[L.stage] || "";
+    $("#lv_placed").textContent = `${L.placed}/${L.demand}`; $("#lv_groups").textContent = L.groups.length;
+    $("#lv_bar").style.width = Math.max(3, Math.min(L.stage === "final" ? 100 : 92, 100 * L.placed / Math.max(1, L.demand) * (L.stage === "first" ? .6 : L.stage === "place" ? .75 : .9))) + "%";
+  }
+  function next() {   // the next group, every second while the solver works: the eye sees the whole college fill up
+    if (stop || !L || !L.groups.length) return;
+    gi = (gi + 1) % L.groups.length; table(gi);
+  }
+  (async function tick() {
+    if (stop) return;
+    try {
+      const R = await api(`/api/jobs/${id}/live?seq=${seq}`);
+      if (R.changed) {
+        const firstData = !L; L = R; seq = R.seq; stats(); table(gi);
+        if (firstData) cycle = setInterval(next, 1100);
+      }
+      if (R.status !== "running") return;
+    } catch { return; }
+    setTimeout(tick, 250);
+  })();
+  const close = () => { stop = true; clearInterval(cycle); clearInterval(clock); if (dlg.open) dlg.close(); };
+  $("#lv_hide").onclick = close;
+  $("#lv_view").onclick = close;
+  return {
+    finish(j) {   // the job ended: done -> say so and close by itself; cancelled / error -> just close
+      finished = true; clearInterval(cycle);
+      if (j.status !== "done" && !j.run_id) { close(); return; }
+      $("#lv_sec").textContent = (j.elapsed || (performance.now() - t0) / 1000).toFixed(1);
+      const check = (j.trace || []).filter((x) => x.step === "check").map((x) => x.text)[0];   // what the separate checker really found
+      $("#lv_title").textContent = "จัดตารางเสร็จแล้ว"; $("#lv_stage").textContent = check || (L ? `วางได้ ${L.placed}/${L.demand} คาบ` : "");
+      $("#lv_bar").style.width = "100%"; $("#lv_view").hidden = false; dlg.classList.add("done");
+      setTimeout(close, 1800);
+    },
+    close,
+  };
+}
 function watchJob(id, ui) {
   curJob = id; $("#cancel").disabled = false; $("#go").disabled = true;
+  const lv = ui.live ? liveBoard(id) : null;   // the popup opens at once
   (async function tick() {
     try {
       const j = await api("/api/jobs/" + id);
@@ -655,11 +731,12 @@ function watchJob(id, ui) {
       liveBar(ui.bar, j, j.status === "running");
       if (ui.now) { $(ui.now).textContent = j.status === "running" ? nowText(j) : "เสร็จแล้ว"; $(ui.now).classList.toggle("running", j.status === "running"); }
       if (j.status === "running") { pollTimer = setTimeout(tick, 800); return; }
+      if (lv) lv.finish(j);
       $("#go").disabled = false; $("#cancel").disabled = true;
       if (j.status === "error") toast("เกิดข้อผิดพลาด: " + j.error, 8000);
       else if (j.status === "cancelled" && !j.run_id) toast("ยกเลิกแล้ว");
       else if (ui.done) ui.done();
-    } catch (e) { $("#go").disabled = false; $("#cancel").disabled = true; }
+    } catch (e) { if (lv) lv.close(); $("#go").disabled = false; $("#cancel").disabled = true; }
   })();
 }
 
@@ -1220,7 +1297,7 @@ $("#go").addEventListener("click", async () => {
       if (!/^พบปัญหา/.test(e.message) || !confirm(e.message + "\n\nต้องการจัดต่อโดยข้ามรายการที่ผิดใช่หรือไม่?")) throw e;
       r = await api("/api/generate", { json: { ...body, ack: true } });
     }
-    $("#runbox2").hidden = false; $("#runbox2").scrollIntoView({ behavior: "smooth", block: "center" }); renderTrace("#trace2", []); watchJob(r.job_id, { bar: "#jbar2", trace: "#trace2", now: "#nowline2", done: () => { toast("จัดตารางเสร็จแล้ว"); loadSchedule(); } });
+    $("#runbox2").hidden = false; $("#runbox2").scrollIntoView({ behavior: "smooth", block: "center" }); renderTrace("#trace2", []); watchJob(r.job_id, { bar: "#jbar2", trace: "#trace2", now: "#nowline2", live: "#live2", done: () => { toast("จัดตารางเสร็จแล้ว"); loadSchedule(); } });
   } catch (e) { toast(e.message, 8000); }
 });
 $("#cancel").addEventListener("click", async () => { if (curJob) { try { await api(`/api/jobs/${curJob}/cancel`, { method: "POST" }); toast("กำลังยกเลิก…"); } catch (e) { toast(e.message); } } });

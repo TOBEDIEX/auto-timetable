@@ -23,7 +23,7 @@ from . import admin as adm, archives, assistant, conditions as conditions_mod, e
 from . import weeks, college_logos, explain, fontsel, manage, report_pdf, report_xlsx, rubric, severity, shortfall as sf, sources, store, users
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
-from .model import DAY_NAMES, Placement, Problem
+from .model import DAY_NAMES, DAY_SHORT, Placement, Problem
 from .solvers.common import DEFAULT_WEIGHTS
 from .validator import has_errors, validate
 from .verify import verify
@@ -839,7 +839,13 @@ def _start_job(method: str, seed: int, tl: float, det: bool, replace: bool = Fal
         try:
             def log(kind, text):
                 job["trace"].append({"step": kind, "text": text, "t": round(time.time() - job["started"], 1)})
-            run = run_agent(prob, method, seed, tl, det, weights, job["cancel"], log, quick=quick, keep=keep)
+
+            def live(stage, board):   # the solver's real answer of the moment, for the live board on the page
+                prev = job.get("live")
+                job["live"] = {"seq": (prev["seq"] + 1) if prev else 1, "stage": stage, "board": board,
+                               "t": round(time.time() - job["started"], 1), "rounds": ((prev or {}).get("rounds", 0) + 1) if stage in ("place", "polish") else (prev or {}).get("rounds", 0)}
+            job["problem"] = prob
+            run = run_agent(prob, method, seed, tl, det, weights, job["cancel"], log, quick=quick, keep=keep, live=live)
             if draft:   # a draft never touches the main timetable: the result waits beside it until the administrator uses it
                 with S.lock:
                     if job.get("superseded") or draft["base"] is not S.problem or S.drafts.get(draft["id"]) is not draft:
@@ -1316,6 +1322,44 @@ async def job_status(job_id: str, _: dict = Depends(user)):
     return {"id": j["id"], "status": j["status"], "trace": j["trace"], "run_id": j["run_id"], "error": j["error"],
             "elapsed": round(time.time() - j["started"], 1), "limit": j["limit"], "method": j["method"],
             "changes": j.get("changes"), "draft_id": j.get("draft_id")}
+
+
+@app.get("/api/jobs/{job_id}/live")
+async def job_live(job_id: str, seq: int = 0, _: dict = Depends(user)):
+    """The live board of a running job: every group's week as the solver holds it NOW (real solver values, no rooms yet).
+    Sent again only when it changed (seq). rows = groups; blocks = [row, day, start, length, subject number, teacher number];
+    subjects[i] = [code, name]."""
+    _bind_job(job_id)
+    j = S.jobs.get(job_id)
+    if not j:
+        raise HTTPException(404, "ไม่พบงาน")
+    lv, prob = j.get("live"), j.get("problem")
+    head = {"status": j["status"], "elapsed": round(time.time() - j["started"], 1)}
+    if not lv or prob is None or lv["seq"] == seq:
+        return {**head, "seq": lv["seq"] if lv else 0, "changed": False}
+    cfg = prob.config
+    groups = sorted(prob.groups.values(), key=lambda g: (g.row, g.name))
+    row = {g.id: i for i, g in enumerate(groups)}
+    subjects, sid, teachers, tid, blocks = [], {}, [], {}, []
+    for (cid, _idx), (d, s, ln) in lv["board"].items():
+        c = prob.courses.get(cid)
+        if c is None or c.group_id not in row:
+            continue
+        key = (c.code or cid, c.subject or c.code or cid)
+        if key not in sid:
+            sid[key] = len(subjects)
+            subjects.append(list(key))
+        t = prob.teachers[c.teacher_id].name if c.teacher_id in prob.teachers else ""
+        if t not in tid:
+            tid[t] = len(teachers)
+            teachers.append(t)
+        blocks.append([row[c.group_id], d, s, ln, sid[key], tid[t]])
+    demand = sum(c.periods for c in prob.courses.values())
+    return {**head, "seq": lv["seq"], "changed": True, "stage": lv["stage"], "t": lv["t"], "rounds": lv["rounds"],
+            "groups": [g.name for g in groups], "days": [DAY_NAMES[d] for d in range(cfg.days)], "periods": cfg.periods,
+            "breaks": sorted(cfg.break_set()), "times": [f"{cfg.time_of(p)}-{cfg.time_of(p + 1)}" for p in range(cfg.periods)],
+            "subjects": subjects, "teachers": teachers, "blocks": blocks,
+            "placed": sum(b[3] for b in blocks), "demand": demand}
 
 
 @app.post("/api/jobs/{job_id}/cancel")
