@@ -740,11 +740,15 @@ body[data-page=overview] #collegebar{display:none}
 .lvtable tbody th{width:64px;text-align:left}
 .lvtable td{height:46px;border-radius:7px;background:var(--line2,#f1f5f9);vertical-align:top;padding:4px 6px;overflow:hidden}
 .lvtable td.brk,.lvtable th.brk{background:transparent;width:30px}
-.lvtable td.on{background:var(--paper);border:1px solid var(--line,#e5e7eb);border-left:3px solid var(--brand)}
-.lvtable td.on b{display:block;font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lvtable td.on{background:var(--lb,var(--paper));border:1px solid color-mix(in srgb,var(--lc,var(--brand)) 28%,transparent);border-left:4px solid var(--lc,var(--brand))}
+.lvtable td.on b{display:block;font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
 .lvtable td.on small{display:block;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lvtable td.pop{animation:lvpop .32s cubic-bezier(.2,.9,.3,1.5) both;animation-delay:calc(var(--k) * 22ms)}
-@keyframes lvpop{from{transform:scale(.55);opacity:0}to{transform:none;opacity:1}}
+.lvtable td.pop{animation:lvpop .22s ease-out both;animation-delay:calc(var(--k) * 12ms)}
+@keyframes lvpop{from{transform:translateY(5px);opacity:0}to{transform:none;opacity:1}}
+.lvnat{display:flex;gap:8px;flex-wrap:wrap;margin:0;min-height:24px}
+.lvnat span{font-size:13px;font-weight:600;padding:2px 10px;border-radius:999px}
+.lvnat .ok{background:var(--ok-soft,#dcf5e7);color:var(--ok,#14804a)}
+.lvnat .warn{background:var(--gold-soft,#fff0c9);color:var(--gold-ink,#8a5a00)}
 .lvwait{color:var(--ink2);text-align:center;padding:60px 0}
 .lvfoot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px}
 @media (prefers-reduced-motion:reduce){.lvtable td.pop,.livedlg[open] .lvbox{animation:none}}

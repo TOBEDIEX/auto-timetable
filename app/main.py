@@ -24,7 +24,7 @@ from . import weeks, college_logos, explain, fontsel, manage, report_pdf, report
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import DAY_NAMES, DAY_SHORT, Placement, Problem
-from .solvers.common import DEFAULT_WEIGHTS
+from .solvers.common import DEFAULT_WEIGHTS, late_from
 from .validator import has_errors, validate
 from .verify import verify
 
@@ -1358,6 +1358,7 @@ async def job_live(job_id: str, seq: int = 0, _: dict = Depends(user)):
     return {**head, "seq": lv["seq"], "changed": True, "stage": lv["stage"], "t": lv["t"], "rounds": lv["rounds"],
             "groups": [g.name for g in groups], "days": [DAY_NAMES[d] for d in range(cfg.days)], "periods": cfg.periods,
             "breaks": sorted(cfg.break_set()), "times": [f"{cfg.time_of(p)}-{cfg.time_of(p + 1)}" for p in range(cfg.periods)],
+            "late": late_from(cfg),   # the first period at or after 16:00 (None: the day ends before)
             "subjects": subjects, "teachers": teachers, "blocks": blocks,
             "placed": sum(b[3] for b in blocks), "demand": demand}
 

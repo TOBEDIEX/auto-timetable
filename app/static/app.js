@@ -658,7 +658,7 @@ function liveBoard(id) {
   $("#lv_title").textContent = "กำลังจัดตาราง"; $("#lv_stage").textContent = "เริ่มแล้ว กำลังอ่านข้อมูล…";
   $("#lv_placed").textContent = "0"; $("#lv_groups").textContent = "0"; $("#lv_sec").textContent = "0.0";
   $("#lv_bar").style.width = "3%"; $("#lv_table").innerHTML = '<p class="lvwait">กำลังเตรียมข้อมูล…</p>';
-  $("#lv_gname").innerHTML = "&nbsp;"; $("#lv_gidx").textContent = ""; $("#lv_view").hidden = true; dlg.classList.remove("done");
+  $("#lv_gname").innerHTML = "&nbsp;"; $("#lv_gidx").textContent = ""; $("#lv_nat").innerHTML = ""; $("#lv_view").hidden = true; dlg.classList.remove("done");
   if (!dlg.open) dlg.showModal();
   const clock = setInterval(() => { if (!finished) $("#lv_sec").textContent = ((performance.now() - t0) / 1000).toFixed(1); }, 100);
   function table(g) {
@@ -674,7 +674,7 @@ function liveBoard(id) {
         const [code, name] = L.subjects[b[4]], key = `${d},${p},${b[3]},${b[4]},${b[5]}`;
         keys.add(key);
         const pop = !before || !before.has(key);
-        h += `<td colspan="${b[3]}" class="on${pop ? " pop" : ""}" style="--k:${pop ? n++ : 0}"><b>${esc(name)}</b><small>${esc(code)}${L.teachers[b[5]] ? " · " + esc(L.teachers[b[5]]) : ""}</small></td>`;
+        h += `<td colspan="${b[3]}" class="on ${hueOf(name)}${pop ? " pop" : ""}" style="--k:${pop ? n++ : 0}"><b>${esc(name)}</b><small>${esc(code)}${L.teachers[b[5]] ? " · " + esc(L.teachers[b[5]]) : ""}</small></td>`;
         p += b[3];
       }
       h += "</tr>";
@@ -683,22 +683,53 @@ function liveBoard(id) {
     $("#lv_gname").textContent = L.groups[g]; $("#lv_gidx").textContent = `กลุ่มที่ ${g + 1} จาก ${L.groups.length}`;
     last = { g, keys };
   }
+  /* how natural the board is, counted from the board itself: idle periods between two classes of a group's day, and periods at
+     or after 16:00 with the least the data forces (a group with more periods than fit before 16:00 must stay later) */
+  function nature() {
+    const brk = new Set(L.breaks), days = new Map(), load = new Map();
+    L.blocks.forEach((b) => {
+      const k = b[0] + "," + b[1]; if (!days.has(k)) days.set(k, new Set());
+      for (let p = b[2]; p < b[2] + b[3]; p++) days.get(k).add(p);
+      load.set(b[0], (load.get(b[0]) || 0) + b[3]);
+    });
+    let gaps = 0, late = 0;
+    days.forEach((ps) => {
+      const a = [...ps], lo = Math.min(...a), hi = Math.max(...a);
+      for (let p = lo; p <= hi; p++) if (!brk.has(p) && !ps.has(p)) gaps++;
+      if (L.late != null) a.forEach((p) => { if (p >= L.late) late++; });
+    });
+    let must = 0;
+    if (L.late != null) {
+      const cap = L.days.length * [...Array(L.late).keys()].filter((p) => !brk.has(p)).length;
+      load.forEach((n) => { must += Math.max(0, n - cap); });
+    }
+    $("#lv_nat").innerHTML = (gaps ? `<span class="warn">คาบว่างคั่น ${gaps} คาบ</span>` : '<span class="ok">✓ ไม่มีคาบว่างคั่น</span>')
+      + (L.late != null ? `<span class="${late > must ? "warn" : "ok"}">เรียนหลัง 16:00 ${late} คาบ${must ? ` (ข้อมูลชุดนี้เลี่ยงไม่ได้อย่างน้อย ${must})` : ""}</span>` : "");
+  }
   function stats() {
     $("#lv_stage").textContent = LIVE_STAGE[L.stage] || "";
     $("#lv_placed").textContent = `${L.placed}/${L.demand}`; $("#lv_groups").textContent = L.groups.length;
     $("#lv_bar").style.width = Math.max(3, Math.min(L.stage === "final" ? 100 : 92, 100 * L.placed / Math.max(1, L.demand) * (L.stage === "first" ? .6 : L.stage === "place" ? .75 : .9))) + "%";
   }
-  function next() {   // the next group, every second while the solver works: the eye sees the whole college fill up
-    if (stop || !L || !L.groups.length) return;
+  function next() {   // the next group, every 1.6 s while the solver works: slow enough to read, the whole college is seen
+    if (stop || !L || !L.groups.length || !shown) return;
     gi = (gi + 1) % L.groups.length; table(gi);
   }
+  let shown = false;
   (async function tick() {
     if (stop) return;
     try {
       const R = await api(`/api/jobs/${id}/live?seq=${seq}`);
       if (R.changed) {
-        const firstData = !L; L = R; seq = R.seq; stats(); table(gi);
-        if (firstData) cycle = setInterval(next, 1100);
+        L = R; seq = R.seq; stats();
+        // a board is drawn from the first one that has every class placed (the solver's own, a fraction of a second later):
+        // a half-placed first try would only show classes scattered over the week. From then on every new answer is drawn.
+        if (shown || R.placed >= R.demand || R.stage === "final") {
+          table(gi); nature();
+          if (!shown) { shown = true; cycle = setInterval(next, 1600); }
+        } else {
+          $("#lv_stage").textContent = `กำลังวางคาบให้ครบ ${R.placed}/${R.demand} คาบ ไม่ให้ครู ห้อง หรือกลุ่มชนกัน`;
+        }
       }
       if (R.status !== "running") return;
     } catch { return; }
