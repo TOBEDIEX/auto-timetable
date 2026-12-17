@@ -1068,6 +1068,12 @@ dialog#mgdlg::backdrop{background:rgba(0,0,0,.45)}
 #wkpanel .wkitem{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line,#e5e7eb)}
 #wkpanel .wkitem.bad{color:var(--bad,#b91c1c)}
 .tt td.wkmk .blk{outline:3px dashed var(--ok,#15803d);outline-offset:-1px}
+.tt td.wksub .blk{outline:3px dashed #7c3aed;outline-offset:-1px}
+.tt td.wksub .blk::before{content:"สอนแทน";display:inline-block;align-self:flex-start;font-size:.8em;font-weight:600;padding:0 6px;border-radius:6px;background:#7c3aed;color:#fff;margin-bottom:2px}
+#wkpanel .wksubs .badge{margin-left:4px}
+#wkpanel .wksubs .badge.warn{background:#fef3c7;color:#92400e}
+#wkpanel .wksubs .badge.ok{background:#dcfce7;color:#166534}
+#wkpanel .wksubs details{margin-top:6px}
 .tt td.wkmk .blk::before{content:"ชดเชย";display:inline-block;align-self:flex-start;font-size:.8em;font-weight:600;padding:0 6px;border-radius:6px;background:var(--ok,#15803d);color:#fff;margin-bottom:2px}
 #wkpanel .wkowed{margin-top:14px}
 #wkpanel .wkowed h4{margin:0 0 4px;display:flex;align-items:center;gap:8px}

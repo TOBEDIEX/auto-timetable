@@ -707,7 +707,7 @@ function renderGrid(g, target, vw, editable = false) {
       const c = g.cells[d][p];
       if (brk.has(p)) { h += `<td class="brk">พัก</td>`; p++; continue; }
       if (c) {
-        h += `<td class="cls ${hueOf(c.subject)}${c.changed ? " wkchg" : ""}${c.makeup ? " wkmk" : ""}" colspan="${c.length}" title="${esc([c.makeup ? "คาบชดเชย" : "", c.code, c.subject, c.teacher, c.group, c.room].filter(Boolean).join(" · "))}" tabindex="0" role="button" data-course="${esc(c.course_id)}" data-index="${c.index}" data-d="${d}" data-p="${p}"${editable ? ' draggable="true"' : ""}>${cellBlock(c, vw)}</td>`;
+        h += `<td class="cls ${hueOf(c.subject)}${c.changed ? " wkchg" : ""}${c.makeup ? " wkmk" : ""}${c.substitute ? " wksub" : ""}" colspan="${c.length}" title="${esc([c.makeup ? "คาบชดเชย" : "", c.substitute ? `สอนแทน ${c.sub_for}` : "", c.code, c.subject, c.teacher, c.group, c.room].filter(Boolean).join(" · "))}" tabindex="0" role="button" data-course="${esc(c.course_id)}" data-index="${c.index}" data-d="${d}" data-p="${p}"${editable ? ' draggable="true"' : ""}>${cellBlock(c, vw)}</td>`;
         p += c.length;
       } else { const u = una.has(d + "," + p); h += `<td class="${u ? "na" : ""}" data-d="${d}" data-p="${p}">${u ? "ไม่ว่าง" : ""}</td>`; p++; }
     }
@@ -840,8 +840,9 @@ const weekEditing = (target) => target.id === "grid" && !!wkDate && me && me.rol
 function wkMsg(t, k) { const m = $("#wk_msg"); m.textContent = t || ""; m.className = k || ""; }
 function wkReset() {
   wkSel = null; wkMode = ""; wkMk = null; $$("#grid .pick,#grid .ok-slot").forEach((c) => c.classList.remove("pick", "ok-slot"));
-  ["#wk_move", "#wk_swap", "#wk_cancel"].forEach((b) => { $(b).disabled = true; });
-  $("#wk_sel").textContent = "กดที่คาบในตารางด้านบนเพื่อเลือก แล้วเลือกว่าจะย้าย สลับ หรือยกเลิกเฉพาะสัปดาห์นี้";
+  ["#wk_move", "#wk_swap", "#wk_sub", "#wk_cancel"].forEach((b) => { $(b).disabled = true; });
+  $("#wk_subs").innerHTML = "";
+  $("#wk_sel").textContent = "กดที่คาบในตารางด้านบนเพื่อเลือก แล้วเลือกว่าจะย้าย สลับ ให้ครูสอนแทน หรือยกเลิกเฉพาะสัปดาห์นี้";
 }
 function weekPanel(g) {
   const on = !!wkDate; $("#wkpanel").hidden = !on; wkLast = g;
@@ -908,7 +909,11 @@ async function weekClick(e) {
     wkReset(); wkSel = { course_id: td.dataset.course, index: +td.dataset.index }; td.classList.add("pick");
     const c = wkLast.cells[+td.dataset.d][+td.dataset.p];
     $("#wk_sel").textContent = `เลือก: ${c.subject} · ${c.teacher} · ${c.room} (${wkLast.days[+td.dataset.d]} คาบ ${+td.dataset.p + 1})`;
-    ["#wk_move", "#wk_swap", "#wk_cancel"].forEach((b) => { $(b).disabled = false; }); wkMsg("");
+    if (c.substitute || c.makeup) {   // a block that is already a change of this week: undo that change first (in the list below)
+      wkMsg(c.substitute ? `คาบนี้ ${c.teacher} สอนแทน ${c.sub_for} อยู่แล้ว ถ้าจะแก้ ให้กด “ลบการแก้นี้” ที่รายการสอนแทนด้านล่างก่อน` : "คาบชดเชยแก้ไม่ได้ ให้ลบการชดเชยแล้วลงใหม่");
+      return;
+    }
+    ["#wk_move", "#wk_swap", "#wk_sub", "#wk_cancel"].forEach((b) => { $(b).disabled = false; }); wkMsg("");
   } else if (wkMode === "move" && wkSel && td.classList.contains("ok-slot")) {
     await weekSend({ kind: "move", ...wkSel, day: +td.dataset.d, start: +td.dataset.p });
   } else if (wkMode === "makeup" && wkMk && td.classList.contains("ok-slot")) {
@@ -928,6 +933,33 @@ $("#wk_move").addEventListener("click", async () => {
     wkMsg(good.length ? `ย้ายไปได้ ${good.length} ช่อง` + (shown ? ` (สีเขียว ${shown} ช่อง กดช่องที่ต้องการ)` : "") + (hid ? ` · อีก ${hid} ช่องอยู่ในคาบท้ายวันที่ซ่อนไว้ ติ๊ก “แสดงถึง 20:00” เพื่อเห็นทั้งหมด` : "") + why
       : (r.slots.length ? "คาบนี้ย้ายไปที่ไหนก็ทำให้ตารางไม่เป็นธรรมชาติ ลองสลับกับคาบอื่น หรือยกเลิกแล้วลงชดเชย" : "คาบนี้ไม่มีช่องที่ย้ายไปได้โดยไม่ชนใคร") + why, good.length ? "" : "bad");
   } catch (e) { wkMsg(e.message, "bad"); }
+});
+/* สอนแทน: the class stays where it is (same day, time, room, group); only the teacher changes, for this week.
+   teach.csv first, then the absent teacher's department, then the lightest day; a teacher outside teach.csv only when the admin confirms */
+$("#wk_sub").addEventListener("click", async () => {
+  if (!wkSel) return; wkMode = "sub"; $$("#grid .ok-slot").forEach((c) => c.classList.remove("ok-slot"));
+  const box = $("#wk_subs"); box.innerHTML = "";
+  let r;
+  try { r = await api(`/api/week/substitute-options?week=${wkDate}&course_id=${encodeURIComponent(wkSel.course_id)}&index=${wkSel.index}`); }
+  catch (e) { wkMsg(e.message, "bad"); return; }
+  const free = r.candidates.filter((x) => x.ok), busy = r.candidates.filter((x) => !x.ok);
+  const when = `${wkLast.days[r.day]} คาบ ${r.start + 1}${r.length > 1 ? `–${r.start + r.length}` : ""}`;
+  wkMsg(free.length ? `ครูที่ว่าง ${when} มี ${free.length} คน · เรียงจาก มีสิทธิ์สอนวิชานี้ใน teach.csv > แผนกเดียวกับ ${r.teacher} > วันนั้นสอนน้อย`
+    : `ไม่มีครูคนไหนว่าง ${when} · ลองยกเลิกคาบนี้แล้วลงชดเชยแทน`, free.length ? "" : "bad");
+  const tag = (x) => (x.rights ? '<span class="badge ok">มีสิทธิ์ใน teach.csv</span>' : '<span class="badge warn">นอก teach.csv</span>')
+    + (x.same_dept ? '<span class="badge">แผนกเดียวกัน</span>' : "");
+  const row = (x) => `<div class="wkitem${x.ok ? "" : " bad"}"><b>${esc(x.name)}</b>${tag(x)}<span class="muted">${esc(x.dept || "-")} · วันนั้นสอน ${x.day_load} คาบ · สัปดาห์นี้ ${x.week_load} คาบ</span>`
+    + (x.ok ? `<button class="btn sm" type="button" data-wksub="${esc(x.teacher_id)}">ให้สอนแทน</button>` : `<span>${esc(x.why.join(" / "))}</span>`) + "</div>";
+  box.innerHTML = `<h4>เลือกครูสอนแทน: ${esc(r.subject)} · ${esc(r.group)} · ${when} (แทน ${esc(r.teacher)})</h4>`
+    + (free.slice(0, 8).map(row).join("") || "")
+    + (free.length > 8 ? `<details><summary>ครูที่ว่างอีก ${free.length - 8} คน</summary>${free.slice(8).map(row).join("")}</details>` : "")
+    + (busy.length ? `<details><summary>ครูที่ไม่ว่าง ${busy.length} คน (ดูเหตุผล)</summary>${busy.map(row).join("")}</details>` : "");
+  $$("#wk_subs [data-wksub]").forEach((b) => b.addEventListener("click", async () => {
+    const x = r.candidates.find((y) => y.teacher_id === b.dataset.wksub);
+    if (!x.rights && !confirm(`${x.name} ไม่มีชื่อใน teach.csv สำหรับวิชา ${r.subject}\nยืนยันให้สอนแทนเฉพาะสัปดาห์นี้ใช่หรือไม่? (ตารางหลักและ teach.csv ไม่เปลี่ยน)`)) return;
+    await weekSend({ kind: "substitute", ...wkSel, teacher_id: x.teacher_id, confirm_outside: !x.rights });
+  }));
+  box.scrollIntoView({ block: "nearest" });
 });
 $("#wk_swap").addEventListener("click", () => { if (wkSel) { wkMode = "swap"; wkMsg("กดคาบอีกคาบที่จะสลับด้วย (ต้องยาวเท่ากัน ห้ามชนใคร และตารางต้องยังเป็นธรรมชาติ ไม่มีคาบว่างคั่น)"); } });
 $("#wk_cancel").addEventListener("click", async () => { if (wkSel && confirm("ยกเลิกคาบนี้เฉพาะสัปดาห์นี้ใช่หรือไม่? (ตารางหลักไม่เปลี่ยน)\nคาบนี้จะไปอยู่ในรายการ คาบค้างสอน และลงชดเชยในสัปดาห์ใดก็ได้ภายหลัง")) await weekSend({ kind: "cancel", ...wkSel }); });

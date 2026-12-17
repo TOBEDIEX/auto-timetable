@@ -1772,18 +1772,23 @@ async def week_timetable(week: str, view: str = "group", id: str = "", _: dict =
     mine = [x for x in items if x["week"] == mon]
     eff, rep = weeks.effective(S.problem, r.placements, mine)
     ok = {x["id"]: x for x in rep}
-    out = views.grid(S.problem, eff, view, id)
+    out = views.grid(weeks.week_problem(S.problem, mine), eff, view, id)   # a substitute teacher's block is a course of the week only
     base_cells = views.grid(S.problem, r.placements, view, id)["cells"]
+    same = lambda a, b: bool(a and b) and a["course_id"].split(weeks.SUB)[0] == b["course_id"].split(weeks.SUB)[0] and a["index"] == b["index"]
     for d, row in enumerate(out["cells"]):   # mark the blocks that are not where the base has them
         for q, cell in enumerate(row):
-            if cell and not (base_cells[d][q] and base_cells[d][q]["course_id"] == cell["course_id"] and base_cells[d][q]["index"] == cell["index"]):
+            if cell and not same(base_cells[d][q], cell):
                 cell["changed"] = True
             if cell and cell["index"] >= weeks.MAKEUP_BASE:
                 cell["makeup"] = True
+            if cell and weeks.SUB in cell["course_id"]:   # same place, another teacher: the group's class still happens
+                cell["substitute"] = True
+                cell["changed"] = True
+                cell["sub_for"] = S.problem.teachers[S.problem.courses[cell["course_id"].split(weeks.SUB)[0]].teacher_id].name
     gone = []
     for d, row in enumerate(base_cells):   # a block of the base that this week does not have in that place any more
         for q, cell in enumerate(row):
-            if cell and not (out["cells"][d][q] and out["cells"][d][q]["course_id"] == cell["course_id"] and out["cells"][d][q]["index"] == cell["index"]):
+            if cell and not (same(out["cells"][d][q], cell) and (view != "teacher" or out["cells"][d][q]["course_id"] == cell["course_id"])):
                 gone.append({"day": d, "start": q, "subject": cell["subject"], "length": cell["length"]})
     out.update({"week": mon, "label": weeks.week_label(mon), "stale": stale, "removed": gone,
                 "changes": [{**x, "text": weeks.describe(S.problem, x), "applied": ok[x["id"]]["ok"], "errors": ok[x["id"]]["errors"]} for x in mine]})
@@ -1798,11 +1803,23 @@ async def week_options(week: str, course_id: str, index: int, _: dict = Depends(
     except weeks.WeekError as e:
         raise HTTPException(422, str(e))
     items, _stale = _week_items_now(r)
-    eff, _rep = weeks.effective(S.problem, r.placements, [x for x in items if x["week"] == mon])
+    mine = [x for x in items if x["week"] == mon]
+    eff, _rep = weeks.effective(S.problem, r.placements, mine)
     pl = editing.find_unit(eff, course_id, index)
     if pl is None:
         raise HTTPException(404, "ไม่พบบล็อกนี้ในสัปดาห์นี้")
-    return {"slots": weeks.move_options(S.problem, eff, pl), "length": pl.length}
+    return {"slots": weeks.move_options(weeks.week_problem(S.problem, mine), eff, pl), "length": pl.length}
+
+
+@app.get("/api/week/substitute-options")
+async def week_substitute_options(week: str, course_id: str, index: int, _: dict = Depends(admin)):
+    """Teachers the data allows to take this block this week, free ones first (lightest day, then lightest week)."""
+    r = _need_run()
+    items, _stale = _week_items_now(r)
+    try:
+        return weeks.substitute_options(S.problem, r.placements, items, week, course_id, index)
+    except weeks.WeekError as e:
+        raise HTTPException(422, str(e))
 
 
 @app.get("/api/week/owed")
@@ -2286,7 +2303,9 @@ async def export(fmt: str, view: str = "group", id: str = "", style: str = "form
         except weeks.WeekError as e:
             raise HTTPException(422, str(e))
         items, _stale = _week_items_now(r)
-        placements, _rep = weeks.effective(p, r.placements, [x for x in items if x["week"] == mon])
+        mine = [x for x in items if x["week"] == mon]
+        placements, _rep = weeks.effective(p, r.placements, mine)
+        p = weeks.week_problem(p, mine)   # the printed week names the substitute teacher
         meta = {**_report_meta(), **dict(zip(("date_from", "date_to"), weeks.week_dates(mon)))}
         tag = "_week-" + mon
     if fmt == "csv":

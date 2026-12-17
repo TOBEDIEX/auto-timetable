@@ -11,6 +11,8 @@ fits is listed with its reasons and skipped, never forced.
 """
 from __future__ import annotations
 
+import copy
+import dataclasses
 import datetime as dt
 import uuid
 from typing import Optional
@@ -18,9 +20,71 @@ from typing import Optional
 from . import editing
 from .model import DAY_NAMES, Placement, Problem
 
-KINDS = ("move", "swap", "cancel", "makeup")
+KINDS = ("move", "swap", "cancel", "makeup", "substitute")
 NOTE_MAX = 200
 MAKEUP_BASE = 1000   # the index of a make-up block: never the index of a block of the main timetable, so the two can sit in one week
+SUB = "~sub~"        # a block taught by a substitute this week belongs to the course "<course>~sub~<teacher>" of the week's problem
+
+
+def sub_id(course_id: str, teacher_id: str) -> str:
+    return f"{course_id}{SUB}{teacher_id}"
+
+
+def week_problem(prob: Problem, items: list[dict]) -> Problem:
+    """The problem as one week sees it: the same data, plus one copy of a course per substitute teacher (same subject, group, room
+    kind; another teacher). The main problem is never changed, so nothing else (the solver, the checker, output.csv) ever sees them."""
+    subs = [x for x in items if x.get("kind") == "substitute" and x.get("course_id") in prob.courses and x.get("teacher_id") in prob.teachers]
+    if not subs:
+        return prob
+    wp = copy.copy(prob)
+    wp.courses = dict(prob.courses)
+    for x in subs:
+        for c in _taken_over(prob, x["course_id"]):   # the code stays the real one: the printed week shows the subject's code, not the id
+            wp.courses.setdefault(sub_id(c.id, x["teacher_id"]), dataclasses.replace(c, id=sub_id(c.id, x["teacher_id"]), code=c.code or c.id,
+                                                                                    teacher_id=x["teacher_id"], candidates=[], pin=None))
+    return wp
+
+
+def _taken_over(prob: Problem, course_id: str) -> list:
+    """The courses a substitute takes over: this one, and in a joint class every group's course the same (absent) teacher teaches,
+    because that teacher is one person in one room for all of them. A joint class with another teacher for another group keeps them."""
+    c = prob.courses[course_id]
+    return [c] + [x for x in prob.courses.values() if c.joint and x.id != c.id and SUB not in x.id and x.joint == c.joint and x.teacher_id == c.teacher_id]
+
+
+def eligible_teachers(prob: Problem, course_id: str) -> list[str]:
+    """Teachers the DATA says may teach this course, besides its own teacher: its teach.csv list, else whoever teaches the same subject
+    to another group. Never a teacher outside the data (the same rule as the one-click shortfall fix); an advisor-only course: advisors."""
+    c = prob.courses[course_id]
+    if c.candidates:
+        ok = set(c.candidates)
+    else:
+        key = c.code or c.subject
+        ok = {x.teacher_id for x in prob.courses.values() if SUB not in x.id and (x.code or x.subject) == key}
+        ok |= {t for x in prob.courses.values() if (x.code or x.subject) == key for t in (x.candidates or [])}
+    if c.advisor_only:
+        ok &= set(prob.groups[c.group_id].advisors)
+    ok.discard(c.teacher_id)
+    return sorted(t for t in ok if t in prob.teachers)
+
+
+def _substitute(prob: Problem, placements: list[Placement], item: dict):
+    """This week the block is taught by another teacher: same day, time, room and group. Checked like any edit: the teacher must be
+    free (not teaching, not unavailable) and stay within the periods a day they may teach. `prob` must be the week's problem."""
+    pl = editing.find_unit(placements, item["course_id"], int(item["index"]))
+    if pl is None:
+        if any(p.course_id.startswith(item["course_id"] + SUB) and p.index == int(item["index"]) for p in placements):
+            return placements, ["คาบนี้มีครูสอนแทนแล้วในสัปดาห์นี้"]
+        return placements, ["ไม่พบบล็อกนี้ในตาราง"]
+    if sub_id(item["course_id"], item["teacher_id"]) not in prob.courses:
+        return placements, ["ไม่พบครูสอนแทนในข้อมูล"]
+    absent = prob.courses[pl.course_id].teacher_id
+    taken = {id(m): Placement(sub_id(m.course_id, item["teacher_id"]), m.index, m.day, m.start, m.length, m.room_id)
+             for m in editing._members(prob, placements, pl) if prob.courses[m.course_id].teacher_id == absent}
+    trial = [taken.get(id(p), p) for p in placements]
+    first = taken[id(pl)]
+    _room, errs = editing.check_move(prob, trial, first, pl.day, pl.start, pl.room_id)
+    return (placements, errs) if errs else (trial, [])
 
 
 class WeekError(Exception):
@@ -78,6 +142,8 @@ def apply_one(prob: Problem, placements: list[Placement], item: dict):
     k = item.get("kind")
     if k == "makeup":
         return _makeup(prob, placements, item)
+    if k == "substitute":
+        return _substitute(prob, placements, item)
     if k == "move":
         return editing.move(prob, placements, item["course_id"], int(item["index"]), int(item["day"]), int(item["start"]), item.get("room_id") or None)
     if k == "swap":
@@ -89,8 +155,9 @@ def apply_one(prob: Problem, placements: list[Placement], item: dict):
 
 def effective(prob: Problem, base: list[Placement], items: list[dict]):
     """The week's timetable: the base with every change that still fits applied in the order they were made.
-    Returns (placements, [{id, ok, errors}])."""
+    Returns (placements, [{id, ok, errors}]). A substituted block's course is in week_problem(prob, items): show the week with that."""
     cur, report = list(base), []
+    prob = week_problem(prob, items)
     for it in items:
         try:
             new, errs = apply_one(prob, cur, it)
@@ -208,7 +275,9 @@ def makeup_options(prob: Problem, base: list[Placement], items: list[dict], week
     rule; the natural ones (why = None) first."""
     mon = monday_of(week)
     probe = _makeup_item(prob, {"of": cancel_id, "week": mon, "day": 0, "start": 0}, base, items)
-    cur, _rep = effective(prob, base, [x for x in items if x["week"] == mon])
+    week_items = [x for x in items if x["week"] == mon]
+    cur, _rep = effective(prob, base, week_items)
+    prob = week_problem(prob, week_items)
     out = []
     for d in range(prob.config.days):
         for s in range(prob.config.periods):
@@ -229,6 +298,8 @@ def clean_item(prob: Problem, body: dict, base: Optional[list[Placement]] = None
     out = {"id": uuid.uuid4().hex[:10], "kind": kind, "week": monday_of(body.get("week", "")), "note": str(body.get("note", "")).strip()[:NOTE_MAX]}
     try:
         out["course_id"], out["index"] = str(body["course_id"]), int(body["index"])
+        if kind == "substitute":
+            out["teacher_id"] = str(body["teacher_id"])
         if kind == "move":
             out["day"], out["start"] = int(body["day"]), int(body["start"])
             if body.get("room_id"):
@@ -238,11 +309,56 @@ def clean_item(prob: Problem, body: dict, base: Optional[list[Placement]] = None
     except (KeyError, TypeError, ValueError):
         raise WeekError("ข้อมูลไม่ครบ")
     if out["index"] >= MAKEUP_BASE or out.get("index2", 0) >= MAKEUP_BASE:
-        raise WeekError("คาบชดเชยย้าย สลับ หรือยกเลิกไม่ได้ ให้ลบการชดเชยแล้วลงใหม่")
+        raise WeekError("คาบชดเชยย้าย สลับ ยกเลิก หรือให้ครูสอนแทนไม่ได้ ให้ลบการชดเชยแล้วลงใหม่")
+    if SUB in out["course_id"] or SUB in out.get("course_id2", ""):
+        raise WeekError("คาบนี้มีครูสอนแทนแล้วในสัปดาห์นี้ ถ้าจะแก้ ให้ลบการสอนแทนก่อน")
     for cid in (out["course_id"], out.get("course_id2", out["course_id"])):
         if cid not in prob.courses:
             raise WeekError("ไม่พบวิชานี้")
+    if kind == "substitute":
+        c = prob.courses[out["course_id"]]
+        if out["teacher_id"] not in prob.teachers:
+            raise WeekError("ไม่พบครูคนนี้")
+        if out["teacher_id"] == c.teacher_id:
+            raise WeekError("เลือกครูคนเดิม")
+        if out["teacher_id"] not in eligible_teachers(prob, c.id):   # the team's rule: teach.csv first; anyone else only when the admin says so
+            if not body.get("confirm_outside"):
+                raise WeekError("ครูคนนี้ไม่มีสิทธิ์สอนวิชานี้ใน teach.csv ต้องติ๊กยืนยันว่าให้สอนแทนนอกข้อมูลก่อน")
+            out["outside"] = True
     return out
+
+
+def substitute_options(prob: Problem, base: list[Placement], items: list[dict], week: str, course_id: str, index: int) -> dict:
+    """Who could teach this block this week instead: every other teacher, each with whether they are free (and why not), whether the
+    data (teach.csv) gives them the subject, whether they are in the absent teacher's department, and how many periods they already
+    teach that day and that week. Order (the team's rule): free first; then teach.csv; then same department; then the lightest day / week."""
+    mon = monday_of(week)
+    if course_id not in prob.courses:
+        raise WeekError("ไม่พบวิชานี้")
+    week_items = [x for x in items if x["week"] == mon]
+    cur, _rep = effective(prob, base, week_items)
+    pl = editing.find_unit(cur, course_id, index)
+    if pl is None:
+        raise WeekError("ไม่พบบล็อกนี้ในสัปดาห์นี้")
+    c = prob.courses[course_id]
+    rights = set(eligible_teachers(prob, course_id))
+    dept = (prob.teachers[c.teacher_id].dept or "").strip()
+    wnow = week_problem(prob, week_items)
+    out = []
+    for tid, t in prob.teachers.items():
+        if tid == c.teacher_id:
+            continue
+        probe = {"kind": "substitute", "course_id": course_id, "index": index, "teacher_id": tid}
+        wp = week_problem(prob, week_items + [probe])
+        _new, errs = _substitute(wp, cur, probe)
+        mine = [p for p in cur if wnow.courses[p.course_id].teacher_id == tid]
+        out.append({"teacher_id": tid, "name": t.name, "dept": t.dept or "", "ok": not errs, "why": errs, "rights": tid in rights,
+                    "same_dept": bool(dept) and (t.dept or "").strip() == dept,
+                    "day_load": sum(p.length for p in mine if p.day == pl.day), "week_load": sum(p.length for p in mine)})
+    out.sort(key=lambda x: (not x["ok"], not x["rights"], not x["same_dept"], x["day_load"], x["week_load"], x["name"]))
+    groups = [prob.groups[x.group_id].name for x in _taken_over(prob, course_id)]
+    return {"teacher": prob.teachers[c.teacher_id].name, "subject": c.subject, "group": " + ".join(groups), "dept": dept,
+            "day": pl.day, "start": pl.start, "length": pl.length, "candidates": out}
 
 
 def add_change(prob: Problem, base: list[Placement], items: list[dict], new: dict):
@@ -250,6 +366,7 @@ def add_change(prob: Problem, base: list[Placement], items: list[dict], new: dic
     it does not fit (nothing is stored then)."""
     week_items = [x for x in items if x["week"] == new["week"]]
     cur, _rep = effective(prob, base, week_items)
+    prob = week_problem(prob, week_items + [new])
     after, errs = apply_one(prob, cur, new)
     if errs:
         raise WeekError("; ".join(errs))
@@ -279,5 +396,9 @@ def describe(prob: Problem, it: dict) -> str:
         return f"ชดเชย {c.subject if c else '?'} ({groups}) {it['length']} คาบ ไป {DAY_SHORT[it['day']]}{it['start'] + 1} · ที่ยกเลิกสัปดาห์ {week_label(it['of_week'])}"
     if it["kind"] == "move":
         return f"ย้าย {name} ไป {DAY_SHORT[it['day']]}{it['start'] + 1}"
+    if it["kind"] == "substitute":
+        old = prob.teachers[c.teacher_id].name if c and c.teacher_id in prob.teachers else "?"
+        new = prob.teachers[it["teacher_id"]].name if it.get("teacher_id") in prob.teachers else "?"
+        return f"สอนแทน {name}: {new} สอนแทน {old}" + (" (นอก teach.csv)" if it.get("outside") else "")
     c2 = prob.courses.get(it.get("course_id2"))
     return f"สลับ {name} กับ {c2.subject} ({prob.groups[c2.group_id].name})" if c2 else f"สลับ {name}"

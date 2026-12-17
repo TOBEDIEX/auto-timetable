@@ -258,6 +258,124 @@ def test_unnatural_change_reads_the_three_facts_of_a_day():
         assert "16:00" in weeks.unnatural_change(prob, [one(0, L - 1)], [one(0, L - 1), one(0, L, i=1)])
 
 
+_JD_CACHE = {}
+
+
+def _judges():
+    """The college's real data set (judges_ds), solved once for the substitute tests."""
+    if not _JD_CACHE:
+        files = [(os.path.basename(f), open(f, "rb").read()) for f in sorted(glob.glob(JD + "/*.csv"))]
+        prob, _ = loader.auto_load(files)
+        conditions.default_conditions(prob, [])
+        _JD_CACHE["v"] = (prob, run_agent(prob, "cpsat", 1, 20).placements)
+    return _JD_CACHE["v"]
+
+
+def _sub(prob, pl, tid, **kw):
+    return weeks.clean_item(prob, {"kind": "substitute", "week": "2026-12-02", "course_id": pl.course_id, "index": pl.index, "teacher_id": tid, **kw})
+
+
+def _refused(fn, word):
+    try:
+        fn()
+    except weeks.WeekError as e:
+        assert word in str(e), (word, str(e))
+    else:
+        raise AssertionError(word)
+
+
+def test_a_substitute_takes_the_same_place_teach_csv_first_and_anyone_else_only_when_confirmed():
+    from app.verify import verify
+    prob, base = _judges()
+    before_courses = set(prob.courses)
+    pl = next(p for p in base if not prob.courses[p.course_id].joint)
+    c = prob.courses[pl.course_id]
+    opts = weeks.substitute_options(prob, base, [], "2026-12-02", pl.course_id, pl.index)
+    cands = opts["candidates"]
+    assert {o["teacher_id"] for o in cands} == set(prob.teachers) - {c.teacher_id}     # every other teacher, nobody twice
+    assert cands == sorted(cands, key=lambda o: (not o["ok"], not o["rights"], not o["same_dept"], o["day_load"], o["week_load"], o["name"]))
+    assert all(o["why"] for o in cands if not o["ok"]) and any(o["ok"] for o in cands)
+    assert all(o["rights"] == (o["teacher_id"] in weeks.eligible_teachers(prob, c.id)) for o in cands)
+    free = next(o for o in cands if o["ok"])
+    if not free["rights"]:   # the real data gives every subject one teacher: anyone else needs the admin to say so
+        _refused(lambda: _sub(prob, pl, free["teacher_id"]), "teach.csv")
+    it = _sub(prob, pl, free["teacher_id"], confirm_outside=True)
+    assert it.get("outside", False) == (not free["rights"])
+    weeks.add_change(prob, base, [], it)
+    eff, rep = weeks.effective(prob, base, [it])
+    wp = weeks.week_problem(prob, [it])
+    assert rep[0]["ok"] and len(eff) == len(base) and set(prob.courses) == before_courses      # the main problem never sees the copy
+    got = next(p for p in eff if p.course_id == weeks.sub_id(pl.course_id, free["teacher_id"]))
+    assert (got.day, got.start, got.length, got.room_id, got.index) == (pl.day, pl.start, pl.length, pl.room_id, pl.index)
+    assert wp.courses[got.course_id].teacher_id == free["teacher_id"] and wp.courses[got.course_id].group_id == c.group_id
+    assert wp.courses[got.course_id].code == (c.code or c.id)
+    assert _key([p for p in eff if p is not got]) == _key([p for p in base if p is not pl])   # nothing else moved
+    assert verify(wp, eff)["conflicts"] == 0
+    assert "สอนแทน" in weeks.describe(prob, it)
+    _refused(lambda: _sub(prob, pl, c.teacher_id), "คนเดิม")
+    _refused(lambda: weeks.clean_item(prob, {"kind": "substitute", "week": "2026-12-02", "course_id": got.course_id, "index": got.index,
+                                             "teacher_id": free["teacher_id"]}), "สอนแทนแล้ว")
+    _refused(lambda: weeks.add_change(prob, base, [it], _sub(prob, pl, free["teacher_id"], confirm_outside=True)), "สอนแทนแล้ว")
+    busy = next((o for o in cands if not o["ok"]), None)
+    if busy:   # a teacher who is teaching / away then is refused with exactly the reasons the list showed
+        try:
+            weeks.add_change(prob, base, [], _sub(prob, pl, busy["teacher_id"], confirm_outside=True))
+        except weeks.WeekError as e:
+            assert str(e).split("; ") == busy["why"]
+        else:
+            raise AssertionError("a busy teacher cannot substitute")
+
+
+def test_a_substitute_for_a_joint_class_takes_every_group_the_absent_teacher_had():
+    from app.verify import verify
+    prob, base = _judges()
+    pl = next(p for p in base if prob.courses[p.course_id].joint and len(weeks._taken_over(prob, p.course_id)) > 1)
+    c = prob.courses[pl.course_id]
+    members = [m for m in editing._members(prob, base, pl) if prob.courses[m.course_id].teacher_id == c.teacher_id]
+    free = next(o for o in weeks.substitute_options(prob, base, [], "2026-12-02", pl.course_id, pl.index)["candidates"] if o["ok"])
+    it = _sub(prob, pl, free["teacher_id"], confirm_outside=True)
+    eff, rep = weeks.effective(prob, base, [it])
+    wp = weeks.week_problem(prob, [it])
+    assert rep[0]["ok"]
+    now = {(p.course_id, p.index): p for p in eff}
+    for m in members:   # every group's half: same place, new teacher; the old teacher teaches none of them
+        n = now[(weeks.sub_id(m.course_id, free["teacher_id"]), m.index)]
+        assert (n.day, n.start, n.room_id) == (m.day, m.start, m.room_id)
+        assert (m.course_id, m.index) not in now
+    assert verify(wp, eff)["conflicts"] == 0
+
+
+def test_api_substitute_shows_in_the_week_and_not_in_the_main_timetable():
+    from app.main import _need_run
+    c = TestClient(app)
+    _login(c)
+    jd = [(os.path.basename(f), open(f, "rb").read()) for f in sorted(glob.glob(JD + "/*.csv"))]
+    assert c.post("/api/auto/import", files=[("files", (n, d)) for n, d in jd], data={"start": "false"}).status_code == 200
+    assert _wait(c, c.post("/api/generate", json={"method": "cpsat", "seed": 1, "time_limit": 20}).json()["job_id"])["status"] == "done"
+    prob, base = S.problem, list(_need_run().placements)
+    h = {}
+    pl = next(p for p in base if not prob.courses[p.course_id].joint)
+    q = {"week": "2026-12-02", "course_id": pl.course_id, "index": pl.index}
+    o = c.get("/api/week/substitute-options", params=q, headers=h)
+    assert o.status_code == 200, o.text
+    free = next(x for x in o.json()["candidates"] if x["ok"])
+    r = c.post("/api/week/change", json={**q, "kind": "substitute", "teacher_id": free["teacher_id"], "confirm_outside": True}, headers=h)
+    assert r.status_code == 200, r.text
+    g = c.get("/api/week/timetable", params={"week": "2026-12-02", "view": "group", "id": prob.courses[pl.course_id].group_id}, headers=h).json()
+    cell = g["cells"][pl.day][pl.start]
+    assert cell["substitute"] and cell["changed"] and cell["sub_for"] == prob.teachers[prob.courses[pl.course_id].teacher_id].name
+    assert not any(x["day"] == pl.day and x["start"] == pl.start for x in g["removed"])   # the group's class still happens
+    t = c.get("/api/week/timetable", params={"week": "2026-12-02", "view": "teacher", "id": free["teacher_id"]}, headers=h).json()
+    assert t["cells"][pl.day][pl.start]["substitute"]
+    old = c.get("/api/week/timetable", params={"week": "2026-12-02", "view": "teacher", "id": prob.courses[pl.course_id].teacher_id}, headers=h).json()
+    assert old["cells"][pl.day][pl.start] is None
+    assert any(x["day"] == pl.day and x["start"] == pl.start for x in old["removed"])
+    assert all(weeks.SUB not in p.course_id for p in _need_run().placements) and _key(_need_run().placements) == _key(base)
+    assert all(weeks.SUB not in cid for cid in S.problem.courses)
+    x = c.get("/api/export/csv", params={"week": "2026-12-02"}, headers=h)
+    assert x.status_code == 200 and prob.teachers[free["teacher_id"]].name in x.text
+
+
 def test_a_joint_class_is_made_up_as_one_for_every_group():
     files = [(os.path.basename(f), open(f, "rb").read()) for f in sorted(glob.glob(JD + "/*.csv"))]
     prob, _ = loader.auto_load(files)
