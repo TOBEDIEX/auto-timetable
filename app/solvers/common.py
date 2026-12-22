@@ -61,9 +61,10 @@ def build_options(prob: Problem, units: list[Unit]) -> dict[int, Opt]:
         if t is None or g is None:
             out[u.uid] = Opt([], [])
             continue
-        rk = (c.room_type, g.need)
+        need = c.head or g.need
+        rk = (c.room_type, need)
         if rk not in room_cache:
-            rs = [r for r in prob.rooms.values() if r.type == c.room_type and r.capacity >= g.need]
+            rs = [r for r in prob.rooms.values() if r.type == c.room_type and r.capacity >= need]
             room_cache[rk] = [r.id for r in sorted(rs, key=lambda r: (r.capacity, r.id))]
         tk = (t.id, u.length)
         if tk not in time_cache:

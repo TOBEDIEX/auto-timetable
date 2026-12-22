@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import admin as adm, archives, assistant, conditions as conditions_mod, editing, filecheck, loader, merge, official, sample, security, views
-from . import weeks, college_logos, explain, fontsel, manage, report_pdf, report_xlsx, rubric, severity, shortfall as sf, sources, store, users
+from . import weeks, college_logos, explain, fontsel, manage, report_pdf, report_xlsx, rubric, sections, severity, shortfall as sf, sources, store, users
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import DAY_NAMES, DAY_SHORT, Placement, Problem
@@ -962,6 +962,9 @@ def _ingest(data: list, zip_notes: list) -> tuple:
     prob, issues = loader.auto_load(data)
     if not prob.courses:
         raise HTTPException(422, "ไม่สามารถอ่านรายวิชาจากไฟล์นี้ได้ (ไม่พบตารางที่มีรหัสวิชา/ครู/กลุ่ม/จำนวนคาบ) ลองส่งไฟล์ที่มีรายวิชา")
+    if prob.source_format == "sections":
+        report, found = sections.file_report(data, prob), prob.extra_findings + filecheck.feasibility(prob)
+        return prob, issues, report, found
     report = filecheck.check_files(data) + [{"file": zn, "kind": "ไฟล์ zip", "rows": 0, "status": "warn", "notes": [msg], "size": 0, "idx": None, "sheet": ""} for zn, msg in zip_notes]
     return prob, issues, report, filecheck.crosscheck(data, prob)
 
@@ -1733,6 +1736,7 @@ async def status(_: dict = Depends(user)):
     r = S.current_run()
     return {"has_problem": S.problem is not None, "has_schedule": r is not None, "gate": _gate(),
             "official": bool(S.problem and S.problem.source_format == "official"),
+            "sections": bool(S.problem and S.problem.source_format == "sections"),
             "summary": S.problem.summary() if S.problem else None,
             "run": {"id": r.id, "method": r.method, "seed": r.seed, "seconds": r.seconds} if r else None}
 
@@ -2366,6 +2370,11 @@ async def export(fmt: str, view: str = "group", id: str = "", style: str = "form
         return Response(views.to_xlsx(p, placements),
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": f'attachment; filename="timetable{tag}.xlsx"'})
+    if fmt == "sections":  # the sections workbook's result file (one row per block)
+        if p.source_format != "sections":
+            raise HTTPException(404, "ไฟล์นี้มีเฉพาะข้อมูลแบบตอนเรียน")
+        return Response(sections.rows_csv(p, r.placements), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="timetable_result.csv"'})
     if fmt == "official":  # the organisers' output.csv (one row per group per period)
         return Response(official.to_output_csv(p, r.placements), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="output.csv"'})

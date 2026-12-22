@@ -43,6 +43,9 @@ CODES: dict[str, tuple[int, int, str]] = {
     "timeslot_overlap": (8, 0, "เวลาของคาบซ้อนกัน"),
     "idle_teachers": (3, 0, "ครูที่ไม่มีวิชาสอน"),
     "scout_no_field": (12, 0, "มีวิชาลูกเสือแต่ไม่มีห้องที่เป็นสนาม"),
+    "sections_value": (15, 0, "ค่าในไฟล์ที่ควรตรวจ"),
+    "section_skipped": (45, 0, "ตอนเรียนที่จัดไม่ได้เพราะข้อมูลผิด"),
+    "room_no_capacity": (45, 0, "ห้องที่ไม่มีความจุ"),
     "scout_advisor_cannot_teach": (12, 0, "ครูที่ปรึกษาไม่มีสิทธิ์สอนวิชาลูกเสือของกลุ่มตัวเอง"),
 }
 LEVEL_DEFAULT = {"error": 60, "warn": 15, "info": 3, "ok": 0}   # a finding without a code (old saved data, hand-made) still gets a weight

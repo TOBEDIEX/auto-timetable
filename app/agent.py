@@ -246,6 +246,20 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
     # the limit the user set is for the whole run: what choosing teachers and reading the data took is taken from it
     time_limit = max(3.0, float(time_limit) - (time.time() - t0))
 
+    if prob.source_format == "sections":   # its rules (different days, students across groups) have their own model
+        from .solvers.sections import solve_sections
+        step("act", f"ข้อมูลแบบตอนเรียน: หาวัน คาบ และห้องให้ทุกช่วง โดยไม่ให้ใครชนกัน ให้เวลาไม่เกิน {time_limit:.0f} วินาที")
+        r = solve_sections(prob, seed, time_limit, deterministic, keep)
+        v = verify(prob, r.placements)
+        step("check", f"ตรวจแล้ว: วางได้ {sum(p.length for p in r.placements)} คาบ คาบชนกัน {v['conflicts']} จุด, วิชาที่ยังวางไม่ครบ {v['unplaced_courses']} วิชา")
+        run.placements, run.verification = r.placements, v
+        run.metrics = compute_metrics(prob, r.placements, weights)
+        run.unplaced = diagnose(prob, r.placements, r.unplaced) if r.unplaced else []
+        run.comparison = [_evaluate(prob, r, weights)]
+        run.seconds = round(time.time() - t0, 2)
+        run.status = "cancelled" if cancel is not None and cancel.is_set() else "done"
+        return run
+
     # ---- live narration: the solver reports what it is doing, a heartbeat keeps the page talking while nothing new happens
     phase = {"now": "place", "last": time.time()}
     board: dict = {}            # the live board: one entry per block the solver has placed now

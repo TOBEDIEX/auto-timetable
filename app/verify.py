@@ -2,7 +2,7 @@
 evidence that a produced timetable really has no clashes."""
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from .model import DAY_SHORT, Placement, Problem, counts_as_practice
 
@@ -41,6 +41,7 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         need = prob.joint_size(c) if c.joint else g.size   # a joint class needs room for all of its groups together
         if c.joint:
             need = sum(prob.groups[x.group_id].size for x in {y.group_id: y for y in prob.courses.values() if y.joint == c.joint}.values() if x.group_id in prob.groups)
+        need = c.head or need
         if r.type != c.room_type or r.capacity < need:   # the real head-count, not the one autofix relaxed
             note = " (ระบบผ่อนให้เพราะไม่มีห้องใหญ่พอ)" if g.relax_to and r.capacity >= g.need else ""
             bad_room.append(f"{c.id} ใช้ห้อง {r.name} ({r.type}, จุ {r.capacity}) แต่ต้องการ {c.room_type} สำหรับ {need} คน{note}")
@@ -160,6 +161,20 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
                 bad_min.append(line)
         if t.every_day and len(days_of.get(t.id, ())) < cfg.days:
             bad_every.append(f"ครู {t.name} สอน {len(days_of.get(t.id, ()))}/{cfg.days} วัน ต้องสอนทุกวัน")
+    bad_days, bad_student = [], []
+    if prob.source_format == "sections":
+        seen_day = defaultdict(set)
+        for pl in placements:
+            if (pl.course_id, pl.day) in seen_day and not cfg.split_same_day:
+                bad_days.append(f"{pl.course_id} มีสองช่วงในวัน{DAY_SHORT[pl.day]}")
+            seen_day[(pl.course_id, pl.day)].add(pl.index)
+        taken = defaultdict(set)
+        for pl in placements:
+            taken[pl.course_id].update(pl.slots())
+        for st, cids in prob.clashes:
+            hit = [f"{lab(d, p)}" for (d, p), n in Counter(x for cid in cids for x in taken.get(cid, ())).items() if n > 1]
+            if hit:
+                bad_student.append(f"นักศึกษา {st} เรียนซ้อนคาบ {', '.join(hit[:3])}")
     checks = [
         chk("teacher", "ครูไม่สอนซ้อนคาบ", teacher_clash),
         chk("group", "กลุ่มเรียนไม่เรียนซ้อนคาบ", group_clash),
@@ -176,6 +191,8 @@ def verify(prob: Problem, placements: list[Placement]) -> dict:
         chk("advisor", "วิชาที่ต้องสอนโดยครูที่ปรึกษาเป็นไปตามนั้น", bad_adv) if any(c.advisor_only for c in prob.courses.values()) else None,
         chk("joint", "วิชาเรียนรวมเรียนพร้อมกันทุกกลุ่ม", bad_joint) if any(c.joint for c in prob.courses.values()) else None,
         chk("block", "คาบติดกันไม่ข้ามพัก/ไม่เกินวัน", bad_block),
+        chk("days", "ตอนเรียนที่มีหลายช่วงอยู่คนละวัน", bad_days) if prob.source_format == "sections" else None,
+        chk("student", "นักศึกษาที่ลงข้ามกลุ่มไม่เรียนซ้อนคาบ", bad_student) if prob.clashes else None,
         chk("coverage", "วางครบทุกคาบของทุกวิชา" + (" (รวมรายการที่ข้ามตอนอ่านไฟล์)" if prob.skipped else ""),
             missing + bad_ref + [f"ข้ามตอนอ่านไฟล์: {x}" for x in prob.skipped]),
     ]

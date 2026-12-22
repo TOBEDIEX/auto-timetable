@@ -149,6 +149,9 @@ class Course:
     theory: Optional[int] = None  # theory / practice hours and credit as the subject table says (for the printed form); None = not given
     practice: Optional[int] = None
     credit: Optional[int] = None
+    section: str = ""  # "sections" format: the section this course is one group of
+    pieces: list = field(default_factory=list)  # block lengths the file states ("2+2"); empty = cut by `block`
+    head: int = 0  # head-count the file states for this class (includes students from other groups); 0 = the group sizes
     block_free: bool = False  # the block length is the system's policy (the file did not state one), so the dense solver may cut sessions freely
 
 
@@ -226,12 +229,13 @@ class Problem:
     source_format: str = ""  # "official" = the 7-CSV competition format (enables output.csv export)
     skipped: list = field(default_factory=list)  # input rows the importer could not use (reported as incomplete, never hidden)
     defaults_off: list = field(default_factory=list)  # default rules of the format that the administrator removed ("joint_common"): never put back
+    clashes: list = field(default_factory=list)  # [[student id, [course ids]]]: courses one student takes across groups, never at the same time
     meta: dict = field(default_factory=dict)  # the printed form's header: college, term, year, dates, signatories (settings table or the admin's form)
 
     def units(self) -> list[Unit]:
         out: list[Unit] = []
         for c in self.courses.values():
-            for i, ln in enumerate(piece_lengths(c.periods, c.block)):
+            for i, ln in enumerate(c.pieces if c.pieces and sum(c.pieces) == c.periods else piece_lengths(c.periods, c.block)):
                 out.append(Unit(len(out), c.id, i, ln))
         return out
 
@@ -264,6 +268,8 @@ class Problem:
 
     def joint_size(self, course: Course) -> int:
         """Head-count of a course; a joint class needs a room for all of its groups together."""
+        if course.head:
+            return course.head
         if not course.joint:
             g = self.groups.get(course.group_id)
             return g.need if g else 0
@@ -315,7 +321,9 @@ class Problem:
                          "periods": c.periods, "room_type": c.room_type, "block": c.block, "code": c.code,
                          "candidates": list(c.candidates), "auto_teacher": c.auto_teacher,
                          "pin": list(c.pin) if c.pin else None, "forbid": slots(c.forbid), "advisor_only": c.advisor_only, "joint": c.joint, "same_teacher": c.same_teacher,
-                         "theory": c.theory, "practice": c.practice, "credit": c.credit, "block_free": c.block_free} for c in self.courses.values()],
+                         "theory": c.theory, "practice": c.practice, "credit": c.credit, "block_free": c.block_free,
+                         "section": c.section, "pieces": list(c.pieces), "head": c.head} for c in self.courses.values()],
+            "clashes": self.clashes,
             "students": [{"id": s.id, "name": s.name, "group_id": s.group_id} for s in self.students.values()],
             "weights_hint": self.weights_hint, "notes": self.notes, "skipped": self.skipped, "meta": self.meta,
             "defaults_off": list(self.defaults_off),
@@ -353,7 +361,8 @@ class Problem:
                                         x.get("room_type", "ทั่วไป"), x.get("block", 1), 0, x.get("code", ""),
                                         list(x.get("candidates", [])), x.get("auto_teacher", False),
                                         tuple(x["pin"]) if x.get("pin") else None, sl(x.get("forbid")), bool(x.get("advisor_only")), x.get("joint", ""), bool(x.get("same_teacher")),
-                                        x.get("theory"), x.get("practice"), x.get("credit"), bool(x.get("block_free")))
+                                        x.get("theory"), x.get("practice"), x.get("credit"), x.get("section", ""), list(x.get("pieces") or []), int(x.get("head") or 0),
+                                        bool(x.get("block_free")))
         for s in d.get("students", []):
             p.students[s["id"]] = Student(s["id"], s["name"], s["group_id"])
         p.weights_hint = dict(d.get("weights_hint", {}))
@@ -361,4 +370,5 @@ class Problem:
         p.defaults_off = list(d.get("defaults_off", []))
         p.notes = list(d.get("notes", []))
         p.skipped = list(d.get("skipped", []))
+        p.clashes = [list(x) for x in d.get("clashes", [])]
         return p

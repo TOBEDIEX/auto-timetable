@@ -640,6 +640,9 @@ def read_files(files: list[tuple[str, bytes]]):
 def auto_load(files: list[tuple[str, bytes]]):
     """Lenient end-to-end load: parse, repair, never block. Returns (problem, issues)."""
     from .autofix import autofix
+    from . import sections
+    if sections.detect(files):   # the sections workbook: nothing is repaired or guessed, what is wrong is reported
+        return sections.load(files)
     try:  # the organisers' 7-CSV format first: it is the most specific
         from . import official
         off = official.build(files)

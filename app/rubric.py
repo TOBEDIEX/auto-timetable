@@ -301,6 +301,10 @@ def evaluate(prob: Problem, placements: list[Placement], verification: dict, met
 def evaluate_for(prob: Problem, placements: list[Placement], verification: dict, metrics: dict, sources=None, conditions=None) -> list[dict]:
     """The sheet to show for this data. Official-format data is read the way the judges' own validator reads it (judge_validator: their rows,
     on the output.csv this program would hand in); anything else keeps the older organisers' sheet above."""
+    if getattr(prob, "source_format", "") == "sections" and sources:
+        from . import sections
+        if sections.detect(list(sources)):
+            return sections.check(list(sources), sections.rows_csv(prob, placements))
     if getattr(prob, "source_format", "") == "official" and sources:
         from . import judge_validator, official
         try:

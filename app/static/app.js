@@ -1151,8 +1151,13 @@ async function loadScheduleInner() {
   const wasSetup = document.body.classList.contains("presched"); if (wasSetup) setSetupMode(false);
   window.hasSchedule = true;   // a timetable exists (a fresh page load used to leave this unset, so the step functions did nothing)
   hidePrep();
-  let off = false; try { off = !!(await api("/api/status")).official; $("#xofficial").hidden = !off; } catch { /* ignore */ }
-  paintReady(rep, off);
+  let off = false, sec = false;
+  try { const st = await api("/api/status"); off = !!st.official; sec = !!st.sections; } catch { /* ignore */ }
+  // each competition format has its own result file
+  const file = sec ? { url: "/api/export/sections", name: "timetable_result.csv" } : { url: "/api/export/official", name: "output.csv" };
+  $("#xofficial").hidden = !(off || sec); $("#xofficial").href = file.url; $("#xofficial").textContent = sec ? "timetable_result.csv (ไฟล์ผลลัพธ์แบบตอนเรียน)" : "output.csv (รูปแบบมาตรฐาน)";
+  $("#outdl").href = file.url; $("#outdl").setAttribute("download", file.name); $("#outdl").dataset.file = file.name;
+  paintReady(rep, off || sec);
   $("#noschedule").hidden = true; $("#schedbody").hidden = false;
   const m = rep.metrics, v = rep.verification;
   const { full, skipped } = completeness(rep);
@@ -1359,12 +1364,13 @@ function renderRubric(rb) {
   const box = $("#rubric"), sum = $("#rub_sum");
   if (!rb || !rb.items || !rb.items.length) { $("#rubricpanel").hidden = true; return; }
   $("#rubricpanel").hidden = false;
-  const s = rb.summary, judge = rb.items[0].src === "validator";
-  const head = $("#rubricpanel h3"); if (head) head.textContent = judge ? "ตรวจตามตัวตรวจของกรรมการ (AI Timetable Validator)" : "ตรวจตามเงื่อนไขมาตรฐาน 17 ข้อ";
-  if (judge) sum.textContent = `ผ่าน ${s.ok} ข้อ · ไม่ผ่าน ${s.violated} ข้อ · ตรวจไม่ได้เพราะข้อมูลไม่มี ${s.na} ข้อ จากทั้งหมด ${s.total} ข้อ · อ่านไฟล์และไฟล์ output.csv แบบเดียวกับตัวตรวจของกรรมการ ข้อกำหนดพิเศษที่จับฉลากได้ในแต่ละรอบ ให้ใส่เป็นเงื่อนไขก่อนจัด จึงจะถูกตรวจ`;
+  const s = rb.summary, judge = rb.items[0].src === "validator", sec = rb.items[0].src === "sections";
+  const head = $("#rubricpanel h3"); if (head) head.textContent = judge ? "ตรวจตามตัวตรวจของกรรมการ (AI Timetable Validator)" : sec ? "ตรวจตามกติกาชุดตอนเรียน (H1–H12 และ S1–S3)" : "ตรวจตามเงื่อนไขมาตรฐาน 17 ข้อ";
+  if (sec) sum.textContent = `ผ่าน ${s.ok} ข้อ · ไม่ผ่าน ${s.violated} ข้อ จากทั้งหมด ${s.total} ข้อ · ตรวจจากไฟล์ที่อัปโหลดกับไฟล์ผลลัพธ์โดยตรง (ข้อ S เป็นข้อควรทำ ไม่ใช่ข้อบังคับ)`;
+  else if (judge) sum.textContent = `ผ่าน ${s.ok} ข้อ · ไม่ผ่าน ${s.violated} ข้อ · ตรวจไม่ได้เพราะข้อมูลไม่มี ${s.na} ข้อ จากทั้งหมด ${s.total} ข้อ · อ่านไฟล์และไฟล์ output.csv แบบเดียวกับตัวตรวจของกรรมการ ข้อกำหนดพิเศษที่จับฉลากได้ในแต่ละรอบ ให้ใส่เป็นเงื่อนไขก่อนจัด จึงจะถูกตรวจ`;
   else sum.textContent = `ไม่ละเมิด ${s.ok} ข้อ · ละเมิดที่เลี่ยงได้ ${s.violated} ข้อ · ละเมิดที่เลี่ยงไม่ได้ (พิสูจน์แล้ว) ${s.unavoidable} ข้อ · ตรวจไม่ได้เพราะข้อมูลไม่มี ${s.na} ข้อ จากทั้งหมด ${s.total} ข้อ`;
   box.innerHTML = rb.items.map((i) => {
-    const [c, t] = i.status === "violate" && i.unavoidable ? ["warn", "ละเมิด (เลี่ยงไม่ได้)"] : judge ? { ok: ["ok", "ผ่าน"], violate: ["bad", "ไม่ผ่าน"], na: ["warn", "ตรวจไม่ได้"] }[i.status] : RUB[i.status];
+    const [c, t] = i.status === "violate" && i.unavoidable ? ["warn", "ละเมิด (เลี่ยงไม่ได้)"] : judge || sec ? { ok: ["ok", "ผ่าน"], violate: ["bad", "ไม่ผ่าน"], na: ["warn", "ตรวจไม่ได้"] }[i.status] : RUB[i.status];
     return `<div class="rubrow"><span class="rn">${i.n}</span><div><b>${esc(i.text)}</b>${i.soft ? ' <small class="muted">(ถ้าเป็นไปได้)</small>' : ""}<small>${esc(i.detail)}</small>${i.reading ? `<small class="muted">${esc(i.reading)}</small>` : ""}</div><span class="pill ${c}">${t}</span></div>`;
   }).join("");
 }
@@ -2450,12 +2456,12 @@ async function paintCollegeDash(sec = $("#cdash"), box = $("#cdbody")) {   // th
    judges' own rows (rubric), other data by clashes and missing periods only. */
 function readyVerdict(rep) {
   const v = rep.verification, m = rep.metrics, rb = rep.rubric || {}, items = rb.items || [];
-  const judge = items.length && items[0].src === "validator";
+  const judge = items.length && (items[0].src === "validator" || items[0].src === "sections");
   const why = [];
   if (v.conflicts) why.push(`ตารางมีคาบชนกัน ${v.conflicts} จุด`);
   const miss = Math.max(0, m.demand_periods - m.placed_periods);
   if (miss) why.push(`ยังวางไม่ครบ ขาด ${miss.toLocaleString()} คาบ`);
-  if (judge) items.filter((i) => i.status === "violate").forEach((i) => why.push(`ไม่ผ่าน ${i.text}`));
+  if (judge) items.filter((i) => i.status === "violate" && !i.soft).forEach((i) => why.push(`ไม่ผ่าน ${i.text}`));
   const na = judge ? items.filter((i) => i.status === "na").length : 0, pass = judge ? items.filter((i) => i.status === "ok").length : 0;
   return { ok: !why.length, why, judge, na, pass, total: items.length };
 }
@@ -2470,8 +2476,8 @@ function paintReady(rep, official) {
     ? (r.judge ? `ผ่าน ${r.pass} ข้อ${r.na ? ` · ตรวจไม่ได้ ${r.na} ข้อ (ข้อมูลไม่มี)` : ""}` : `ไม่พบคาบชน วางครบ ${m.demand_periods.toLocaleString()} คาบ`) + (official ? ` · ${rows} แถว` : "")
     : `พบ ${r.why.length} ปัญหา`;
   $("#ready_why").innerHTML = r.why.slice(0, 3).map((w) => `<li>${esc(w)}</li>`).join("") + (r.why.length > 3 ? `<li class="muted">และอีก ${r.why.length - 3} ข้อ</li>` : "");
-  $("#outdl").hidden = !official; $("#outview").hidden = !official;
-  $("#outdl").dataset.ready = r.ok ? "1" : "0"; $("#outdl").textContent = r.ok ? "ดาวน์โหลด output.csv" : "ดาวน์โหลด output.csv (ยังไม่ผ่าน)";
+  $("#outdl").hidden = !official; $("#outview").hidden = !official || $("#outdl").dataset.file !== "output.csv";
+  $("#outdl").dataset.ready = r.ok ? "1" : "0"; $("#outdl").textContent = `ดาวน์โหลด ${$("#outdl").dataset.file || "output.csv"}${r.ok ? "" : " (ยังไม่ผ่าน)"}`;
   $("#ready_detail").hidden = !r.judge && r.ok;
   $("#ready_detail").onclick = () => { goTab("report"); const p = $("#rubricpanel"); if (p) p.scrollIntoView({ behavior: "smooth", block: "start" }); };
 }
