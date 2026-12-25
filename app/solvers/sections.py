@@ -42,6 +42,27 @@ def _items(prob: Problem):
     return out
 
 
+class _Watch(cp_model.CpSolverSolutionCallback):
+    """For the live board and the cancel button: the times the solver really holds now."""
+
+    def __init__(self, items, x, stage, show, cancel):
+        super().__init__()
+        self.items, self.x, self.stage, self.show, self.cancel, self.shown = items, x, stage, show, cancel, 0.0
+        self.gap = 0.4 if len(x) < 20000 else 1.2
+
+    def on_solution_callback(self):
+        if self.show is not None and time.time() - self.shown >= self.gap:
+            self.shown = time.time()
+            self.show(self.stage, _board(self.items, {i: (d, s) for (i, d, s, _r), v in self.x.items() if self.value(v)}))
+        if self.cancel is not None and self.cancel.is_set():
+            self.stop_search()
+
+
+def _board(items, timed):
+    """[(course_id, index, day or None, start, length)] of every block."""
+    return [(u.course_id, u.index, *(timed[i] if i in timed else (None, 0)), u.length) for i, it in enumerate(items) for u in it["units"]]
+
+
 def _solver(seconds, seed, workers):
     s = cp_model.CpSolver()
     s.parameters.max_time_in_seconds = max(2.0, seconds)
@@ -50,7 +71,7 @@ def _solver(seconds, seed, workers):
     return s
 
 
-def _timing(prob, items, keep, seconds, seed, workers, rooms_inside: bool):
+def _timing(prob, items, keep, seconds, seed, workers, rooms_inside: bool, show=None, cancel=None):
     cfg = prob.config
     m = cp_model.CpModel()
     x: dict = {}                              # (item, day, start, room or None) -> literal
@@ -176,7 +197,7 @@ def _timing(prob, items, keep, seconds, seed, workers, rooms_inside: bool):
     t0 = time.time()
     m.minimize(-sum(placed))
     sv = _solver(seconds * 0.7, seed, workers)
-    status = sv.solve(m)
+    status = sv.solve(m, _Watch(items, x, "place", show, cancel))
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return None, sv.status_name(status)
     best = int(round(-sv.objective_value))
@@ -186,7 +207,7 @@ def _timing(prob, items, keep, seconds, seed, workers, rooms_inside: bool):
     m.add(sum(placed) >= best)
     m.minimize(sum(costs))
     polish = _solver(seconds - (time.time() - t0), seed, workers)
-    st2 = polish.solve(m)
+    st2 = cp_model.UNKNOWN if cancel is not None and cancel.is_set() else polish.solve(m, _Watch(items, x, "polish", show, cancel))
     if st2 in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         found, status, sv = {k: polish.value(v) for k, v in x.items()}, st2, polish
     return {i: (d, s, r) for (i, d, s, r), on in found.items() if on}, sv.status_name(status)
@@ -222,17 +243,18 @@ def _rooms(prob, items, timed, seed, workers):
     return {i: rid for (i, rid), v in y.items() if sv.value(v)}
 
 
-def solve_sections(prob: Problem, seed: int = 0, time_limit: float = 60.0, deterministic: bool = False, keep=None) -> SolveResult:
+def solve_sections(prob: Problem, seed: int = 0, time_limit: float = 60.0, deterministic: bool = False, keep=None,
+                   show=None, cancel=None) -> SolveResult:
     t0 = time.time()
     workers = 1 if deterministic else max(1, min(8, os.cpu_count() or 1))
     items = _items(prob)
     keep_map = {(p.course_id, p.index): (p.day, p.start) for p in keep} if keep else None
     notes = [f"blocks={len(items)} workers={workers}"]
-    timed, status = _timing(prob, items, keep_map, float(time_limit), seed, workers, False)
+    timed, status = _timing(prob, items, keep_map, float(time_limit), seed, workers, False, show, cancel)
     rooms = _rooms(prob, items, timed, seed, workers) if timed else None
     if timed and rooms is None:                   # the count of rooms was not enough to seat everyone: rooms inside the model
         notes.append("rooms-inside")
-        timed, status = _timing(prob, items, keep_map, float(time_limit), seed, workers, True)
+        timed, status = _timing(prob, items, keep_map, float(time_limit), seed, workers, True, show, cancel)
         rooms = {i: r for i, (_d, _s, r) in (timed or {}).items()}
     placements, done = [], set()
     for i, (d, s, _r) in (timed or {}).items():
@@ -240,4 +262,6 @@ def solve_sections(prob: Problem, seed: int = 0, time_limit: float = 60.0, deter
             placements.append(Placement(u.course_id, u.index, d, s, u.length, rooms[i]))
             done.add(u.uid)
     unplaced = [u.uid for u in prob.units() if u.uid not in done]
+    if show is not None:
+        show("final", _board(items, {i: (d, s) for i, (d, s, _r) in (timed or {}).items()}))
     return SolveResult("cpsat", placements, unplaced, status, time.time() - t0, notes=notes)

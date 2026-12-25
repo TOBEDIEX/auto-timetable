@@ -101,3 +101,28 @@ def test_upload_generate_and_download(tmp_path, monkeypatch):
         out = c.get("/api/export/sections")
         assert out.status_code == 200 and out.text.lstrip("\ufeff").startswith("section_id,meeting_no,day")
         assert c.get("/api/report").json()["rubric"]["items"][0]["src"] == "sections"
+
+
+def test_every_offered_manual_move_keeps_every_hard_rule():
+    """Closed periods, the two blocks of a section on different days, and the student who attends another group's section."""
+    from app import editing
+    files = workbook()
+    prob, _ = loader.auto_load(files)
+    placements = solve_sections(prob, time_limit=10).placements
+    offered = 0
+    for pl in placements:
+        for day, start, room in editing.options_for(prob, placements, pl):
+            new, errs = editing.move(prob, placements, pl.course_id, pl.index, day, start, room)
+            assert not errs
+            items = sections.check(files, sections.rows_csv(prob, new))
+            assert [(i["n"], i["detail"]) for i in items if not i["soft"] and i["status"] != "ok"] == []
+            offered += 1
+    assert offered > 20
+
+
+def test_the_live_board_gets_the_timetable_and_ends_with_the_result():
+    prob, _ = loader.auto_load(workbook())
+    seen = []
+    res = solve_sections(prob, time_limit=10, show=lambda stage, blocks: seen.append((stage, blocks)))
+    assert seen[0][0] == "place" and seen[-1][0] == "final"
+    assert {(c, i): (d, s) for c, i, d, s, _n in seen[-1][1]} == {(p.course_id, p.index): (p.day, p.start) for p in res.placements}

@@ -37,6 +37,22 @@ def find_unit(placements: list[Placement], course_id: str, index: int) -> Option
     return next((p for p in placements if p.course_id == course_id and p.index == index), None)
 
 
+def _section_errors(prob: Problem, placements: list[Placement], section: str, moving: list, day: int, slots: list) -> list[str]:
+    """The two rules only the "sections" format has: blocks of one section on different days, and a student who also attends
+    another group's section never in two classes at once."""
+    others = [p for p in placements if all(p is not m for m in moving)]
+    errs = []
+    if not prob.config.split_same_day and any(prob.courses[p.course_id].section == section and p.day == day for p in others):
+        errs.append(f"ตอนเรียนนี้มีอีกช่วงในวัน{DAY_SHORT[day]}อยู่แล้ว ต้องอยู่คนละวัน")
+    for student, cids in prob.clashes:
+        secs = {prob.courses[c].section for c in cids if c in prob.courses}
+        if section not in secs:
+            continue
+        if any(prob.courses[p.course_id].section in secs - {section} and set(p.slots()) & set(slots) for p in others):
+            errs.append(f"นักศึกษา {student} (ลงข้ามกลุ่ม) จะมีคาบเรียนซ้อนกัน")
+    return errs
+
+
 def check_move(prob: Problem, placements: list[Placement], pl: Placement, day: int, start: int,
                room_id: Optional[str] = None):
     """Return (room_id or None, [reasons it cannot be placed there]). A joint class moves as one: every group's block, one room."""
@@ -49,11 +65,19 @@ def check_move(prob: Problem, placements: list[Placement], pl: Placement, day: i
     t_busy, g_busy, r_busy, t_day = _occupancy(prob, placements, members)
     slots = [(day, start + i) for i in range(pl.length)]
     teachers = {}
+    if prob.source_format == "sections":
+        errs += _section_errors(prob, placements, c.section, members, day, slots)
     for m in members:
         mc = prob.courses[m.course_id]
         t, g = prob.teachers[mc.teacher_id], prob.groups[mc.group_id]
         teachers[t.id] = t
         for (d, p) in slots:
+            if (d, p) in cfg.blocked:
+                errs.append(f"{DAY_SHORT[d]}{p + 1} ถูกปิดไม่ให้จัดเรียน")
+            if (d, p) in g.unavailable:
+                errs.append(f"กลุ่ม {g.name} ไม่ว่าง {DAY_SHORT[d]}{p + 1}")
+            if (d, p) in mc.forbid:
+                errs.append(f"วิชานี้ถูกกำหนดไม่ให้จัด {DAY_SHORT[d]}{p + 1}")
             if (d, p) in t.unavailable:
                 errs.append(f"ครู {t.name} ไม่ว่าง {DAY_SHORT[d]}{p + 1}")
             if (t.id, d, p) in t_busy:

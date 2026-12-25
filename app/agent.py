@@ -249,7 +249,15 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
     if prob.source_format == "sections":   # its rules (different days, students across groups) have their own model
         from .solvers.sections import solve_sections
         step("act", f"ข้อมูลแบบตอนเรียน: หาวัน คาบ และห้องให้ทุกช่วง โดยไม่ให้ใครชนกัน ให้เวลาไม่เกิน {time_limit:.0f} วินาที")
-        r = solve_sections(prob, seed, time_limit, deterministic, keep)
+
+        def show_blocks(stage, blocks):
+            if live is not None:
+                try:
+                    live(stage, {(cid, idx): (d, s, ln) for cid, idx, d, s, ln in blocks if d is not None})
+                except Exception:
+                    pass
+
+        r = solve_sections(prob, seed, time_limit, deterministic, keep, show_blocks, cancel)
         v = verify(prob, r.placements)
         step("check", f"ตรวจแล้ว: วางได้ {sum(p.length for p in r.placements)} คาบ คาบชนกัน {v['conflicts']} จุด, วิชาที่ยังวางไม่ครบ {v['unplaced_courses']} วิชา")
         run.placements, run.verification = r.placements, v
