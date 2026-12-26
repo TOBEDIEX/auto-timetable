@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import admin as adm, archives, assistant, conditions as conditions_mod, editing, filecheck, loader, merge, official, sample, security, views
-from . import weeks, college_logos, explain, fontsel, manage, report_pdf, report_xlsx, rubric, sections, severity, shortfall as sf, sources, store, users
+from . import weeks, college_logos, explain, fontsel, manage, report_pdf, report_xlsx, rubric, sections, sections_sample, severity, shortfall as sf, sources, store, users
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import DAY_NAMES, DAY_SHORT, Placement, Problem
@@ -635,6 +635,9 @@ async def template(fmt: str, _: dict = Depends(user)):
     if fmt == "xlsx":
         return Response(loader.template_xlsx(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": 'attachment; filename="template.xlsx"'})
+    if fmt == "sections":  # one workbook, a sheet per table, filled with invented sample data
+        return Response(sections_sample.workbook("small"), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": 'attachment; filename="sections_template.xlsx"'})
     if fmt == "official":  # the 7 CSV files of the organisers' format, filled with invented sample data
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:
@@ -1248,9 +1251,15 @@ async def settings_put(request: Request, _: dict = Depends(admin)):
 
 
 @app.get("/api/auto/sample/{size}")
-async def auto_sample(size: str, method: str = "cpsat", quality: str = "normal", start: bool = True, _: dict = Depends(admin)):
+async def auto_sample(size: str, method: str = "cpsat", quality: str = "normal", start: bool = True, fmt: str = "", _: dict = Depends(admin)):
     if size not in sample.SIZES:
         raise HTTPException(404, "ไม่มีชุดตัวอย่างนี้")
+    if fmt == "sections":   # the one-workbook format, invented and known to be solvable
+        name = f"sections_{size}.xlsx"
+        data = [(name, sections_sample.workbook(size))]
+        prob, issues, report, found = _ingest(data, [])
+        method, quality = _job_choice(method, quality)
+        return _adopt(prob, issues, f"ตัวอย่างแบบตอนเรียน {size}", method, quality, start, report, found, raw=data)
     prob, issues = loader.auto_load(sample.sample_files(size))
     method, quality = _job_choice(method, quality)
     sfiles = sample.sample_files(size)
@@ -2110,8 +2119,10 @@ async def student(student_id: str, _: dict = Depends(user)):
     s = S.problem.students.get(student_id.strip())
     if not s:
         raise HTTPException(404, "ไม่พบรหัสนักเรียนนี้")
-    g = views.grid(S.problem, r.placements, "group", s.group_id)
-    return {"student": {"id": s.id, "name": s.name}, "group": S.problem.groups[s.group_id].name, "grid": g}
+    mine, extra = S.problem.student_courses(s.id)
+    g = views.grid(S.problem, r.placements, "group", s.group_id, only=mine if extra else None)
+    return {"student": {"id": s.id, "name": s.name}, "group": S.problem.groups[s.group_id].name, "grid": g,
+            "extra": [f"{S.problem.courses[c].subject} (เรียนกับ {S.problem.groups[S.problem.courses[c].group_id].name})" for c in extra]}
 
 
 # ---------------------------------------------------------------- who am I (teacher / student accounts)
@@ -2211,6 +2222,12 @@ async def profile_get(u: dict = Depends(user)):
         if not g:
             raise HTTPException(404, "ไม่พบกลุ่มเรียนแล้ว")
         mine = [c for c in p.courses.values() if c.group_id == g.id]
+        extra = []
+        if me_["kind"] == "student":
+            attends, extra = p.student_courses(me_["id"])
+            mine += [p.courses[c] for c in extra]
+            if extra and r:
+                out["grid"] = views.grid(p, placed, "group", g.id, only=attends)
         adv = [p.teachers[a].name for a in g.advisors if a in p.teachers] or ([g.advisor_text] if g.advisor_text else [])
         out["rows"] = ([("รหัสนักเรียน", me_["id"])] if me_["kind"] == "student" else []) + [("กลุ่มเรียน", g.name), ("จำนวนนักเรียนในกลุ่ม", f"{g.size} คน" if g.size else "–"),
                        ("ครูที่ปรึกษา", ", ".join(adv) or "–"), ("วิชาที่เรียน", f"{len(mine)} วิชา"), ("คาบเรียนต่อสัปดาห์", f"{sum(c.periods for c in mine)} คาบ")]

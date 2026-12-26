@@ -27,11 +27,12 @@ def _entity_of(prob: Problem, pl: Placement, view: str) -> str:
     return {"group": c.group_id, "teacher": c.teacher_id, "room": pl.room_id}[view]
 
 
-def grid(prob: Problem, placements: list[Placement], view: str, ent_id: str) -> dict:
+def grid(prob: Problem, placements: list[Placement], view: str, ent_id: str, only: set = None) -> dict:
+    """`only`: show exactly these courses (one student's own week, which may include another group's section)."""
     cfg = prob.config
     cells = [[None for _ in range(cfg.periods)] for _ in range(cfg.days)]
     for pl in placements:
-        if _entity_of(prob, pl, view) != ent_id:
+        if (pl.course_id not in only) if only is not None else (_entity_of(prob, pl, view) != ent_id):
             continue
         c = prob.courses[pl.course_id]
         info = {

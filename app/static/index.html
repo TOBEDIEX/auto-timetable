@@ -178,7 +178,8 @@
       <div class="cdbody">
         <div class="pdtop"><span class="avatar big" id="pd_av"></span><div><b id="pd_name"></b><small id="pd_college"></small></div></div>
         <dl class="pdrows" id="pd_rows"></dl>
-        <details class="pdcourses" id="pd_cwrap"><summary id="pd_csum"></summary><div class="tablewrap"><table id="pd_ctab"></table></div></details>
+        <div id="pd_week" hidden></div>
+      <details class="pdcourses" id="pd_cwrap"><summary id="pd_csum"></summary><div class="tablewrap"><table id="pd_ctab"></table></div></details>
         <p class="muted pdnote">จะเปลี่ยนชื่อ ต้องออกจากระบบแล้วเข้าใหม่</p>
       </div>
     </div>
@@ -440,7 +441,8 @@
               <div class="row"><button class="btn primary" type="button" id="stage_go">เริ่มอ่านไฟล์</button><button class="btn out" type="button" id="stage_more">เพิ่มไฟล์</button><button class="btn out" type="button" id="stage_clear">ล้างรายการ</button></div>
             </div>
             <p class="hero-sample"><span>ไม่มีไฟล์ ลองข้อมูลตัวอย่าง</span><button class="chip" data-sample="small" type="button">เล็ก</button><button class="chip" data-sample="medium" type="button">กลาง</button><button class="chip" data-sample="large" type="button">ใหญ่</button></p>
-            <p class="hero-template"><span>แม่แบบไฟล์ (ดูรูปแบบแล้วแก้เป็นข้อมูลของคุณ)</span><a class="chip" href="/api/template/official" download>ชุด 7 ไฟล์ CSV (ZIP)</a><a class="chip" href="/api/template/xlsx" download>Excel</a><a class="chip" href="/api/template/csv" download>CSV แบบตารางเดียว (ZIP)</a><a class="chip" href="/api/template/json" download>JSON</a></p>
+            <p class="hero-sample"><span>ตัวอย่างแบบตอนเรียน (Excel หลายชีต)</span><button class="chip" data-sample="small" data-fmt="sections" type="button">เล็ก</button><button class="chip" data-sample="medium" data-fmt="sections" type="button">กลาง</button><button class="chip" data-sample="large" data-fmt="sections" type="button">ใหญ่</button></p>
+            <p class="hero-template"><span>แม่แบบไฟล์ (ดูรูปแบบแล้วแก้เป็นข้อมูลของคุณ)</span><a class="chip" href="/api/template/official" download>ชุด 7 ไฟล์ CSV (ZIP)</a><a class="chip" href="/api/template/xlsx" download>Excel</a><a class="chip" href="/api/template/sections" download>Excel แบบตอนเรียน</a><a class="chip" href="/api/template/csv" download>CSV แบบตารางเดียว (ZIP)</a><a class="chip" href="/api/template/json" download>JSON</a></p>
             <details class="more" id="moreopt">
               <summary>ตัวเลือกเพิ่มเติม</summary>
               <fieldset class="opt">
@@ -608,6 +610,7 @@
         <div id="sec-report" hidden>
           <section class="panel cdash" id="cdash" aria-labelledby="cd_h2"><h3 id="cd_h2">แดชบอร์ดภาพรวมของทั้งวิทยาลัย</h3><div id="cdbody" class="cdbody2"></div></section>
           <section class="panel"><h3>ผลการทดสอบ 4 ด้าน</h3><div class="tests" id="tests4"></div></section>
+          <section class="panel" id="cmppanel" hidden><h3>เทียบกับวิธีพื้นฐาน</h3><p class="lead">ข้อมูลชุดเดียวกัน กติกาบังคับชุดเดียวกัน · คะแนนโทษคือผลรวมของสิ่งที่ไม่น่าอยู่ในตาราง เช่น คาบว่างคั่น เลิกดึก ภาระไม่สม่ำเสมอ</p><div class="tablewrap" id="compare2"></div></section>
           <section class="panel" id="rubricpanel"><h3>ตรวจตามเงื่อนไขมาตรฐาน 17 ข้อ</h3><p class="lead" id="rub_sum"></p><div id="rubric"></div>
             <p class="muted" style="font-size:14px;margin:10px 0 0">ตรวจด้วยโค้ดจากตารางที่จัดได้จริง ข้อที่ข้อมูลไม่มีรายละเอียดพอจะขึ้น “ตรวจไม่ได้” และไม่นับว่าผ่าน</p></section>
           <div class="kpis" id="vstats"></div>

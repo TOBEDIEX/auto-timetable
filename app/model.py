@@ -261,6 +261,15 @@ class Problem:
                 first[k] = cid
         return out
 
+    def student_courses(self, student_id: str) -> tuple[set, list]:
+        """(every course the student attends, those taken on top of their own group's) - own group plus extra registrations."""
+        s = self.students.get(student_id)
+        mine = {c.id for c in self.courses.values() if s and c.group_id == s.group_id}
+        own_sections = {self.courses[c].section for c in mine if self.courses[c].section}
+        extra = sorted({c for st, cids in self.clashes if st == student_id for c in cids
+                        if c in self.courses and self.courses[c].section not in own_sections})
+        return mine | set(extra), extra
+
     def teacher_periods(self, teacher_id: str) -> int:
         """Periods this teacher has to teach in a week: a class taught to two groups together is one class."""
         skip = self.joint_followers()

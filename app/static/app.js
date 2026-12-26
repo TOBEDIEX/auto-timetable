@@ -582,7 +582,7 @@ const drop = $("#drop");
 ["dragover", "dragenter"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
 drop.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) sendFiles(e.dataTransfer.files); });
-$$("[data-sample]").forEach((b) => b.addEventListener("click", async () => { const target = await resolveCollege(false); if (!target) return; const c = chosen(); startLoad(api(`/api/auto/sample/${b.dataset.sample}?method=${c.method}&quality=${c.quality}&start=false`, target), "ข้อมูลตัวอย่าง"); }));
+$$("[data-sample]").forEach((b) => b.addEventListener("click", async () => { const target = await resolveCollege(false); if (!target) return; const c = chosen(); startLoad(api(`/api/auto/sample/${b.dataset.sample}?method=${c.method}&quality=${c.quality}&start=false${b.dataset.fmt ? "&fmt=" + b.dataset.fmt : ""}`, target), "ข้อมูลตัวอย่าง"); }));
 
 /* a clear "please wait" while the file is read: a pop-up that says what is going on, with a bar that never stops moving */
 let lmTimer = null;
@@ -1222,7 +1222,7 @@ async function studentLookup() {
   const id = $("#sid").value.trim(); if (!id) return;
   try {
     const r = await api("/api/student/" + encodeURIComponent(id));
-    $("#sres").innerHTML = `<h4 style="margin-bottom:10px">${esc(r.student.name)} <span class="muted">กลุ่ม ${esc(r.group)}</span></h4><div class="board" style="margin:0"><div class="tablewrap" id="sgrid"></div></div>`;
+    $("#sres").innerHTML = `<h4 style="margin-bottom:10px">${esc(r.student.name)} <span class="muted">กลุ่ม ${esc(r.group)}</span></h4>${(r.extra || []).length ? `<p class="muted" style="margin:0 0 10px">ลงเรียนเพิ่ม: ${r.extra.map(esc).join(", ")}</p>` : ""}<div class="board" style="margin:0"><div class="tablewrap" id="sgrid"></div></div>`;
     renderGrid(r.grid, $("#sgrid"), "group");
   } catch (e) { $("#sres").innerHTML = `<div class="msg">${esc(e.message)}</div>`; }
 }
@@ -1339,9 +1339,11 @@ $("#go").addEventListener("click", async () => {
 $("#cancel").addEventListener("click", async () => { if (curJob) { try { await api(`/api/jobs/${curJob}/cancel`, { method: "POST" }); toast("กำลังยกเลิก…"); } catch (e) { toast(e.message); } } });
 function renderCompare(list) {
   const NAME = { greedy: "Greedy (baseline)", ga: "Genetic Algorithm", cpsat: "CP-SAT" };
+  $("#cmppanel").hidden = !(list && list.length > 1);
   $("#compare").innerHTML = list && list.length > 1 ? `<table><tr><th>วิธี</th><th>วางได้</th><th>ชนกัน</th><th>คะแนนโทษ (ต่ำ = ดี)</th><th>เวลา</th></tr>` +
     list.map((c) => `<tr><td>${NAME[c.method] || c.method}</td><td class="mono">${c.placed}/${c.demand}</td><td><span class="pill ${c.conflicts ? "bad" : "ok"}">${c.conflicts}</span></td><td class="mono">${c.soft}</td><td class="mono">${c.seconds}s</td></tr>`).join("") + "</table>"
     : '<p class="muted" style="margin:0">เลือกวิธี “เทียบทุกวิธี” แล้วจัดตารางใหม่ เพื่อดูตารางนี้</p>';
+  $("#compare2").innerHTML = list && list.length > 1 ? $("#compare").innerHTML : "";
 }
 async function loadRules() {
   try {
@@ -1667,6 +1669,8 @@ async function openProfile() {
   const t = d.kind === "teacher";
   $("#pd_cwrap").hidden = !d.courses.length; $("#pd_csum").textContent = (t ? "วิชาที่สอน " : "วิชาที่เรียน ") + d.courses.length + " วิชา";
   $("#pd_ctab").innerHTML = `<tr><th>รหัส</th><th>วิชา</th><th>${t ? "กลุ่ม" : "ครู"}</th><th>คาบ</th></tr>` + d.courses.map((c) => `<tr><td class="mono">${esc(c.code)}</td><td>${esc(c.subject)}</td><td>${esc(t ? c.group : c.teacher)}</td><td class="mono">${c.periods}</td></tr>`).join("");
+  $("#pd_week").hidden = !d.grid; $("#pd_week").innerHTML = d.grid ? '<h4 style="margin:14px 0 8px">ตารางของฉัน (รวมวิชาที่ลงเพิ่ม)</h4><div class="tablewrap" id="pd_grid"></div>' : "";
+  if (d.grid) renderGrid(d.grid, $("#pd_grid"), "group");
   $("#pdlg").showModal();
 }
 $("#whobtn").addEventListener("click", openProfile);

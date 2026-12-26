@@ -247,7 +247,10 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
     time_limit = max(3.0, float(time_limit) - (time.time() - t0))
 
     if prob.source_format == "sections":   # its rules (different days, students across groups) have their own model
-        from .solvers.sections import solve_sections
+        from .solvers.sections import first_fit, solve_sections
+        base = first_fit(prob)
+        short = sum(c.periods for c in prob.courses.values()) - sum(p.length for p in base.placements)
+        step("check", f"ลองวิธีพื้นฐานก่อน (วางตามลำดับในไฟล์ ลงช่องแรกที่ว่าง): " + (f"วางไม่ลง {short} คาบ" if short else "วางครบ แต่ยังไม่ได้ลดคาบว่างหรือกระจายภาระ") + " ใช้เป็นตัวเทียบ")
         step("act", f"ข้อมูลแบบตอนเรียน: หาวัน คาบ และห้องให้ทุกช่วง โดยไม่ให้ใครชนกัน ให้เวลาไม่เกิน {time_limit:.0f} วินาที")
 
         def show_blocks(stage, blocks):
@@ -263,7 +266,7 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
         run.placements, run.verification = r.placements, v
         run.metrics = compute_metrics(prob, r.placements, weights)
         run.unplaced = diagnose(prob, r.placements, r.unplaced) if r.unplaced else []
-        run.comparison = [_evaluate(prob, r, weights)]
+        run.comparison = [_evaluate(prob, base, weights), _evaluate(prob, r, weights)]
         run.seconds = round(time.time() - t0, 2)
         run.status = "cancelled" if cancel is not None and cancel.is_set() else "done"
         return run

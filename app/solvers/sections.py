@@ -243,6 +243,48 @@ def _rooms(prob, items, timed, seed, workers):
     return {i: rid for (i, rid), v in y.items() if sv.value(v)}
 
 
+def first_fit(prob: Problem) -> SolveResult:
+    """The plain method the main solver is compared with: blocks in file order, each into the first time and room that breaks no
+    hard rule. No looking ahead, no going back, no wishes."""
+    t0 = time.time()
+    cfg = prob.config
+    items = _items(prob)
+    students = defaultdict(set)
+    for st, cids in prob.clashes:
+        for cid in cids:
+            students[prob.courses[cid].section].add(st)
+    busy, day_of = set(), set()
+    t_day, t_week, g_day = defaultdict(int), defaultdict(int), defaultdict(int)
+    placements, done = [], set()
+    for it in items:
+        c, ln, sec = it["first"], it["length"], it["key"][0]
+        t = prob.teachers[c.teacher_id]
+        keys = [("t", t.id)] + [("g", k.group_id) for k in it["courses"]] + [("s", s) for s in sorted(students.get(sec, ()))]
+        for d, s in it["times"]:
+            cells = [(d, s + i) for i in range(ln)]
+            if (sec, d) in day_of and not cfg.split_same_day:
+                continue
+            if t_day[(t.id, d)] + ln > t.max_per_day or (t.max_per_week is not None and t_week[t.id] + ln > t.max_per_week):
+                continue
+            if cfg.group_max_per_day and any(g_day[(k.group_id, d)] + ln > cfg.group_max_per_day for k in it["courses"]):
+                continue
+            if any((k, x) in busy for k in keys for x in cells):
+                continue
+            room = next((r for r in it["rooms"] if not any((("r", r), x) in busy or x in prob.rooms[r].unavailable for x in cells)), None)
+            if room is None:
+                continue
+            busy.update((k, x) for k in keys + [("r", room)] for x in cells)
+            day_of.add((sec, d))
+            t_day[(t.id, d)] += ln
+            t_week[t.id] += ln
+            for u in it["units"]:
+                g_day[(prob.courses[u.course_id].group_id, d)] += ln
+                placements.append(Placement(u.course_id, u.index, d, s, u.length, room))
+                done.add(u.uid)
+            break
+    return SolveResult("greedy", placements, [u.uid for u in prob.units() if u.uid not in done], "BASELINE", time.time() - t0, notes=["first fit"])
+
+
 def solve_sections(prob: Problem, seed: int = 0, time_limit: float = 60.0, deterministic: bool = False, keep=None,
                    show=None, cancel=None) -> SolveResult:
     t0 = time.time()

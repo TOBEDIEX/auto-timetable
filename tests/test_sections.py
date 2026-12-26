@@ -126,3 +126,38 @@ def test_the_live_board_gets_the_timetable_and_ends_with_the_result():
     res = solve_sections(prob, time_limit=10, show=lambda stage, blocks: seen.append((stage, blocks)))
     assert seen[0][0] == "place" and seen[-1][0] == "final"
     assert {(c, i): (d, s) for c, i, d, s, _n in seen[-1][1]} == {(p.course_id, p.index): (p.day, p.start) for p in res.placements}
+
+
+@pytest.mark.parametrize("size", ["small", "medium"])
+def test_the_built_in_samples_are_clean_and_solvable_in_full(size):
+    from app import sections_sample
+    files = [(f"{size}.xlsx", sections_sample.workbook(size))]
+    prob, _ = loader.auto_load(files)
+    assert not prob.skipped and not prob.extra_findings and prob.clashes
+    res = solve_sections(prob, time_limit=20)
+    assert not res.unplaced
+    items = sections.check(files, sections.rows_csv(prob, res.placements))
+    assert [i["n"] for i in items if not i["soft"] and i["status"] != "ok"] == []
+
+
+def test_the_basic_method_is_legal_and_is_shown_next_to_the_result():
+    from app.agent import run_agent
+    from app.solvers.sections import first_fit
+    prob, _ = loader.auto_load(workbook())
+    base = first_fit(prob)
+    assert verify(prob, base.placements)["conflicts"] == 0
+    run = run_agent(prob, "cpsat", 1, 10)
+    assert [c["method"] for c in run.comparison] == ["greedy", "cpsat"]
+    assert run.comparison[1]["soft"] <= run.comparison[0]["soft"]
+
+
+def test_a_student_sees_the_extra_section_they_attend():
+    from app import views
+    prob, _ = loader.auto_load(workbook())     # A1 (group A) also attends X3, group C's section
+    placements = solve_sections(prob, time_limit=10).placements
+    mine, extra = prob.student_courses("A1")
+    assert extra == ["X3"] and "X3" in mine
+    shown = lambda g: {c["course_id"] for row in g["cells"] for c in row if c}
+    assert "X3" in shown(views.grid(prob, placements, "group", "A", only=mine))
+    assert "X3" not in shown(views.grid(prob, placements, "group", "A"))
+    assert prob.student_courses("A2")[1] == []
