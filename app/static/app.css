@@ -1168,3 +1168,10 @@ body:has(#sec-grid:not([hidden])) #sum{display:none}
 #sp_apply_row{margin-top:14px}
 #sp_msg.bad{color:var(--bad)}
 .spec-list .btn{white-space:nowrap;flex:none}
+.consent { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; font-size: .92em; }
+.consent input { width: auto; margin-top: 3px; }
+.mydata { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
+.mydata .row { margin-top: 8px; flex-wrap: wrap; align-items: center; }
+#privdlg h4 { margin: 12px 0 4px; }
+#privdlg { max-width: min(560px, 94vw); }
+.fileno { display: block; font-size: .7em; opacity: .65; font-weight: 400; }

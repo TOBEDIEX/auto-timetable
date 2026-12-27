@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import admin as adm, archives, assistant, conditions as conditions_mod, editing, filecheck, loader, merge, official, sample, security, views
-from . import weeks, college_logos, explain, fontsel, manage, report_pdf, report_xlsx, rubric, sections, sections_sample, severity, shortfall as sf, sources, store, users
+from . import weeks, college_logos, explain, fontsel, manage, privacy, report_pdf, report_xlsx, rubric, sections, sections_sample, severity, shortfall as sf, sources, store, users
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import DAY_NAMES, DAY_SHORT, Placement, Problem
@@ -277,7 +277,7 @@ class WorkspaceMiddleware:
     An upload with nothing bound creates a new college. A write that names a college that no longer exists is refused."""
 
     CREATORS = ("/api/import", "/api/sample/", "/api/auto/import", "/api/auto/sample/")   # (the sample loaders are GET but they replace data)
-    UNBOUND_OK = ("/api/login", "/api/logout", "/api/loginhint", "/api/me", "/api/signup", "/api/signup/info", "/api/me/password")
+    UNBOUND_OK = ("/api/login", "/api/logout", "/api/loginhint", "/api/me", "/api/signup", "/api/signup/info", "/api/me/password", "/api/privacy", "/api/me/data", "/api/me/delete-request")
 
     def __init__(self, app):
         self.app = app
@@ -658,11 +658,18 @@ async def template(fmt: str, _: dict = Depends(user)):
     raise HTTPException(404)
 
 
+def _account(u: dict) -> dict:
+    """The stored row of an account made on the administrator's page ({} for the built-in ones)."""
+    return (users.fresh(u["uid"]) or {}) if u.get("uid") is not None else {}
+
+
 @app.get("/api/problem")
 async def problem(_: dict = Depends(user)):
     if not S.problem:
         return {"loaded": False}
     d = S.problem.to_dict()
+    if _["role"] != "admin":
+        d = privacy.scrub_problem(d, privacy.own_student(S.problem, _account(_)))
     return {"loaded": True, "summary": S.problem.summary(), "data": d, "official": S.problem.source_format == "official"}
 
 
@@ -1737,7 +1744,7 @@ async def joint_mode_put(request: Request, _: dict = Depends(admin)):
 async def assistant_explain(_: dict = Depends(user)):
     r = _need_run()
     rep = {"verification": r.verification, "metrics": r.metrics, "comparison": r.comparison, "unplaced": r.unplaced}
-    return assistant.explain(rep)
+    return assistant.explain(rep, prob=S.problem)
 
 
 @app.get("/api/status")
@@ -2114,8 +2121,10 @@ async def report(_: dict = Depends(user)):
 
 
 @app.get("/api/student/{student_id}")
-async def student(student_id: str, _: dict = Depends(user)):
+async def student(student_id: str, u: dict = Depends(user)):
     r = _need_run()
+    if u["role"] == "student" and student_id.strip() != privacy.own_student(S.problem, _account(u)):
+        raise HTTPException(403, "บัญชีนักศึกษาดูได้เฉพาะตารางของตนเอง ถ้ารหัสนักศึกษาในบัญชีไม่ถูกต้อง ติดต่อผู้ดูแลระบบ")
     s = S.problem.students.get(student_id.strip())
     if not s:
         raise HTTPException(404, "ไม่พบรหัสนักเรียนนี้")
@@ -2139,21 +2148,23 @@ def _ident_get(u: dict):
     return IDENT.get(_ident_key(u))
 
 
-def _people(role: str) -> tuple[str, list]:
+def _people(u: dict) -> tuple[str, list]:
     """What an account of this role picks itself from: a teacher picks a teacher; a student picks a student (or, when the files list
     no students, a learning group)."""
-    p = S.problem
+    p, role = S.problem, u["role"]
     if not p:
         return ("teacher" if role == "teacher" else "student"), []
     if role == "teacher":
         return "teacher", [{"id": t.id, "name": t.name, "note": t.dept or t.role or ""} for t in p.teachers.values()]
-    if p.students:
-        return "student", [{"id": s.id, "name": s.name, "note": p.groups[s.group_id].name if s.group_id in p.groups else "", "group_id": s.group_id} for s in p.students.values()]
+    own = privacy.own_student(p, _account(u))   # a student is offered their own record only; without one, a class (no names)
+    if own:
+        s = p.students[own]
+        return "student", [{"id": s.id, "name": s.name, "note": p.groups[s.group_id].name if s.group_id in p.groups else "", "group_id": s.group_id}]
     return "group", [{"id": g.id, "name": g.name, "note": f"{g.size} คน" if g.size else "", "group_id": g.id} for g in p.groups.values()]
 
 
-def _person(role: str, pid: str):
-    kind, items = _people(role)
+def _person(u: dict, pid: str):
+    kind, items = _people(u)
     for it in items:
         if str(it["id"]) == str(pid):
             return {"kind": kind, **it}
@@ -2164,7 +2175,7 @@ def _person(role: str, pid: str):
 async def identity_get(u: dict = Depends(user)):
     if u["role"] == "admin":
         return {"applies": False, "chosen": None}
-    kind, items = _people(u["role"])
+    kind, items = _people(u)
     return {"applies": bool(S.problem), "kind": kind, "count": len(items), "chosen": _ident_get(u), "college": S.college_id}
 
 
@@ -2172,7 +2183,7 @@ async def identity_get(u: dict = Depends(user)):
 async def people_get(u: dict = Depends(user)):
     if u["role"] == "admin":
         raise HTTPException(403, "บัญชีผู้ดูแลไม่ต้องเลือกชื่อ")
-    kind, items = _people(u["role"])
+    kind, items = _people(u)
     return {"kind": kind, "items": items, "chosen": _ident_get(u)}
 
 
@@ -2186,7 +2197,7 @@ async def identity_set(request: Request, u: dict = Depends(user)):
     if cur:
         raise HTTPException(409, f"คุณเลือกเป็น {cur['name']} แล้ว ถ้าจะเปลี่ยน ต้องออกจากระบบแล้วเข้าใหม่")
     body = await _json(request)
-    who = _person(u["role"], str(body.get("id", "")))
+    who = _person(u, str(body.get("id", "")))
     if not who:
         raise HTTPException(404, "ไม่พบชื่อนี้ในวิทยาลัย")
     IDENT[_ident_key(u)] = who
@@ -2541,7 +2552,7 @@ async def index():
 # ---------------------------------------------------------------- administrator: accounts
 def _user_view(r: dict) -> dict:
     return {**{k: r[k] for k in ("id", "username", "display_name", "role", "active", "scope", "colleges", "created", "created_by", "last_login", "last_ip",
-                                  "status", "ref_id", "requested", "must_change", "affiliation")},
+                                  "status", "ref_id", "requested", "must_change", "affiliation", "consent_at", "delete_requested")},
             "role_th": users.ROLE_TH.get(r["role"], r["role"])}
 
 
@@ -2613,6 +2624,40 @@ async def signup_info():
     return {"open": bool(adm.get("signup_open")) and not adm.get("maintenance")}
 
 
+@app.get("/api/privacy")
+async def privacy_notice():
+    return {"version": privacy.NOTICE_VERSION, "sections": [{"title": t, "text": x} for t, x in privacy.NOTICE]}
+
+
+@app.get("/api/me/data")
+async def my_data(u: dict = Depends(user)):
+    """Everything the system holds about this account, as a file the owner can keep."""
+    row = _account(u)
+    out = {"exported": time.strftime("%Y-%m-%d %H:%M:%S"), "username": u["username"], "role": u["role"],
+           "account": {k: row.get(k) for k in ("display_name", "ref_id", "affiliation", "status", "created", "created_by", "requested",
+                                               "requested_ip", "last_login", "last_ip", "consent_at", "consent_version", "delete_requested")} if row else
+                      {"note": "บัญชีเริ่มต้นของระบบ ไม่มีข้อมูลส่วนบุคคลเก็บในฐานข้อมูล"},
+           "activity": [a for a in store.audit_list(5000) if a.get("actor") == u["username"]] if row else []}
+    own = privacy.own_student(S.problem, row) if u["role"] == "student" else ""
+    if own:
+        s = S.problem.students[own]
+        out["student"] = {"id": s.id, "name": s.name, "group": S.problem.groups[s.group_id].name if s.group_id in S.problem.groups else ""}
+    return Response(json.dumps(out, ensure_ascii=False, indent=2), media_type="application/json; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="my_data.json"'})
+
+
+@app.post("/api/me/delete-request")
+async def delete_request(u: dict = Depends(user)):
+    row = _account(u)
+    if not row:
+        raise HTTPException(409, "บัญชีเริ่มต้นของระบบลบจากที่นี่ไม่ได้ ติดต่อผู้ดูแลระบบ")
+    if row["role"] == "admin":
+        raise HTTPException(409, "บัญชีผู้ดูแลให้ผู้ดูแลคนอื่นลบจากหน้าผู้ใช้")
+    store.user_update(row["id"], {"delete_requested": time.time()})
+    users.invalidate()
+    return {"ok": True, "message": "ส่งคำขอลบบัญชีแล้ว ผู้ดูแลระบบจะดำเนินการ"}
+
+
 @app.post("/api/signup")
 async def signup(request: Request):
     if not adm.get("signup_open"):
@@ -2620,12 +2665,15 @@ async def signup(request: Request):
     if adm.get("maintenance"):
         raise HTTPException(503, adm.get("maintenance_message") or "ระบบปิดปรับปรุงชั่วคราว")
     body = await _json(request)
+    if body.get("consent") is not True:
+        raise HTTPException(422, "กรุณาอ่านประกาศความเป็นส่วนตัว และกดยินยอมก่อนสมัคร")
     ip = request.client.host if request.client else "-"
     try:
         row = users.signup(body.get("username"), body.get("display_name"), body.get("ref_id"), body.get("role"), body.get("affiliation"),
                            str(body.get("password", "")), USERS.keys(), ip, adm.get("signup_max_pending"))
     except users.UserError as e:
         raise HTTPException(422, str(e))
+    store.user_update(row["id"], {"consent_at": time.time(), "consent_version": privacy.NOTICE_VERSION})
     return {"ok": True, "username": row["username"], "message": "ส่งคำขอสมัครแล้ว กรุณารอผู้ดูแลระบบอนุมัติ จึงจะเข้าระบบได้"}
 
 

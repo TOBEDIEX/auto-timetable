@@ -35,6 +35,7 @@
     <div id="lerr" class="msg" hidden></div>
     <button class="btn primary block">เข้าสู่ระบบ</button>
     <p class="forgot muted">ลืมรหัสผ่าน? ติดต่อผู้ดูแลระบบ แจ้งชื่อ-นามสกุลและรหัสประจำตัว (รหัสนักศึกษา / เลขประจำตัวครู) ผู้ดูแลจะตั้งรหัสใหม่ให้</p>
+    <p class="signuplink"><button class="link" type="button" data-privacy>ประกาศความเป็นส่วนตัว</button></p>
     <p class="signuplink" id="signuplink" hidden>ยังไม่มีบัญชี? <button class="link" type="button" id="signupbtn">สมัครสมาชิก</button></p>
     <dl class="accounts" id="accounts" hidden></dl>
   </form>
@@ -53,11 +54,16 @@
       <div class="sdrow"><label for="sg_name"><b>ชื่อผู้ใช้</b><br><small>3–32 ตัว ตัวอักษร ตัวเลข จุด ขีดกลาง ไม่มีช่องว่าง</small></label><input id="sg_name" type="text" maxlength="32" autocomplete="username"></div>
       <div class="sdrow"><label for="sg_pw"><b>รหัสผ่าน</b><br><small>อย่างน้อย 8 ตัวอักษร</small></label><input id="sg_pw" type="password" autocomplete="new-password"></div>
       <div class="sdrow"><label for="sg_pw2"><b>พิมพ์รหัสผ่านอีกครั้ง</b></label><input id="sg_pw2" type="password" autocomplete="new-password"></div>
+      <label class="consent"><input type="checkbox" id="sg_consent"> <span>ฉันได้อ่าน<button class="link" type="button" data-privacy>ประกาศความเป็นส่วนตัว</button>แล้ว และยินยอมให้เก็บและใช้ข้อมูลตามประกาศ</span></label>
     </div>
     <p class="msg w" id="sg_err" hidden></p>
     <p class="msg" id="sg_done" hidden></p>
     <div class="row" style="margin-top:14px"><button class="btn primary" type="button" id="sg_save">ส่งคำขอสมัคร</button><button class="btn" type="button" id="sg_cancel">ปิด</button></div>
   </form>
+</dialog>
+
+<dialog id="privdlg" aria-labelledby="priv_title">
+  <form method="dialog" class="fdbox2"><h3 id="priv_title">ประกาศความเป็นส่วนตัว</h3><div id="priv_body"></div><div class="row" style="margin-top:14px"><button class="btn primary">ปิด</button></div></form>
 </dialog>
 
 <!-- ชุดไอคอน -->
@@ -767,7 +773,7 @@
         <p style="margin:0 0 6px"><b>ระบบจัดตารางสอนอัตโนมัติ</b> รับไฟล์ข้อมูลของวิทยาลัย แล้วจัดตารางกลุ่มเรียน ครู และห้อง ให้ไม่ชนกันตามเงื่อนไขที่กำหนด พร้อมรายงานและส่งออกไฟล์</p>
         <div class="toc">
           <a href="#manual-1">1. เริ่มใช้งาน</a><a href="#manual-2">2. หน้าแรกและแดชบอร์ด</a><a href="#manual-3">3. นำเข้าข้อมูล</a><a href="#manual-4">4. ไฟล์ข้อมูลที่รองรับ</a><a href="#manual-5">5. จัดการข้อมูล</a><a href="#manual-6">6. เงื่อนไขและผู้ช่วย AI</a>
-          <a href="#manual-7">7. จัดตารางและวิชาสามัญ</a><a href="#manual-8">8. ดูตารางสอน</a><a href="#manual-9">9. สรุปผลและส่งออก</a><a href="#manual-10">10. ปัญหาที่พบบ่อย</a><a href="#manual-11">11. ระบบทำงานอย่างไร (ภาคผนวก)</a><a href="#manual-12">12. เทคนิค AI ที่ใช้ (ภาคผนวก)</a>
+          <a href="#manual-7">7. จัดตารางและวิชาสามัญ</a><a href="#manual-8">8. ดูตารางสอน</a><a href="#manual-9">9. สรุปผลและส่งออก</a><a href="#manual-10">10. ปัญหาที่พบบ่อย</a><a href="#manual-privacy">ข้อมูลส่วนบุคคล</a><a href="#manual-11">11. ระบบทำงานอย่างไร (ภาคผนวก)</a><a href="#manual-12">12. เทคนิค AI ที่ใช้ (ภาคผนวก)</a>
         </div>
       </div></div>
 
@@ -782,7 +788,7 @@
         <table class="kv"><tr><th>บัญชีเริ่มต้น</th><th>สิทธิ์</th></tr>
           <tr><td class="mono">admin</td><td>ผู้ดูแล: นำเข้า จัดตาราง ตั้งค่า</td></tr>
           <tr><td class="mono">teacher</td><td>ดูตาราง ค้นหา ส่งออก</td></tr>
-          <tr><td class="mono">student</td><td>ดูตาราง ค้นหาด้วยรหัสนักเรียน</td></tr></table>
+          <tr><td class="mono">student</td><td>ดูตารางของตนเอง (ผูกกับรหัสนักศึกษาในบัญชี) และตารางรายกลุ่ม</td></tr></table>
       </div></div>
 
       <div class="card" id="manual-2"><div class="cardhead">2. หน้าแรกและแดชบอร์ด</div><div class="cardbody">
@@ -807,7 +813,14 @@
       </div></div>
 
       <div class="card" id="manual-4"><div class="cardhead">4. ไฟล์ข้อมูลที่รองรับ</div><div class="cardbody">
-        <h3 class="sub">แบบที่ 0: 7 ไฟล์ CSV ตามรูปแบบมาตรฐาน (ชุดข้อมูลมาตรฐาน)</h3>
+        <h3 class="sub">Excel แบบตอนเรียน (ไฟล์เดียว หลายชีต)</h3>
+        <p>ชีต <span class="mono">timeslots, teachers, teacher_unavailability, rooms, sections, students, extra_enrollments</span> (และ <span class="mono">subjects, groups</span>) แต่ละแถวของ sections คือหนึ่งตอนเรียน กลุ่มที่เรียนรวมคั่นด้วย ; ตรวจตามกติกา H1–H12 และ S1–S3 ที่หน้าสรุปผล</p>
+        <ul>
+          <li>ดาวน์โหลด <a href="/api/template/sections">แม่แบบ Excel แบบตอนเรียน</a> หรือกดตัวอย่างขนาด เล็ก กลาง ใหญ่ ที่หน้าอัปโหลด</li>
+          <li>ผลลัพธ์คือ <span class="mono">timetable_result.csv</span> คอลัมน์ section_id, meeting_no, day, start_period, length, room_id</li>
+          <li>เลขคาบในไฟล์ไม่นับพักเที่ยง บนจอนับพักเป็นหนึ่งคาบ หัวคอลัมน์ช่วงบ่ายจึงเขียน “ไฟล์: คาบ …” กำกับไว้</li>
+        </ul>
+        <h3 class="sub" style="margin-top:14px">แบบที่ 0: 7 ไฟล์ CSV ตามรูปแบบมาตรฐาน (ชุดข้อมูลมาตรฐาน)</h3>
         <p>ลากไฟล์ทั้ง 7 มาพร้อมกัน: <span class="mono">teacher.csv, room.csv, student_group.csv, subject.csv, teach.csv, timeslot.csv, register.csv</span> ระบบรู้จากหัวคอลัมน์ ไม่ขึ้นกับชื่อไฟล์ ถ้าอ่านได้จะมีปุ่ม <b>output.csv (รูปแบบมาตรฐาน)</b> ที่หน้าจัดตารางเรียน</p>
         <ul>
           <li>จำนวนคาบของวิชา = theory + practice · ครูถูกเลือกจาก teach.csv เท่านั้น · คาบ 5 ของทุกวันเป็นคาบพัก · กลุ่มเรียนไม่เกิน 10 คาบ/วัน · ห้อง/ครูไม่ซ้อนกัน</li>
@@ -924,6 +937,15 @@
         </table>
       </div></div>
 
+      <div class="card" id="manual-privacy"><div class="cardhead">ข้อมูลส่วนบุคคล</div><div class="cardbody">
+        <ul>
+          <li>สมัครสมาชิกต้องกดยินยอมตามประกาศความเป็นส่วนตัว (อ่านได้จากหน้าเข้าสู่ระบบ)</li>
+          <li>บัญชีนักศึกษาเปิดตารางรายบุคคลได้เฉพาะรหัสที่ตรงกับในบัญชี ผู้ดูแลต้องตรวจรหัสก่อนอนุมัติ บัญชีครูค้นด้วยรหัสได้ทีละคน</li>
+          <li>เจ้าของบัญชีดาวน์โหลดข้อมูลของตนหรือขอลบบัญชีได้จากปุ่มรูปกุญแจ คำขอลบจะขึ้นที่หน้าผู้ใช้ของผู้ดูแล</li>
+          <li>ก่อนส่งข้อความไปยังผู้ช่วย AI ภายนอก ระบบแทนชื่อครูด้วยรหัส ชื่อที่พิมพ์ย่อหรือสะกดต่างจากในข้อมูลอาจไม่ถูกแทน</li>
+        </ul>
+      </div></div>
+
       <div class="card" id="manual-appx"><div class="cardbody"><p style="margin:0"><b>ภาคผนวก (สำหรับผู้ดูแลระบบและกรรมการ)</b> อธิบายว่าระบบทำงานอย่างไรและใช้เทคนิคอะไร ผู้ใช้ทั่วไปไม่จำเป็นต้องอ่าน</p></div></div>
 
       <div class="card" id="manual-11"><div class="cardhead">11. ระบบทำงานอย่างไร</div><div class="cardbody">
@@ -1002,6 +1024,8 @@
       <div class="sdrow"><label for="pw_new2"><b>พิมพ์รหัสใหม่อีกครั้ง</b></label><input id="pw_new2" type="password" autocomplete="new-password"></div>
       <p class="msg w" id="pw_err" hidden></p>
       <div class="row" style="margin-top:14px"><button class="btn primary" type="button" id="pw_save">เปลี่ยนรหัสผ่าน</button><button class="btn" type="button" id="pw_cancel">ยกเลิก</button></div>
+      <div class="mydata"><b>ข้อมูลส่วนบุคคลของฉัน</b>
+        <div class="row"><a class="btn sm out" href="/api/me/data" download="my_data.json">ดาวน์โหลดข้อมูลของฉัน</a><button class="btn sm out" type="button" id="pw_delreq">ขอลบบัญชี</button><button class="link" type="button" data-privacy>ประกาศความเป็นส่วนตัว</button></div></div>
     </form>
   </dialog>
   </div>

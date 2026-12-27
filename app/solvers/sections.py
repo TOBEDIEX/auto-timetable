@@ -12,6 +12,7 @@ from collections import defaultdict
 
 from ortools.sat.python import cp_model
 
+from .stall import Stall
 from ..model import Placement, Problem, counts_as_practice
 from .common import SolveResult, add_practice_cap, build_options
 
@@ -45,12 +46,15 @@ def _items(prob: Problem):
 class _Watch(cp_model.CpSolverSolutionCallback):
     """For the live board and the cancel button: the times the solver really holds now."""
 
-    def __init__(self, items, x, stage, show, cancel):
+    def __init__(self, items, x, stage, show, cancel, stall=None):
         super().__init__()
+        self.stall = stall
         self.items, self.x, self.stage, self.show, self.cancel, self.shown = items, x, stage, show, cancel, 0.0
         self.gap = 0.4 if len(x) < 20000 else 1.2
 
     def on_solution_callback(self):
+        if self.stall is not None:
+            self.stall.better()
         if self.show is not None and time.time() - self.shown >= self.gap:
             self.shown = time.time()
             self.show(self.stage, _board(self.items, {i: (d, s) for (i, d, s, _r), v in self.x.items() if self.value(v)}))
@@ -207,7 +211,8 @@ def _timing(prob, items, keep, seconds, seed, workers, rooms_inside: bool, show=
     m.add(sum(placed) >= best)
     m.minimize(sum(costs))
     polish = _solver(seconds - (time.time() - t0), seed, workers)
-    st2 = cp_model.UNKNOWN if cancel is not None and cancel.is_set() else polish.solve(m, _Watch(items, x, "polish", show, cancel))
+    with Stall(polish, enabled=workers > 1) as stall:
+        st2 = cp_model.UNKNOWN if cancel is not None and cancel.is_set() else polish.solve(m, _Watch(items, x, "polish", show, cancel, stall))
     if st2 in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         found, status, sv = {k: polish.value(v) for k, v in x.items()}, st2, polish
     return {i: (d, s, r) for (i, d, s, r), on in found.items() if on}, sv.status_name(status)
@@ -238,7 +243,12 @@ def _rooms(prob, items, timed, seed, workers):
             m.add_at_most_one(lits)
     m.minimize(sum(costs))
     sv = _solver(20.0, seed, workers)
-    if sv.solve(m) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+    with Stall(sv, quiet=3.0, share=0.0, cap=5.0, enabled=workers > 1) as stall:   # which of two fitting rooms matters little: do not wait for the last one
+        class _Mark(cp_model.CpSolverSolutionCallback):
+            def on_solution_callback(self):
+                stall.better()
+        status = sv.solve(m, _Mark())
+    if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return None
     return {i: rid for (i, rid), v in y.items() if sv.value(v)}
 

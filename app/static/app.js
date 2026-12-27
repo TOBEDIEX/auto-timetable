@@ -16,7 +16,7 @@ function fixExportLinks() {   // a link is not an api() call, so it carries the 
   const id = collegeId();
   $$('#exportmenu a[href^="/api/export"]').forEach((a) => { const u = new URL(a.getAttribute("href"), location.origin); u.searchParams.delete("college"); if (id) u.searchParams.set("college", id); a.setAttribute("href", u.pathname + u.search); });
 }
-const UNBOUND_OK = /^\/api\/(login|logout|loginhint|me|colleges|rules|template|guide|admin|signup)/;   // calls that are not about one college's data
+const UNBOUND_OK = /^\/api\/(privacy|me\/data|me\/delete-request|login|logout|loginhint|me|colleges|rules|template|guide|admin|signup)/;   // calls that are not about one college's data
 function forgetCollege() { setCollege(""); try { document.cookie = "tt_college=; Path=/; Max-Age=0"; } catch { /* ignore */ } }
 async function api(path, opts = {}) {
   const o = { credentials: "same-origin", ...opts };
@@ -149,6 +149,16 @@ $("#signupbtn").addEventListener("click", () => {
   $("#sg_err").hidden = true; $("#sg_done").hidden = true; $("#sg_fields").hidden = false; $("#sg_save").hidden = false; $("#sg_cancel").textContent = "ปิด";
   $("#sgdlg").showModal(); $("#sg_disp").focus();
 });
+async function openPrivacy(e) {
+  e.preventDefault();
+  try { const r = await api("/api/privacy"); $("#priv_body").innerHTML = r.sections.map((x) => `<h4>${esc(x.title)}</h4><p>${esc(x.text)}</p>`).join(""); } catch (er) { $("#priv_body").textContent = er.message; }
+  $("#privdlg").showModal();
+}
+$$("[data-privacy]").forEach((b) => b.addEventListener("click", openPrivacy));
+$("#pw_delreq").addEventListener("click", async () => {
+  if (!confirm("ส่งคำขอให้ผู้ดูแลลบบัญชีนี้ใช่ไหม?")) return;
+  try { const r = await api("/api/me/delete-request", { method: "POST" }); toast(r.message, 6000); $("#pwdlg").close(); } catch (e) { toast(e.message, 6000); }
+});
 $("#sg_cancel").addEventListener("click", () => $("#sgdlg").close());
 $("#sg_save").addEventListener("click", async () => {
   const fail = (t) => { $("#sg_err").textContent = t; $("#sg_err").hidden = false; };
@@ -156,7 +166,7 @@ $("#sg_save").addEventListener("click", async () => {
   if ($("#sg_pw").value !== $("#sg_pw2").value) return fail("รหัสผ่านที่พิมพ์สองครั้งไม่ตรงกัน");
   $("#sg_save").disabled = true;
   try {
-    const r = await api("/api/signup", { json: { role: $("#sg_role").value, display_name: $("#sg_disp").value, ref_id: $("#sg_ref").value, affiliation: $("#sg_aff").value, username: $("#sg_name").value, password: $("#sg_pw").value } });
+    const r = await api("/api/signup", { json: { role: $("#sg_role").value, display_name: $("#sg_disp").value, ref_id: $("#sg_ref").value, affiliation: $("#sg_aff").value, username: $("#sg_name").value, password: $("#sg_pw").value, consent: $("#sg_consent").checked } });
     $("#sg_fields").hidden = true; $("#sg_save").hidden = true; $("#sg_done").textContent = r.message + " (ชื่อผู้ใช้ของคุณคือ " + r.username + ")"; $("#sg_done").hidden = false; $("#sg_cancel").textContent = "ตกลง";
   } catch (e) { fail(e.message); } finally { $("#sg_save").disabled = false; }
 });
@@ -806,7 +816,7 @@ function renderGrid(g, target, vw, editable = false) {
   let h = `<table class="tt" style="min-width:${150 + used * 100 + brk.size * 44}px"><colgroup><col style="width:96px"><col style="width:46px">${g.periods.slice(0, N).map((_, i) => `<col${brk.has(i) ? ' style="width:44px"' : ""}>`).join("")}</colgroup>`;
   h += `<tr><th class="day">วัน</th><th class="pre">ก่อน<br>คาบแรก</th>${g.periods.slice(0, N).map((_, i) => {
     const [a, b] = g.times[i].split("-");
-    return brk.has(i) ? `<th class="brkh"><span class="pn">พัก</span><span class="pt">${a}</span></th>` : `<th><span class="pn">${i + 1}</span><span class="pt">${a}–${b}</span></th>`;
+    return brk.has(i) ? `<th class="brkh"><span class="pn">พัก</span><span class="pt">${a}</span></th>` : `<th><span class="pn">${i + 1}</span><span class="pt">${a}–${b}</span>${g.file_no && g.file_no[i] && g.file_no[i] !== i + 1 ? `<small class="fileno">ไฟล์: คาบ ${g.file_no[i]}</small>` : ""}</th>`;
   }).join("")}</tr>`;
   g.days.forEach((dn, d) => {
     h += `<tr><td class="dn">${esc(dn)}</td><td></td>`;
@@ -2165,7 +2175,7 @@ function usrRender() {
     ? `<table class="usrtab"><thead><tr><th>ผู้ใช้</th><th>บทบาท</th><th>วิทยาลัยที่เปิดได้</th><th>สถานะ</th><th>เข้าล่าสุด</th><th></th></tr></thead><tbody>${rows.map((u) => {
         const self = u.id === d.me, [stx, stc] = usrStatusLabel(u);
         return `<tr class="${u.active ? "" : "off"}" data-id="${u.id}"><td><b>${esc(u.username)}</b>${u.display_name ? `<small>${esc(u.display_name)}${u.ref_id ? " · " + esc(u.ref_id) : ""}</small>` : ""}${u.affiliation ? `<small>${esc(u.affiliation)}</small>` : ""}${self ? '<small>(บัญชีของคุณ)</small>' : ""}</td>
-          <td>${esc(u.role_th)}</td><td>${cols(u)}</td><td><span class="pill ${stc}">${stx}</span>${u.must_change ? '<small>ต้องตั้งรหัสใหม่ตอนเข้าครั้งหน้า</small>' : ""}</td>
+          <td>${esc(u.role_th)}</td><td>${cols(u)}</td><td><span class="pill ${stc}">${stx}</span>${u.must_change ? '<small>ต้องตั้งรหัสใหม่ตอนเข้าครั้งหน้า</small>' : ""}${u.delete_requested ? '<small><b>ขอให้ลบบัญชี</b></small>' : ""}</td>
           <td>${u.last_login ? admFmtTime(u.last_login) : "<span class='muted'>ยังไม่เคย</span>"}</td>
           <td><div class="acts"><button class="btn" type="button" data-e="${u.id}">แก้ไข</button><button class="btn" type="button" data-r="${u.id}">รีเซ็ตรหัส</button>
           ${u.status === "rejected" ? "" : `<button class="btn" type="button" data-t="${u.id}" ${self ? "disabled" : ""}>${u.active ? "ปิดบัญชี" : "เปิดบัญชี"}</button>`}<button class="btn" type="button" data-d="${u.id}" ${self ? "disabled" : ""}>ลบ</button></div></td></tr>`;

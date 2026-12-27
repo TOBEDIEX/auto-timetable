@@ -108,6 +108,7 @@ def call_llm_chat(system: str, messages: list[dict], max_tokens: int = 900) -> s
 
 # ------------------------------------------------------------------ instructions -> actions
 from . import conditions, rules_th  # noqa: E402
+from .privacy import Mask  # noqa: E402
 from .conditions import describe_slots, find_teacher as _find_teacher  # noqa: E402,F401  (re-exported)
 
 CHAT_ACTIONS = conditions.KINDS  # soft-rule weights are no longer offered to users
@@ -182,8 +183,9 @@ def propose(prob: Problem, text: str, use_llm: bool = True) -> dict:
     mode = "rule"
     if use_llm and llm_available():
         names = ", ".join(f"{t.id}={t.name}" for t in list(prob.teachers.values())[:200])
+        mask = Mask(prob)   # names stay here: the outside model sees codes
         try:
-            reply = call_llm(LLM_SYSTEM, f"{_schedule_hint(prob)}\nTeachers: {names}\n\nRequest:\n{text}", 600)
+            reply = mask.show(call_llm(LLM_SYSTEM, mask.hide(f"{_schedule_hint(prob)}\nTeachers: {names}\n\nRequest:\n{text}"), 600))
             a, b = reply.find("["), reply.rfind("]")
             raw = json.loads(reply[a:b + 1]) if a >= 0 <= b else []
             mode = "llm"
@@ -252,15 +254,17 @@ def summary_lines(report: dict) -> tuple[list[str], list]:
     return lines, un
 
 
-def explain(report: dict, use_llm: bool = True) -> dict:
+def explain(report: dict, use_llm: bool = True, prob: Optional[Problem] = None) -> dict:
     lines, un = summary_lines(report)
     text = "\n".join(lines)
     mode = "rule"
     if use_llm and llm_available():
         try:
             facts = json.dumps({"summary": lines, "unplaced_reasons": [u["reasons"] for u in un[:10]]}, ensure_ascii=False)
+            mask = Mask(prob)
             text = call_llm("คุณคือผู้ช่วยอธิบายผลการจัดตารางสอนให้ผู้ดูแลระบบฟังเป็นภาษาไทย กระชับ 5-8 บรรทัด ใช้เฉพาะข้อเท็จจริงที่ให้มา ห้ามแต่งตัวเลขเพิ่ม",
-                            facts, 500)
+                            mask.hide(facts), 500)
+            text = mask.show(text)
             mode = "llm"
         except Exception as e:
             mode = f"rule (LLM ใช้ไม่ได้: {type(e).__name__})"
@@ -669,8 +673,10 @@ def chat(prob: Problem, messages, facts: Optional[list[str]] = None) -> dict:
     if _trailing_asks(hist) >= MAX_ASKS:
         system += "\n\nYou have already asked several questions. Do NOT ask again: either propose with your assumptions stated in text, or answer that you cannot."
     msgs = [{"role": m["role"], "content": m["content"]} for m in hist]
+    mask = Mask(prob)   # names stay here: the outside model sees codes
+    system, msgs = mask.chat(system, msgs)
     try:
-        reply = call_llm_chat(system, msgs, 700)
+        reply = mask.show(call_llm_chat(system, msgs, 700))
         obj = _parse_json_object(reply)
         if obj is None:  # plain text instead of JSON: show it, do not act on it
             return {"mode": "llm", "type": "answer", "text": reply[:1500], "actions": [], "rejected": []}
@@ -682,7 +688,7 @@ def chat(prob: Problem, messages, facts: Optional[list[str]] = None) -> dict:
             if rejected:  # one self-correction round: tell the model what the checker rejected
                 fix = "The checker rejected: " + "; ".join(x["error"] for x in rejected) + \
                       ". Reply again with the JSON object: fix it, or ask the user if you need more information."
-                reply2 = call_llm_chat(system, msgs + [{"role": "assistant", "content": reply}, {"role": "user", "content": fix}], 700)
+                reply2 = mask.show(call_llm_chat(system, msgs + [{"role": "assistant", "content": mask.hide(reply)}, {"role": "user", "content": mask.hide(fix)}], 700))
                 obj2 = _parse_json_object(reply2)
                 if obj2 is not None:
                     obj = obj2

@@ -25,6 +25,7 @@ from typing import Optional
 
 from ortools.sat.python import cp_model
 
+from .stall import Stall
 from ..model import Placement, Problem, counts_as_practice
 from .common import BIG, DEFAULT_WEIGHTS, RUN_LIMIT, SolveResult, add_practice_cap, build_options, late_from, lunch_bounds, lunch_pairs
 
@@ -96,8 +97,9 @@ def _decoder(units, opts, x):
 
 
 class _Progress(cp_model.CpSolverSolutionCallback):
-    def __init__(self, t0, cancel, sink, tag, total=0, decode=None):
+    def __init__(self, t0, cancel, sink, tag, total=0, decode=None, stall=None):
         super().__init__()
+        self.stall = stall
         self.t0, self.cancel, self.sink, self.tag, self.total, self.decode = t0, cancel, sink, tag, total, decode
         self.fn = getattr(_tl, "fn", None)     # created in the worker thread; the callback itself runs in solver threads
         self.last, self.better, self.shown = 0.0, 0, 0.0
@@ -105,6 +107,8 @@ class _Progress(cp_model.CpSolverSolutionCallback):
         self.gap = 0.4 if n < 20000 else 1.2 if n < 120000 else None   # reading every value takes time on a big model: less often
 
     def on_solution_callback(self):
+        if self.stall is not None:
+            self.stall.better()
         self.sink.append((round(time.time() - self.t0, 2), self.tag, self.objective_value))
         self.better += 1
         now = time.time()
@@ -552,7 +556,8 @@ def _run(M, time_s, seed, workers, cancel, t0, progress, tag, decode=None):
                 done.wait(0.2)
         threading.Thread(target=_watch, daemon=True).start()
     try:
-        status = solver.solve(M.m, _Progress(t0, cancel, progress, tag, getattr(M, "total_len", 0), decode))
+        with Stall(solver, enabled=tag == "B" and workers > 1) as stall:   # tidying up only; placing classes keeps its whole budget
+            status = solver.solve(M.m, _Progress(t0, cancel, progress, tag, getattr(M, "total_len", 0), decode, stall))
     finally:
         done.set()
     return solver, status

@@ -54,6 +54,8 @@ def grid(prob: Problem, placements: list[Placement], view: str, ent_id: str, onl
         "break_after": cfg.break_after, "breaks": sorted(cfg.break_set()),
         "times": [f"{cfg.time_of(p)}-{cfg.time_of(p + 1)}" for p in range(cfg.periods)],
         "cells": cells, "unavailable": unavailable,
+        # the sections workbook numbers teaching periods only (lunch has no number); the screen counts lunch as a period
+        "file_no": [None if cfg.is_break(p) else p + 1 - sum(cfg.is_break(q) for q in range(p)) for p in range(cfg.periods)] if prob.source_format == "sections" else None,
     }
 
 

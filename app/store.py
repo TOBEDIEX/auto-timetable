@@ -133,7 +133,8 @@ def init(path) -> None:
         _DB.executescript(SCHEMA)
         have = {r["name"] for r in _DB.execute("PRAGMA table_info(users)")}
         for col, ddl in (("status", "TEXT NOT NULL DEFAULT 'active'"), ("ref_id", "TEXT NOT NULL DEFAULT ''"), ("must_change", "INTEGER NOT NULL DEFAULT 0"),
-                         ("requested", "REAL"), ("requested_ip", "TEXT NOT NULL DEFAULT ''"), ("affiliation", "TEXT NOT NULL DEFAULT ''")):
+                         ("requested", "REAL"), ("requested_ip", "TEXT NOT NULL DEFAULT ''"), ("affiliation", "TEXT NOT NULL DEFAULT ''"),
+                         ("consent_at", "REAL"), ("consent_version", "TEXT NOT NULL DEFAULT ''"), ("delete_requested", "REAL")):
             if col not in have:   # a database made before sign-up existed keeps every account as it was (all active)
                 _DB.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
 
@@ -438,7 +439,8 @@ def _set_user_colleges(db, uid: int, ids: list) -> None:
 
 
 def user_update(uid: int, fields: dict, colleges: Optional[list] = None) -> None:
-    allowed = {"display_name", "role", "pw_hash", "active", "scope", "status", "ref_id", "must_change", "username", "affiliation"}
+    allowed = {"display_name", "role", "pw_hash", "active", "scope", "status", "ref_id", "must_change", "username", "affiliation",
+               "consent_at", "consent_version", "delete_requested"}
     sets = {k: (int(v) if k in ("active", "must_change") else v) for k, v in fields.items() if k in allowed}
     if "username" in sets:
         sets["uname"] = str(sets["username"]).lower()

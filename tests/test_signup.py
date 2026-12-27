@@ -67,7 +67,7 @@ def _college(a, name):
 
 
 def _form(cid, **kw):
-    return {"username": _name(), "display_name": "สมศรี ใจดี", "ref_id": "6401234", "role": "student", "affiliation": _NAMES.get(cid, "วิทยาลัยเทคนิคร้อยเอ็ด"), "password": "longenough1", **kw}
+    return {"username": _name(), "display_name": "สมศรี ใจดี", "ref_id": "6401234", "role": "student", "affiliation": _NAMES.get(cid, "วิทยาลัยเทคนิคร้อยเอ็ด"), "password": "longenough1", "consent": True, **kw}
 
 
 def _pending(a, **kw):
