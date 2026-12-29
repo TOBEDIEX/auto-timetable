@@ -52,3 +52,6 @@ body[data-page="timetable"] .lcfabt,body[data-page="schedule"] .lcfabt{display:n
   #grid .tt td.dn{position:sticky;left:0;z-index:2;box-shadow:1px 0 0 var(--line)}
   #grid .tt th.day{left:0;z-index:4;box-shadow:1px 0 0 var(--line)}
 }
+.lclist .lcgo{border:0;background:none;padding:4px 0;font:inherit;text-align:left;color:var(--brand-ink);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+/* beside the timetable the open chat makes room instead of covering it */
+@media (min-width:1100px){body.lcopen[data-page="schedule"] main{padding-right:466px}}

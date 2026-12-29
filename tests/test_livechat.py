@@ -485,3 +485,31 @@ def test_the_page_states_the_rows_the_file_really_has(sec):
     c, h = sec
     text = c.get("/api/export/sections", headers=h).content.decode("utf-8-sig")
     assert c.get("/api/report", headers=h).json()["metrics"]["output_rows"] == len(text.strip().splitlines()) - 1
+
+
+def test_answers_can_be_opened_on_the_timetable(sec):
+    c, h = sec
+    r = say(c, h, "ห้องไหนว่างวันพุธบ่าย")
+    assert len(r["spots"]) == len(r["list"]) and r["mark"] == {"day": 2, "periods": [5, 6]}
+    g = c.get("/api/timetable", params={"view": "room", "id": r["spots"][0]["id"]}, headers=h).json()
+    taken = {p for s, x in enumerate(g["cells"][2]) if x for p in range(s, s + x["length"])}
+    assert set(r["mark"]["periods"]) - taken
+    t = rows(c, h, "teachers")[0]
+    assert say(c, h, f"ตารางของ {t[1]}")["go"] == {"view": "teacher", "id": t[0]}
+
+
+def test_a_needless_question_of_the_model_is_answered_by_the_rules(sec, monkeypatch):
+    c, h = sec
+    _model(monkeypatch, {"type": "ask", "text": "ขอรหัสครูด้วย"})
+    assert say(c, h, "เพิ่มครูใหม่ชื่อ กนกวรรณ สายทอง")["type"] == "propose"
+    names = [x[1].replace("ครู", "").split()[0] for x in rows(c, h, "teachers")]
+    twin = next(n for n in names if names.count(n) > 1)
+    assert say(c, h, f"{twin}ไม่ว่างวันพุธ")["choices"]
+    assert say(c, h, "ช่วยอะไรหน่อยสิ")["text"] == "ขอรหัสครูด้วย"
+
+
+def test_search_without_the_dash(sec):
+    c, h = sec
+    code = next(x[0] for x in rows(c, h, "subjects") if "-" in x[0])
+    a, b = (c.get("/api/search", params={"q": q}, headers=h).json() for q in (code, code.replace("-", "")))
+    assert a and a == b

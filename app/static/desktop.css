@@ -491,3 +491,9 @@ dialog#ocdlg::backdrop{background:rgba(0,0,0,.45)}
 .octable th,.octable td{border-bottom:1px solid var(--line);padding:3px 8px;text-align:left;white-space:nowrap}
 .octable th{position:sticky;top:0;background:var(--paper)}
 .ocscroll{max-height:46dvh;overflow:auto;border:1px solid var(--line);border-radius:8px}
+
+/* the line beside the menu follows the folded menu, and goes away with it in full screen */
+@media (min-width: 901px) {
+  body.sidefold .shell { background: linear-gradient(to right, var(--sidebar) 75px, var(--line) 75px 76px, transparent 76px); }
+}
+@media screen { body.ttfull .shell { background: none; } }

@@ -1175,3 +1175,28 @@ body:has(#sec-grid:not([hidden])) #sum{display:none}
 #privdlg h4 { margin: 12px 0 4px; }
 #privdlg { max-width: min(560px, 94vw); }
 .fileno { display: block; font-size: .7em; opacity: .65; font-weight: 400; }
+
+/* the menu folded to its icons (wide screens; on a phone it is a drawer already) */
+#sidefold{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;margin-top:auto;border:0;border-radius:var(--r-md);background:none;color:var(--ink2);font:500 15px var(--body);cursor:pointer}
+#sidefold:hover{background:var(--brand-soft);color:var(--ink)}
+#sidefold .mi{width:20px;height:20px;flex:none}
+@media (max-width:900px){#sidefold{display:none}}
+@media (min-width:901px){
+  body.sidefold #side{flex-basis:76px;width:76px;padding-left:10px;padding-right:10px}
+  body.sidefold #side .sidecur,body.sidefold .sideempty,body.sidefold #menu .mhead,body.sidefold #side .ml{display:none}
+  body.sidefold #menu a,body.sidefold #menu a.sub,body.sidefold #sidefold{justify-content:center;padding:0;position:relative}
+  body.sidefold #menu a .mi{width:22px;height:22px}
+  body.sidefold #menu .tabcount{position:absolute;top:2px;right:2px;margin:0;transform:scale(.8)}
+  body.sidefold #sidefold .mi{transform:scaleX(-1)}
+  body.sidefold .toast{left:96px}
+}
+/* the timetable alone, for showing it to a room */
+@media screen{
+  body.ttfull .bar,body.ttfull #side,body.ttfull .sidebackdrop,body.ttfull #warnbar,body.ttfull #sum,body.ttfull #notice,body.ttfull #shortbar,body.ttfull #ready,body.ttfull .cdash{display:none!important}
+  body.ttfull main{max-width:none;padding-top:8px;padding-bottom:12px}
+  body.ttfull .toolbar{top:0}
+  body.ttfull #grid{max-height:calc(100dvh - 150px)}
+}
+.tt td.lcfree{background:var(--ok-soft);box-shadow:inset 0 0 0 2px var(--ok);color:var(--ok);font-weight:600;text-align:center;vertical-align:middle}
+.ttend{display:flex;gap:10px;align-items:center;margin-left:auto}
+.ready{flex-wrap:wrap}

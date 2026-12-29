@@ -199,10 +199,22 @@ function mountDashboards(id) {
   paintCollegeDash(sec, sec.querySelector(".cdhost-body"));
 }
 function route() {
-  const h = location.hash.slice(1);
-  const id = h.startsWith("manual") ? "manual" : (PAGES[h] ? h : "overview");   // "#manual-3" = a section of the manual
+  if (!me) return;   // nobody is logged in yet: boot() routes when it knows who it is
+  const h = location.hash.slice(1); if (VIEW_STEP[h]) hashView = h;
+  const step = h !== "upload" && VIEW_STEP[h] || 0;   // "#report", "#conditions" ...: the sections of the timetable page have an address of their own
+  if (step && step < 5 && !(me && me.role === "admin")) { location.hash = "#timetable"; return; }
+  const id = h.startsWith("manual") ? "manual" : step ? "schedule" : (PAGES[h] ? h : "overview");   // "#manual-3" = a section of the manual
+  if (step && collegeId()) {
+    if (h === "conditions" || h === "generate") wantSview = h === "generate" ? "gen" : "cond";
+    if (document.body.dataset.page === "schedule" && !schedBusy) {   // back / forward inside the page: nothing to read again
+      if (h !== currentView() && !stepLocked(step)) { applyStep(step); if (h === "find" || h === "report") goTab(h); }
+      paintMenu(); return;
+    }
+    pendingStep = step; pendingTab = h === "find" || h === "report" ? h : "";
+  }
   if (id === "schedule" && !collegeId()) { location.hash = "#colleges"; return; }   // nothing to show until a college is opened
   if ((id === "admin" || id === "overview" || id === "manage") && !(me && me.role === "admin")) { location.hash = "#home"; return; }   // the upload and admin pages belong to the administrator
+  if (id !== "schedule") ttFull(false);
   Object.keys(PAGES).forEach((p) => { $("#" + p).hidden = p !== id; });
   $$("#nav a").forEach((a) => (a.dataset.t === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   document.body.dataset.page = id; $("#pagetitle").textContent = PAGES[id]; $("#nav").classList.remove("open"); $("#burger").setAttribute("aria-expanded", "false");
@@ -248,7 +260,7 @@ async function boot() {
   }
   $("#login").hidden = true; $("#app").hidden = false;
   paintWho();
-  $$(".admin-only").forEach((e) => { e.hidden = me.role !== "admin"; });
+  $$(".admin-only").forEach((e) => { if (me.role !== "admin" || !/^sec-/.test(e.id)) e.hidden = me.role !== "admin"; });   // (which section of the timetable page shows is the page's own business: showing them all here put two pages under each other after a refresh)
   $("#chgpw").hidden = !me.can_change_password;
   paintPending(me.pending_signups || 0);
   if (me.must_change) openPwDlg(true);
@@ -1128,6 +1140,49 @@ $("#wkprev").addEventListener("click", () => wkGo(wkAdd(wkDate || wkThisMonday()
 $("#wknext").addEventListener("click", () => wkGo(wkAdd(wkDate || wkThisMonday(), 7)));
 $$("#wkmode button").forEach((b) => b.addEventListener("click", () => wkGo(b.dataset.m === "week" ? (wkDate || wkThisMonday()) : "")));
 const kindName = (v, name) => { const k = { group: "กลุ่มเรียน", teacher: "ครู", room: "ห้อง" }[v]; return name.startsWith(k) ? name : `${k} ${name}`; };   // "ห้อง ห้องประชุม" reads twice
+let gridMark = null;   // what the chat was asked about: { view, ids, day, periods } -> those free periods are coloured in each of these timetables
+function paintMark() {
+  if (!gridMark || wkDate || gridMark.view !== view || !gridMark.ids.includes(entId)) return;
+  let first = null;
+  gridMark.periods.forEach((p) => {
+    const td = $(`#grid td[data-d="${gridMark.day}"][data-p="${p}"]:not(.cls):not(.na)`);
+    if (td) { td.classList.add("lcfree"); td.textContent = "ว่าง"; first = first || td; }
+  });
+  if (first) { const g = $("#grid"); g.scrollLeft = first.offsetLeft - 140; g.scrollTop = first.offsetTop - 90; }
+  showBoard();
+}
+function showBoard() {   // the timetable right under its toolbar
+  const g = $("#grid"), t = $("#sec-grid .toolbar"); if (!g || !g.offsetParent) return;
+  const head = document.body.classList.contains("ttfull") ? 0 : $(".bar").offsetHeight;
+  window.scrollTo({ top: Math.max(0, g.getBoundingClientRect().top + window.scrollY - head - (t ? t.offsetHeight : 0) - 6) });
+}
+async function openEntity(v, id, mark) {   // the timetable of one group / teacher / room, from anywhere
+  gridMark = mark || null; view = v; entId = id; wkDate = "";
+  $$("#vm button").forEach((x) => x.setAttribute("aria-pressed", x.dataset.v === v ? "true" : "false"));
+  const here = document.body.dataset.page === "schedule";
+  await openView("timetable");
+  if (here) { wkReset(); wkBuild(); await loadEntities(); await loadGrid(); }
+  if (!gridMark) showBoard();
+}
+function ttFull(on) {
+  if (document.body.classList.contains("ttfull") === on) return;
+  document.body.classList.toggle("ttfull", on);
+  $("#ttfull").textContent = on ? "ออกจากเต็มจอ" : "เต็มจอ"; $("#ttfull").setAttribute("aria-pressed", String(on));
+  const d = document;
+  if (on && d.documentElement.requestFullscreen) d.documentElement.requestFullscreen().catch(() => { /* the page alone fills the window */ });
+  else if (!on && d.fullscreenElement) d.exitFullscreen().catch(() => { /* already left */ });
+}
+$("#ttfull").addEventListener("click", () => ttFull(!document.body.classList.contains("ttfull")));
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) ttFull(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !document.querySelector("dialog[open]") && $("#lc").hidden) ttFull(false); });
+function sideFold(on, keep) {
+  document.body.classList.toggle("sidefold", on);
+  const b = $("#sidefold"), t = on ? "กางเมนู" : "พับเมนู"; b.setAttribute("aria-expanded", String(!on)); b.title = t; b.querySelector(".ml").textContent = t;
+  $$("#menu a[data-v]").forEach((a) => { const n = a.querySelector(".ml").textContent; a.title = on ? n : ""; a.setAttribute("aria-label", n); });
+  if (keep) try { localStorage.setItem("tt_side_fold", on ? "1" : "0"); } catch { /* no storage */ }
+}
+$("#sidefold").addEventListener("click", () => sideFold(!document.body.classList.contains("sidefold"), true));
+{ let f = false; try { f = localStorage.getItem("tt_side_fold") === "1"; } catch { /* no storage */ } sideFold(f); }
 async function loadGrid() {
   const g = wkDate ? await api(`/api/week/timetable?week=${wkDate}&view=${view}&id=${encodeURIComponent(entId)}`) : await api(`/api/timetable?view=${view}&id=${encodeURIComponent(entId)}`);
   const name = ($("#ent").selectedOptions[0] || {}).textContent || "";
@@ -1136,6 +1191,7 @@ async function loadGrid() {
     ? (who.kind === "teacher" ? `ตารางของ${kindName("teacher", who.name)}` : who.kind === "student" ? `ตารางของ ${who.name} (กลุ่ม ${name})` : `ตารางของกลุ่ม ${name}`)
     : `ตารางสอน${kindName(view, name)}`;
   renderGrid(g, $("#grid"), view, false);  // the system schedules by itself: no hand editing
+  paintMark();
   paintDashBox();
   $("#xpdf").href = `/api/export/pdf?view=${view}&id=${encodeURIComponent(entId)}`;
   $("#xpdfall").href = `/api/export/pdf?view=${view}`;
@@ -1152,11 +1208,19 @@ function completeness(rep) {
   const m = rep.metrics, cov = rep.verification.checks.find((c) => c.key === "coverage"), skipped = m.skipped_rows || 0;
   return { full: m.placed_periods >= m.demand_periods && (!cov || cov.ok) && !skipped, skipped };
 }
+let schedBusy = 0;
 async function loadSchedule() {
-  await loadScheduleInner();
-  await syncStepLocks();
-  if (collegeId()) loadOverview();   // the college card in the menu follows the timetable that was just made or changed
-  if (pendingStep) { const n = pendingStep; pendingStep = 0; applyStep(n); if (pendingTab) { const t = pendingTab; pendingTab = ""; goTab(t); } }
+  schedBusy++;
+  try {
+    await loadScheduleInner();
+    await syncStepLocks();
+    if (collegeId()) loadOverview();   // the college card in the menu follows the timetable that was just made or changed
+    if (pendingStep) {
+      const n = pendingStep, t = pendingTab; pendingStep = 0; pendingTab = "";
+      if (!stepLocked(n)) { applyStep(n); if (t) goTab(t); }
+    }
+  } finally { schedBusy--; }
+  paintMenu();
 }
 async function loadScheduleInner() {
   document.body.classList.remove("reviewing");
@@ -1526,7 +1590,7 @@ function applyStep(n) {   // on the schedule page
 }
 function goStep(n) {
   if (n === 1) { location.hash = "#overview"; return; }
-  if (location.hash.slice(1) !== "schedule") { pendingStep = n; location.hash = "#schedule"; return; }
+  if (document.body.dataset.page !== "schedule") { pendingStep = n; location.hash = "#schedule"; return; }
   applyStep(n);
 }
 $$("#stepper li button").forEach((b) => b.addEventListener("click", async () => {
@@ -1554,7 +1618,19 @@ function currentView() {
   if (vis("#sec-find")) return "find";
   return "timetable";
 }
+let hashTimer = 0, hashView = "";
+function syncHash() {   // the address names the section on screen, so that a refresh, a bookmark and the back button land on it
+  clearTimeout(hashTimer);
+  hashTimer = setTimeout(() => {
+    if (document.body.dataset.page !== "schedule") { hashView = ""; return; }
+    if (schedBusy || pendingStep) return;   // still loading: loadSchedule paints the menu again when it is done
+    const v = currentView(), now = location.hash.slice(1);
+    if (now !== v) { if (hashView && hashView !== v && now === hashView) history.pushState(null, "", "#" + v); else history.replaceState(null, "", "#" + v); }
+    hashView = v;
+  }, 120);
+}
 function paintMenu() {
+  syncHash();
   const menu = $("#menu"); if (!menu) return;
   const cur = currentView();
   $$("#menu a[data-v]").forEach((a) => {
@@ -1577,7 +1653,7 @@ async function openView(v) {
   if (v === "conditions" || v === "generate") wantSview = v === "generate" ? "gen" : "cond";
   if (v === "upload") { const same = location.hash.slice(1) === "overview"; location.hash = "#overview"; if (same) route(); else if (document.body.dataset.page === "overview") paintMenu(); return; }
   if (v === "find" || v === "report") {
-    if (location.hash.slice(1) !== "schedule") { pendingStep = 5; pendingTab = v; location.hash = "#schedule"; return; }
+    if (document.body.dataset.page !== "schedule") { pendingStep = 5; pendingTab = v; location.hash = "#schedule"; return; }
     applyStep(5); goTab(v); return;
   }
   goStep(n);

@@ -553,6 +553,7 @@ def simulate(state: dict, commands: list, ingest: Callable, edited: Optional[tup
             if not recs:
                 raise ChatError(clean["text"] + " มีอยู่แล้ว")
             again = True
+            clean = {**clean, "text": clean["text"].replace("ครู ครู", "ครู").replace("ห้อง ห้อง", "ห้อง")}
             out.append({**clean, **({"warn": c["warn"]} if c.get("warn") else {})})
     if new_items and again:
         raise ChatError("การลาเป็นการแก้เฉพาะสัปดาห์ สั่งแยกจากการแก้ที่ต้องจัดตารางใหม่")
@@ -595,18 +596,21 @@ def find_free(prob: Problem, placements: list, a: dict) -> dict:
             for k in (("room", p.room_id), ("teacher", prob.courses[p.course_id].teacher_id)):
                 busy.setdefault(k, set()).update(hit)
 
-    def answer(noun, unit, items):   # items = [(shown name, slots it is not free in)]
-        whole = [n for n, taken in items if not slots & taken]
+    def answer(noun, unit, items):   # items = [(shown name, slots it is not free in, id)]
+        view = "teacher" if noun == "ครู" else "room"
+        whole = [n for n, taken, _i in items if not slots & taken]
+        spots = [{"view": view, "id": i} for _n, taken, i in items if (not slots & taken if whole or len(slots) == 1 else slots - taken)]
+        more = {"spots": spots, "mark": {"day": day, "periods": sorted(p for _d, p in slots)}}   # the page opens these timetables with the free periods coloured
         if whole or len(slots) == 1:
-            return {"text": f"{when} มี{noun}ว่าง {len(whole)} จาก {len(items)} {unit}{note}", "list": whole}
-        part = [f"{n}: ว่างคาบ " + ", ".join(str(q + 1) for _d, q in sorted(slots - taken)) for n, taken in items if slots - taken]
-        return {"text": f"{when} ไม่มี{noun}ที่ว่างตลอดช่วง" + (f" แต่ว่างบางคาบ {len(part)} {unit}" if part else "") + note, "list": part}
+            return {"text": f"{when} มี{noun}ว่าง {len(whole)} จาก {len(items)} {unit}{note}", "list": whole, **more}
+        part = [f"{n}: ว่างคาบ " + ", ".join(str(q + 1) for _d, q in sorted(slots - taken)) for n, taken, _i in items if slots - taken]
+        return {"text": f"{when} ไม่มี{noun}ที่ว่างตลอดช่วง" + (f" แต่ว่างบางคาบ {len(part)} {unit}" if part else "") + note, "list": part, **more}
     when = f"วัน{DAY_NAMES[day]} คาบ {lo}" + (f"–{hi}" if hi > lo else "")
     if a.get("what") == "teacher":
-        return answer("ครู", "คน", [(t.name, busy.get(("teacher", t.id), set()) | t.unavailable) for t in prob.teachers.values()])
+        return answer("ครู", "คน", [(t.name, busy.get(("teacher", t.id), set()) | t.unavailable, t.id) for t in prob.teachers.values()])
     kind = _fz(a.get("type") or "")
     rooms = [r for r in prob.rooms.values() if not kind or kind in _fz(r.type) or kind in _fz(r.name) or kind in _fz("ห้อง" + KIND_TH.get(r.type, ""))]
-    return answer("ห้อง", "ห้อง", [(_room_label(r), busy.get(("room", r.id), set()) | r.unavailable) for r in rooms])
+    return answer("ห้อง", "ห้อง", [(_room_label(r), busy.get(("room", r.id), set()) | r.unavailable, r.id) for r in rooms])
 
 
 def _who(prob: Problem, a: dict) -> tuple[str, str, str]:
@@ -635,7 +639,7 @@ def show_timetable(prob: Problem, placements: list, a: dict) -> dict:
             + ([prob.rooms[p.room_id].name] if view != "room" and p.room_id in prob.rooms else [])
         lines.append(f"{_span(prob.config, p.day, p.start, p.length)}: " + " · ".join(bits))
     when = f"วัน{DAY_NAMES[want]}" if want is not None else "สัปดาห์หนึ่ง"
-    return {"text": f"{name} {when} มี {total} คาบ" if total else f"{name} {when} ไม่มีคาบ", "list": lines, "link": {"url": f"/api/export/pdf?view={view}&id={_q(xid)}", "label": "ดาวน์โหลด PDF"}}
+    return {"text": f"{name} {when} มี {total} คาบ" if total else f"{name} {when} ไม่มีคาบ", "list": lines, "go": {"view": view, "id": xid}, "link": {"url": f"/api/export/pdf?view={view}&id={_q(xid)}", "label": "ดาวน์โหลด PDF"}}
 
 
 def _q(s: str) -> str:
@@ -930,15 +934,15 @@ Reply with ONLY one JSON object:
 {"type":"propose","text":"<Thai: what will be done>","actions":[...],"what_if":true|false}   sure what is meant; EVERY request in the message gets its own action
 {"type":"answer","text":"<Thai>"}   a question answered from the facts below only; not a request the system can do: say so plainly
 You only propose: the code checks everything and the user confirms. Name people, rooms, groups and subjects by id when listed below, otherwise exactly as
-typed (the code finds them or asks). Never invent a name or a value. "days" = full Thai day names or ["ทุกวัน"]; from/to = period numbers (table below),
+typed (the code finds them or asks). Never invent a name or a value: when one is missing (which room? what number?) ask for it. "days" = full Thai day names or ["ทุกวัน"]; from/to = period numbers (table below),
 omitted for a whole day; ช่วงเช้า = periods before lunch, ช่วงบ่าย = after it. Lunch is always free.
 DATA
  {"action":"data_edit","op":"add|edit|delete","table":"<table>","target":"<code or name>","values":{"<column>":"<value>"}}
-   only the columns the user asked to change; a name holds only the name, never the rest of the sentence; add: no target, no code unless given.
+   only the columns the user asked to change; a name holds only the name, never the rest of the sentence; add: no target; the system makes the code, never ask for one.
    Tables whose rows have no code (register, teach): "where":{"teacher":"..","subject":"..","group":".."} instead of target.
 TIMETABLE
  {"action":"block_move","subject":"..","group":"..?","from_day":"..?","day":"พุธ","period":5}   ย้ายวิชา/คาบ
- {"action":"teacher_leave","teacher":"..","date":"YYYY-MM-DD"}   away on ONE date (พรุ่งนี้, วันจันทร์นี้); finds substitutes itself
+ {"action":"teacher_leave","teacher":"..","date":"YYYY-MM-DD"}   away on ONE date (พรุ่งนี้, วันจันทร์นี้); the system finds the lessons and substitutes: ask nothing more
  {"action":"regenerate"}
 CONDITIONS (strict: ไม่ว่าง ห้าม ต้อง ปิด)
  {"action":"teacher_unavailable","teacher":"..","days":[..],"from":n,"to":n}   every week
@@ -1103,6 +1107,8 @@ def finish(prob: Problem, placements: list, actions: list, text: str, what_if: b
         out["text"] = "\n".join(g["text"] for g in got)   # the facts are the code's, not the model's
         out["list"] = [x for g in got for x in g.get("list", [])]
         out["link"] = next((g["link"] for g in got if g.get("link")), None)
+        if len(got) == 1:
+            out.update({k: got[0][k] for k in ("spots", "mark", "go") if k in got[0]})
         out["open"] = next((g["open"] for g in got if g.get("open")), None)
     if changes:
         try:
@@ -1132,6 +1138,14 @@ def _llm_turn(state: dict, hist: list, texts: list, facts, preview: Callable) ->
             return {"mode": "llm", "type": "answer", "text": reply[:1500]}
         text = str(obj.get("text") or "").strip()[:1500]
         raw = [a for a in obj.get("actions") or [] if isinstance(a, dict)] if obj.get("type") == "propose" else []
+        if not raw and obj.get("type") == "ask":   # the model asks: what the rules can already read, or ask with buttons, spares the user a round
+            own = parse_command(prob, files, conds, hist[-1]["content"])
+            if own and own.get("actions"):
+                out = finish(prob, placements, own["actions"], "", bool(own.get("what_if")), preview, "llm")
+                if out["type"] == "propose" or out.get("choices") or out.get("list"):
+                    return out
+            elif own and own.get("choices"):
+                return {"mode": "llm", "type": "ask", "text": own["ask"], "choices": own["choices"], "list": own.get("list", [])}
         if not raw:
             return {"mode": "llm", "type": "ask" if obj.get("type") == "ask" else "answer", "text": text or "ช่วยบอกให้ชัดขึ้นอีกนิดได้ไหม"}
         mine = [a for a in raw if a.get("action") in CHANGES + READS]

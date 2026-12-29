@@ -70,6 +70,7 @@
 <!-- ชุดไอคอน -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-mark" viewBox="0 0 32 32"><rect x="2" y="2" width="12" height="12" rx="3" fill="var(--brand)"/><rect x="18" y="2" width="12" height="12" rx="3" fill="var(--h2)"/><rect x="2" y="18" width="12" height="12" rx="3" fill="var(--h4)"/><rect x="18" y="18" width="12" height="12" rx="3" fill="var(--ink)"/></symbol>
+  <symbol id="i-fold" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM9 5v14M16 9.5L13.5 12l2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></symbol>
   <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-5 4v-4H4zM8 9h8M8 12h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></symbol>
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
   <symbol id="i-college" viewBox="0 0 24 24"><path d="M3 21h18M5 21V9l7-5 7 5v12M9 21v-6h6v6M12 11h.01" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -362,6 +363,7 @@
       <a href="#" data-v="manual"><svg class="mi" aria-hidden="true"><use href="#i-book"/></svg><span class="ml">คู่มือการใช้งาน</span></a>
       <a href="#" data-v="admin" class="admin-only"><svg class="mi" aria-hidden="true"><use href="#i-shield"/></svg><span class="ml">ผู้ดูแลระบบ</span><span class="tabcount" id="menupending" hidden></span></a>
     </nav>
+    <button type="button" id="sidefold" aria-controls="menu"><svg class="mi" aria-hidden="true"><use href="#i-fold"/></svg><span class="ml">พับเมนู</span></button>
   </aside>
   <div class="sidebackdrop" id="sidebackdrop"></div>
   <main>
@@ -574,6 +576,7 @@
             </span>
             <label class="chk"><input type="checkbox" id="allperiods"> แสดงถึง 20:00</label>
             <span class="spacer"></span>
+            <span class="ttend"><button type="button" class="btn out" id="ttfull" aria-pressed="false">เต็มจอ</button>
             <details class="menu" id="exportmenu">
               <summary class="btn primary">ส่งออกและพิมพ์</summary>
               <div class="menu-pop">
@@ -587,7 +590,7 @@
                 <a id="xofficial" href="/api/export/official" hidden title="ไฟล์ output.csv ตามรูปแบบมาตรฐาน">output.csv (รูปแบบมาตรฐาน)</a>
                 <button id="printbtn" type="button"><svg width="17" height="17"><use href="#i-print"/></svg>พิมพ์หน้านี้</button>
               </div>
-            </details>
+            </details></span>
           </div>
           <div class="board" id="board">
             <div class="wkbanner" id="wkbanner" role="status"></div>
@@ -635,7 +638,7 @@
         <div id="sec-find" hidden>
           <div class="two">
             <section class="panel"><h3>ค้นหา</h3>
-              <input id="q" type="search" placeholder="พิมพ์ชื่อวิชา ครู ห้อง หรือวัน" aria-label="ค้นหา">
+              <input id="q" type="search" placeholder="ค้นหารหัสวิชา ชื่อวิชา ครู ห้อง หรือวัน" aria-label="ค้นหา">
               <div class="tablewrap" id="qres" style="margin-top:12px;max-height:420px;overflow:auto"></div></section>
             <section class="panel"><h3>ดูตารางด้วยรหัสนักเรียน</h3>
               <div class="row"><input id="sid" placeholder="รหัสนักเรียน" style="flex:1;min-width:0"><button class="btn primary" id="sgo" type="button">ดูตาราง</button></div>

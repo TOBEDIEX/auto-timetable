@@ -2208,10 +2208,12 @@ async def dashboard_college(_: dict = Depends(user)):
 async def search(q: str = "", _: dict = Depends(user)):
     r = _need_run()
     q = q.strip().lower()
+    plain = re.sub(r"[\s\-_./]", "", q)
+    plain = plain if len(plain) >= 4 and re.search(r"\d", plain) else ""   # "302892003" = 30289-2003
     out = []
     for row in views.flat_rows(S.problem, r.placements):
         code = S.problem.courses[row[4]].code   # the id of a course may be the code of its section: people search by the subject's code
-        if not q or any(q in str(c).lower() for c in (*row, code)):
+        if not q or any(q in str(c).lower() for c in (*row, code)) or plain and plain in re.sub(r"[\s\-_./]", "", f"{code}".lower()):
             out.append({**dict(zip(views.FLAT_HEADERS, row)), "รหัสวิชา": code or row[4]})
         if len(out) >= 200:
             break

@@ -47,10 +47,14 @@ function lcShow(r) {
   const b = lcSay("bot" + (r.type === "ask" ? " ask" : ""), r.text || "");
   if ((r.list || []).length) {
     const ul = lcEl("ul", "lclist"), all = r.list, first = 8;
-    all.forEach((x, i) => { const li = lcEl("li", "", x); if (i >= first) li.hidden = true; ul.append(li); });
+    all.forEach((x, i) => { const sp = (r.spots || [])[i], li = lcEl("li", "", sp ? undefined : x);
+      if (sp) { const g = lcEl("button", "lcgo", x); g.type = "button"; g.title = "เปิดตารางนี้"; g.addEventListener("click", () => lcGo(sp, r)); li.append(g); }
+      if (i >= first) li.hidden = true; ul.append(li); });
     b.append(ul);
     if (all.length > first) { const m = lcBtn("linkish", `ดูอีก ${all.length - first} รายการ`, () => { ul.querySelectorAll("li").forEach((li) => (li.hidden = false)); m.remove(); }); b.append(m); }
   }
+  if (r.mark && (r.spots || []).length) b.append(lcEl("small", "muted", "กดชื่อเพื่อเปิดตารางและดูคาบที่ว่าง (สีเขียว)"));
+  if (r.go) b.append(lcBtn("out", "เปิดตารางนี้", () => lcGo(r.go, {})), " ");
   if (r.link) { const a = lcEl("a", "btn sm primary", r.link.label); a.href = r.link.url; a.setAttribute("download", ""); b.append(a); }
   if ((r.rejected || []).length) b.append(lcEl("div", "msg w", r.rejected.join(" · ")));
   if ((r.choices || []).length) {
@@ -63,6 +67,11 @@ function lcShow(r) {
   if (r.type === "undo") lcAskUndo();
   if (r.type === "propose") { const card = lcCard(r); if (r.what_if) lcTry(r, card); }
   lcEnd();
+}
+
+async function lcGo(sp, r) {   // the timetable of one room / teacher / group, with the free periods that were asked about coloured
+  if (matchMedia("(max-width:640px)").matches) lcClose();
+  await openEntity(sp.view, sp.id, r.mark ? { ...r.mark, view: sp.view, ids: r.spots.map((x) => x.id) } : null);
 }
 
 /* one command: what it is, and before → after */
