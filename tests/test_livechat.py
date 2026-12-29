@@ -513,3 +513,35 @@ def test_search_without_the_dash(sec):
     code = next(x[0] for x in rows(c, h, "subjects") if "-" in x[0])
     a, b = (c.get("/api/search", params={"q": q}, headers=h).json() for q in (code, code.replace("-", "")))
     assert a and a == b
+
+
+def test_the_model_cannot_say_done_when_nothing_was_done(sec, monkeypatch):
+    c, h = sec
+    t = rows(c, h, "teachers")[0]
+    _model(monkeypatch, {"type": "answer", "text": "ทำการแก้ไขชื่อแล้ว"})
+    r = say(c, h, f"เปลี่ยนชื่อครู {t[0]} เป็น สมปอง ใจดี")
+    assert r["type"] == "propose" and r["commands"][0]["values"]["ชื่อครู"] == "สมปอง ใจดี"
+    sent = _model(monkeypatch, {"type": "answer", "text": "ย้ายให้เรียบร้อยแล้ว"})
+    r = say(c, h, "ช่วยสลับอะไรสักอย่างให้ที")
+    assert len(sent) == 2 and "NOTHING was changed" in sent[1] and r["type"] == "ask" and "ยังไม่ได้เปลี่ยนอะไร" in r["text"]
+    _model(monkeypatch, {"type": "answer", "text": "จัดตารางครบแล้ว"})   # a fact, not a claim about an order
+    assert say(c, h, "จัดตารางครบหรือยัง")["text"] == "จัดตารางครบแล้ว"
+    assert rows(c, h, "teachers")[0] == t
+
+
+def test_the_rules_take_over_when_the_model_asks_for_what_is_already_said(sec, monkeypatch):
+    c, h = sec
+    name = rows(c, h, "teachers")[2][1]
+    _model(monkeypatch, {"type": "ask", "text": "ช่วงเวลาไหน"})
+    assert say(c, h, f"{name} ไม่ว่างวันพุธบ่าย")["commands"][0]["action"] == "teacher_unavailable"
+    assert say(c, h, f"{name}ไม่ว่างวันไหนบ้าง")["type"] != "propose"   # a question is not an order
+    _model(monkeypatch, {"type": "answer", "text": "ไม่สามารถทำได้"})
+    assert "จุกี่คน" in say(c, h, "เพิ่มความจุห้องให้หน่อย")["text"]
+    assert "ทีละรายการ" in say(c, h, "ลบครูทุกคนออกให้หมด")["text"]
+
+
+def test_leave_written_without_a_space():
+    import re
+    from app.livechat import _LEAVE
+    assert all(re.search(_LEAVE, s) for s in ("ครูนภาลาพรุ่งนี้ ใครสอนแทนได้บ้าง", "ครูนภา ลาวันจันทร์นี้", "ครูนภาลา"))
+    assert not re.search(_LEAVE, "จัดเวลาเรียนใหม่") and not re.search(_LEAVE, "ห้องศาลาไทย")

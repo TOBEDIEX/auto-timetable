@@ -111,6 +111,7 @@
       <a href="#admin" data-t="admin" class="admin-only">ผู้ดูแลระบบ</a>
     </nav>
     <div class="bar-right">
+      <button class="qkbtn" id="qk_open" type="button" aria-haspopup="dialog" aria-label="ค้นหาด่วน" title="ค้นหาด่วน (Ctrl+K)"><svg width="18" height="18" aria-hidden="true"><use href="#i-search"/></svg><span>ค้นหาด่วน</span><kbd>Ctrl K</kbd></button>
       <button class="iconbtn" id="themebtn" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง"><svg width="18" height="18"><use href="#i-moon"/></svg></button>
       <button class="iconbtn" id="guidebtn" aria-label="เปิดคู่มือแบบภาพ" title="คู่มือแบบภาพ" hidden style="font:700 18px var(--display)">?</button>
       <button class="iconbtn" id="bigtext" aria-label="ตัวอักษรใหญ่ขึ้น" aria-pressed="false" title="ตัวอักษรใหญ่ขึ้น" style="font:600 17px var(--display)">ก+</button>
@@ -344,7 +345,7 @@
       </dl>
       <div class="runline" id="runline"></div>
     </section>
-    <p class="sideempty muted">ยังไม่ได้นำเข้าข้อมูล เริ่มที่ นำเข้าข้อมูล › อัปโหลด</p>
+    <p class="sideempty muted" role="status">กำลังโหลดข้อมูลวิทยาลัย…</p>
     <nav id="menu" aria-label="เมนู">
       <a href="#" data-v="home"><svg class="mi" aria-hidden="true"><use href="#i-home"/></svg><span class="ml">หน้าแรก</span></a>
       <a href="#" data-v="colleges"><svg class="mi" aria-hidden="true"><use href="#i-college"/></svg><span class="ml">วิทยาลัย</span></a>
@@ -1027,6 +1028,11 @@
       <div class="row" style="margin-top:14px"><button class="btn primary" type="button" id="tmp_copy">คัดลอก</button><button class="btn" type="button" id="tmp_close">ปิด</button></div>
     </div>
   </dialog>
+  <dialog id="qkdlg" aria-label="ค้นหาด่วน">
+    <input id="qk" type="text" role="combobox" aria-expanded="true" aria-controls="qk_list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="ครู ห้อง กลุ่ม วิชา หรือชื่อเมนู" aria-label="ค้นหาครู ห้อง กลุ่ม วิชา หรือเมนู">
+    <div id="qk_list" role="listbox" aria-label="ผลการค้นหา"></div>
+    <p id="qk_none" class="muted" role="status" hidden></p>
+  </dialog>
   <dialog id="pwdlg" aria-labelledby="pw_title">
     <form method="dialog" class="fdbox2"><h3 id="pw_title">เปลี่ยนรหัสผ่านของตัวเอง</h3>
       <p class="msg w" id="pw_must" hidden>ผู้ดูแลระบบตั้งรหัสชั่วคราวให้คุณ ต้องตั้งรหัสผ่านใหม่ของตัวเองก่อนใช้งานต่อ</p>
@@ -1052,6 +1058,7 @@
 <script src="/static/app.js"></script>
 <script src="/static/files.js"></script>
 <script src="/static/manage.js"></script>
+<script src="/static/quick.js"></script>
 <script src="/static/livechat.js"></script>
 </body>
 </html>

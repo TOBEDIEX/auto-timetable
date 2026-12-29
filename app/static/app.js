@@ -246,6 +246,7 @@ function paintWho() {
   $("#whorole").textContent = who ? (who.kind === "teacher" ? "ครู" : who.kind === "student" ? "นักเรียน · " + (who.note || "") : "นักเรียน") : ROLE_FULL[me.role] || me.role;
   $("#whobtn").disabled = !who;
   const tt = $('#menu a[data-v="timetable"] .ml'); if (tt) tt.textContent = me.role === "admin" ? "ตารางทั้งหมด" : who ? "ตารางของฉัน" : "ตารางสอน";
+  nameMenu();
 }
 async function loadWho() {   // the name this login picked in the college that is open (teacher / student accounts only)
   who = null;
@@ -264,7 +265,6 @@ async function boot() {
   $("#chgpw").hidden = !me.can_change_password;
   paintPending(me.pending_signups || 0);
   if (me.must_change) openPwDlg(true);
-  if (me.role !== "admin") $(".sideempty").textContent = "ยังไม่ได้เปิดวิทยาลัย กดเมนู “วิทยาลัย” ด้านล่างเพื่อเลือก";
   $("#gatebar").hidden = !(me.role === "admin" && window._gate && window._gate.stop);   // the red bar only exists while the data is stopped
   if (me.insecure && me.insecure.length && !sessionStorage.getItem("tt_warn_off")) {
     const w = $("#warnbar"); w.textContent = "";
@@ -282,10 +282,11 @@ async function boot() {
   loadGuide();
 }
 /* the side card when no college is open: say "no college chosen" (not "no data") whenever the system already holds one, and offer the way back in */
+const SIDE_NONE = "ยังไม่ได้นำเข้าข้อมูล เริ่มที่ นำเข้าข้อมูล › อัปโหลด", SIDE_FAIL = "โหลดข้อมูลวิทยาลัยไม่สำเร็จ ลองรีเฟรชหน้านี้";   // said only once it is known; until then the page says it is loading
 async function paintSideEmpty() {
   const box = $(".sideempty"); if (!box || collegeId()) return;
-  let l = []; try { l = (await api("/api/colleges")).colleges || []; } catch { return; }
-  if (!l.length) return;   // really nothing imported: the original wording stays
+  let l = []; try { l = (await api("/api/colleges")).colleges || []; } catch { box.textContent = SIDE_FAIL; return; }
+  if (!l.length) { box.textContent = me.role === "admin" ? SIDE_NONE : "ยังไม่มีวิทยาลัยให้เปิดดู"; return; }   // really nothing imported
   let last = ""; try { last = localStorage.getItem("tt_last_college") || ""; } catch { /* no storage */ }
   const pick = l.find((c) => String(c.id) === last) || [...l].sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
   box.textContent = "ยังไม่ได้เลือกวิทยาลัย ข้อมูลที่นำเข้าไว้แล้วยังอยู่ครบ (ไม่ต้องนำเข้าซ้ำ) ";
@@ -435,7 +436,7 @@ let lastOverview = { loaded: false };
 async function loadOverview() {
   await loadColleges();
   let o = { loaded: false };
-  if (collegeId()) { try { o = await api("/api/overview"); } catch { return; } }
+  if (collegeId()) { try { o = await api("/api/overview"); } catch { $(".sideempty").textContent = SIDE_FAIL; return; } if (!o.loaded) $(".sideempty").textContent = me && me.role !== "admin" ? "วิทยาลัยนี้ยังไม่มีข้อมูล" : SIDE_NONE; }
   lastOverview = o;
   const cur = $("#current");
   cur.hidden = !o.loaded; $("#fixcard").hidden = true;
@@ -958,6 +959,24 @@ function foldToggle(btn, body) {   // the overviews start folded; the button ope
   btn.addEventListener("click", () => { const open = body.hidden; body.hidden = !open; btn.textContent = open ? "ซ่อน" : "แสดง"; btn.setAttribute("aria-expanded", String(open)); });
 }
 foldToggle($("#dash_toggle"), $("#dash")); foldToggle($("#hd_toggle"), $("#hd_body"));
+/* what was on screen (group / teacher / room, and the words searched for), kept per college and per user in this tab: a refresh comes back to it */
+const seenKey = () => "tt_seen_" + collegeId() + "_" + ((me && me.username) || "");
+let seenFor = "";   // the college whose remembered view is already on screen (or was overruled by an explicit choice)
+function readSeen() { try { return JSON.parse(sessionStorage.getItem(seenKey())) || {}; } catch { return {}; } }
+function keepSeen() {
+  if (seenFor !== collegeId()) return;   // not restored yet: nothing of this page's to keep
+  const o = readSeen(); o.view = view; o.ids = { ...(o.ids || {}), [view]: entId }; o.q = $("#q").value;
+  try { sessionStorage.setItem(seenKey(), JSON.stringify(o)); } catch { /* no storage */ }
+}
+function restoreSeen() {
+  if (seenFor === collegeId()) return;
+  seenFor = collegeId();
+  const o = readSeen();
+  if (o.q && !$("#q").value) $("#q").value = o.q;
+  if (!["group", "teacher", "room"].includes(o.view) || !(o.ids || {})[o.view]) return;
+  view = o.view; entId = o.ids[view];   // one that is gone from the data falls back to the first (loadEntities)
+  $$("#vm button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.v === view)));
+}
 let whoApplied = "";
 function applyWhoView() {   // a teacher / student who picked a name opens that person's own timetable first
   if (!who) return;
@@ -969,7 +988,7 @@ const isMine = () => !!who && ((who.kind === "teacher" && view === "teacher" && 
 async function loadEntities() {
   const list = await api(`/api/entities?view=${view}`);
   $("#ent").innerHTML = list.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("");
-  entId = list.length ? (list.find((e) => e.id === entId) ? entId : list[0].id) : ""; $("#ent").value = entId;
+  entId = list.length ? (list.find((e) => e.id === entId) ? entId : list[0].id) : ""; $("#ent").value = entId; keepSeen();
 }
 /* ---------- one calendar week of its own (the main timetable is never changed) ---------- */
 let wkDate = "", wkSel = null, wkMode = "", wkLast = null, wkMk = null;
@@ -1158,6 +1177,8 @@ function showBoard() {   // the timetable right under its toolbar
 }
 async function openEntity(v, id, mark) {   // the timetable of one group / teacher / room, from anywhere
   gridMark = mark || null; view = v; entId = id; wkDate = "";
+  seenFor = collegeId(); if (who) whoApplied = collegeId() + ":" + who.id;   // an explicit choice wins over what is remembered
+  keepSeen();
   $$("#vm button").forEach((x) => x.setAttribute("aria-pressed", x.dataset.v === v ? "true" : "false"));
   const here = document.body.dataset.page === "schedule";
   await openView("timetable");
@@ -1175,10 +1196,14 @@ function ttFull(on) {
 $("#ttfull").addEventListener("click", () => ttFull(!document.body.classList.contains("ttfull")));
 document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) ttFull(false); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !document.querySelector("dialog[open]") && $("#lc").hidden) ttFull(false); });
+function nameMenu() {   // folded, the words are not on screen: the icon carries the name; open, the words themselves are the name
+  const on = document.body.classList.contains("sidefold");
+  $$("#menu a[data-v]").forEach((a) => { const n = a.querySelector(".ml").textContent; if (on) { a.title = n; a.setAttribute("aria-label", n); } else { a.removeAttribute("title"); a.removeAttribute("aria-label"); } });
+}
 function sideFold(on, keep) {
   document.body.classList.toggle("sidefold", on);
   const b = $("#sidefold"), t = on ? "กางเมนู" : "พับเมนู"; b.setAttribute("aria-expanded", String(!on)); b.title = t; b.querySelector(".ml").textContent = t;
-  $$("#menu a[data-v]").forEach((a) => { const n = a.querySelector(".ml").textContent; a.title = on ? n : ""; a.setAttribute("aria-label", n); });
+  nameMenu();
   if (keep) try { localStorage.setItem("tt_side_fold", on ? "1" : "0"); } catch { /* no storage */ }
 }
 $("#sidefold").addEventListener("click", () => sideFold(!document.body.classList.contains("sidefold"), true));
@@ -1277,18 +1302,19 @@ async function loadScheduleInner() {
   renderCompare(rep.comparison);
   renderTests(rep); renderRubric(rep.rubric);
   paintCollegeDash();
-  await loadWho(); applyWhoView();
+  await loadWho(); applyWhoView(); restoreSeen();
   await loadEntities(); await loadGrid(); doSearch();
   if (wasSetup) goTab("grid");
   setStepper($("#exportmenu").open ? 6 : 5);   // looking at a finished timetable
 }
 $$("#vm button").forEach((b) => b.addEventListener("click", async () => {
-  view = b.dataset.v; $$("#vm button").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false")); entId = ""; await loadEntities(); await loadGrid();
+  view = b.dataset.v; $$("#vm button").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false")); entId = (readSeen().ids || {})[view] || ""; await loadEntities(); await loadGrid();
 }));
-$("#ent").addEventListener("change", (e) => { entId = e.target.value; loadGrid(); });
+$("#ent").addEventListener("change", (e) => { entId = e.target.value; keepSeen(); loadGrid(); });
 $("#allperiods").addEventListener("change", (e) => { window.showAllPeriods = e.target.checked; loadGrid(); });
 let st; $("#q").addEventListener("input", () => { clearTimeout(st); st = setTimeout(doSearch, 250); });
 async function doSearch() {
+  keepSeen();
   try {
     const rows = await api("/api/search?q=" + encodeURIComponent($("#q").value));
     $("#qres").innerHTML = rows.length ? `<table><tr><th>วัน</th><th>คาบ</th><th>รหัสวิชา</th><th>วิชา</th><th>กลุ่ม</th><th>ครู</th><th>ห้อง</th></tr>` +
@@ -1753,7 +1779,8 @@ $("#hp_no").addEventListener("click", () => { pickSel = null; $("#hp_confirm").h
 $("#hp_ok").addEventListener("click", async () => {
   if (!pickSel) return;
   try { await api("/api/identity", { json: { id: pickSel.id } }); } catch (e) { toast(e.message, 6000); await loadHome(); return; }
-  whoApplied = ""; await loadHome(); toast(`เข้าใช้งานเป็น ${personText(who || pickSel)} แล้ว`, 3500);
+  whoApplied = ""; try { sessionStorage.removeItem(seenKey()); } catch { /* no storage */ }
+  await loadHome(); toast(`เข้าใช้งานเป็น ${personText(who || pickSel)} แล้ว`, 3500);
 });
 $("#hm_tt").addEventListener("click", (e) => { e.preventDefault(); openView("timetable"); });
 async function openProfile() {

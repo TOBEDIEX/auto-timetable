@@ -281,3 +281,22 @@ def test_clock_words_are_read_not_guessed(prob):
     cfg = prob.config
     assert conditions._period_at_or_after(cfg, "5 โมงเย็น") == 9 and conditions._period_at_or_after(cfg, "17.00 น.") == 9
     assert conditions._period_at_or_after(cfg, "5") is None or conditions._period_at_or_after(cfg, "5") >= 5   # never period 0 for a stray digit
+
+
+def test_a_slow_machine_does_not_leave_the_choice_of_teachers_half_made(prob, monkeypatch):
+    """The first try is cut off at once, as on a busy computer: the choice goes on instead of loading one teacher with more than fits."""
+    from ortools.sat.python import cp_model
+    from app.assign import assign_teachers
+    a, _ = conditions.validate(prob, {"action": "subject_same_teacher"})
+    run_agent(prob, "cpsat", 7, 8, deterministic=True)
+    _apply(prob, a)
+    real, calls = cp_model.CpSolver.solve, []
+
+    def slow(self, model, *args):
+        calls.append(self.parameters.max_time_in_seconds)
+        if len(calls) == 1:
+            self.parameters.max_time_in_seconds = 1e-6
+        return real(self, model, *args)
+    monkeypatch.setattr(cp_model.CpSolver, "solve", slow)
+    st = assign_teachers(prob, seed=7, time_limit=3, deterministic=True)
+    assert len(calls) == 2 and not st["overloaded"], (calls, st)

@@ -223,6 +223,17 @@ def assign_teachers(prob: Problem, seed: int = 0, time_limit: float = 20.0, dete
     solver.parameters.random_seed = int(seed)
     solver.parameters.num_workers = 1 if deterministic else 4
     status = solver.solve(m)
+    if status == cp_model.UNKNOWN or status == cp_model.FEASIBLE and any(solver.value(x) > 0 for x in over_terms + under_terms):
+        # The clock (a slow or busy machine) stopped it at a half-made choice that gives somebody more than fits: the timetable could not be
+        # filled from that. Go on, starting from the teachers the courses have now, or else from what was found.
+        if all((c.id, c.teacher_id) in w for c in free):
+            start = {k: int(k[1] == prob.courses[k[0]].teacher_id) for k in w}
+        else:
+            start = {k: solver.value(v) for k, v in w.items()} if status == cp_model.FEASIBLE else {}
+        for k, x in start.items():
+            m.add_hint(w[k], x)
+        solver.parameters.max_time_in_seconds = max(8.0, 4 * solver.parameters.max_time_in_seconds)
+        status = solver.solve(m)
     stats["status"] = solver.status_name(status)
     if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         for c in free:

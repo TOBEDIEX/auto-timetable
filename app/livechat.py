@@ -674,7 +674,7 @@ def read_only(prob: Problem, placements: list, a: dict) -> dict:
 
 
 # ------------------------------------------------------------------ words -> commands, without a model
-_LEAVE = r"(?:ขอ)?(?:ลาป่วย|ลากิจ|(?<!เว)ลา(?![ก-ฮ])|ลาวัน|ไม่มา|ไปราชการ|ไปอบรม|ป่วย)"
+_LEAVE = r"(?:ขอ)?(?:ลาป่วย|ลากิจ|(?<!เว)(?<!ศา)ลา(?:(?![ก-ฮ])|(?=พรุ่ง|มะรืน|วัน|สัปดาห์|อาทิตย์|ทั้ง|ครึ่ง))|ลาวัน|ไม่มา|ไปราชการ|ไปอบรม|ป่วย)"
 _MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]
 _MONTHS_FULL = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"]
 
@@ -829,6 +829,13 @@ def parse_command(prob: Problem, files: list, conds: list, text: str, now: Optio
             return {"actions": [{"action": "data_edit", "op": "edit", "table": role, "target": m.group(3), "values": {m.group(1): m.group(4)}}]}
         except ChatError:
             pass
+    m = re.match(r"ลบ\s*(ครู|อาจารย์|ห้อง|กลุ่ม|วิชา|ข้อมูล)(?:เรียน)?\s*(?:ทุก|ทั้งหมด)", s)
+    if m:
+        return {"ask": f"แชทนี้ไม่ลบ{m.group(1)}ทั้งหมดในคำสั่งเดียว บอกชื่อหรือรหัสที่จะลบทีละรายการได้", "need": True}
+    m = re.match(r"(?:ช่วย)?(?:เปลี่ยน|แก้|ปรับ|เพิ่ม|ลด|ขยาย)(?:ไข)?\s*(?:ความจุ|จำนวนที่นั่ง|ที่นั่ง)\s*(?:ของ)?\s*(ห้อง(?:เรียน)?.*)?$", s)
+    if m and not re.search(r"\d+\s*(?:คน|ที่|$)", s.split("เป็น")[-1] if "เป็น" in s else ""):
+        rs = rules_th.find_rooms(prob, s)
+        return {"ask": f"ให้{prob.rooms[rs[0][0]].name} จุกี่คนครับ เช่น แก้ความจุห้อง {rs[0][0]} เป็น 35" if len(rs) == 1 else "ห้องไหน และให้จุกี่คนครับ เช่น แก้ความจุห้อง " + next(iter(prob.rooms), "LR01") + " เป็น 35", "need": True}
     m = re.match(r"ลบ\s*(ครู|อาจารย์|ห้อง|กลุ่ม|วิชา)(?:เรียน)?\s*(.+)$", s)
     if m:
         return {"actions": [{"action": "data_edit", "op": "delete", "table": _ROLE_WORD[m.group(1)], "target": m.group(2)}]}
@@ -1079,6 +1086,12 @@ def turn(state: dict, messages, facts: Optional[list], preview: Callable) -> dic
             code = getattr(getattr(e, "response", None), "status_code", None)
             note = {429: "โควตา AI เต็มชั่วคราว", 401: "คีย์ AI ไม่ถูกต้อง", 403: "คีย์ AI ไม่มีสิทธิ์"}.get(code, "ต่อ AI ไม่ได้ตอนนี้") + " ใช้ตัวอ่านคำสั่งในเครื่องแทน"
     mode = "rule" + (f" ({note})" if note else "")
+    return _rule_turn(state, hist, facts, preview, mode)
+
+
+def _rule_turn(state: dict, hist: list, facts: Optional[list], preview: Callable, mode: str) -> dict:
+    """The turn read by the rules alone, without the model."""
+    prob, files, conds, placements, last = state["problem"], state["files"], state["conditions"], state["placements"], hist[-1]["content"]
     cmd = parse_command(prob, files, conds, last)
     if cmd is None:
         old = assistant._rule_chat(prob, hist[:-1] + [{**hist[-1], "content": _known_words(prob, last)}], facts)
@@ -1091,7 +1104,7 @@ def turn(state: dict, messages, facts: Optional[list], preview: Callable) -> dic
     if cmd.get("undo"):
         return {"mode": mode, "type": "undo", "text": "ย้อนกลับคำสั่งล่าสุด"}
     if cmd.get("ask"):
-        return {"mode": mode, "type": "ask", "text": cmd["ask"], "choices": cmd.get("choices", []), "list": cmd.get("list", [])}
+        return {"mode": mode, "type": "ask", "text": cmd["ask"], "choices": cmd.get("choices", []), "list": cmd.get("list", []), "need": bool(cmd.get("need"))}
     return finish(prob, placements, cmd["actions"], "", bool(cmd.get("what_if")), preview, mode)
 
 
@@ -1119,6 +1132,12 @@ def finish(prob: Problem, placements: list, actions: list, text: str, what_if: b
     return out
 
 
+_ASKS = re.compile(r"ไหม|มั้ย|ไหนบ้าง|กี่|ทำไม|อะไรบ้าง|หรือเปล่า|รึเปล่า|หรือยัง|คนไหน|เท่าไ")
+_IFS = re.compile(r"^\s*(ถ้า|หาก|สมมติ)")
+_ORDER = re.compile(r"แก้|เปลี่ยน|เพิ่ม|ลบ|ย้าย|สลับ|ปิด|เปิด|ตั้ง|ยกเลิก|ลา|ไม่ว่าง|จัด|ห้าม")
+_DONE = re.compile(r"(แก้|เปลี่ยน|เพิ่ม|ลบ|ย้าย|สลับ|ปิด|เปิด|ตั้ง|ยกเลิก|บันทึก|ดำเนินการ|จัด|ทำ).{0,120}(แล้ว|เรียบร้อย|สำเร็จ)", re.S)
+
+
 def _llm_turn(state: dict, hist: list, texts: list, facts, preview: Callable) -> dict:
     prob, files, conds, placements = state["problem"], state["files"], state["conditions"], state["placements"]
     hist = hist[-6:]
@@ -1138,15 +1157,21 @@ def _llm_turn(state: dict, hist: list, texts: list, facts, preview: Callable) ->
             return {"mode": "llm", "type": "answer", "text": reply[:1500]}
         text = str(obj.get("text") or "").strip()[:1500]
         raw = [a for a in obj.get("actions") or [] if isinstance(a, dict)] if obj.get("type") == "propose" else []
-        if not raw and obj.get("type") == "ask":   # the model asks: what the rules can already read, or ask with buttons, spares the user a round
-            own = parse_command(prob, files, conds, hist[-1]["content"])
-            if own and own.get("actions"):
-                out = finish(prob, placements, own["actions"], "", bool(own.get("what_if")), preview, "llm")
-                if out["type"] == "propose" or out.get("choices") or out.get("list"):
-                    return out
-            elif own and own.get("choices"):
-                return {"mode": "llm", "type": "ask", "text": own["ask"], "choices": own["choices"], "list": own.get("list", [])}
-        if not raw:
+        if not raw:   # no command: what the rules can read themselves (a card, a choice of buttons, facts from the data) beats a needless question or a refusal
+            own, last = {}, hist[-1]["content"]
+            asks = bool(_ASKS.search(last)) and not _IFS.search(last)
+            try:
+                own = _rule_turn(state, hist if obj.get("type") == "ask" else hist[-1:], facts, preview, "llm")
+            except ChatError:
+                pass
+            if own.get("type") == "propose" and not asks or own.get("choices") or own.get("list") or own.get("open") or own.get("need"):
+                return own
+            if _DONE.search(text) and _ORDER.search(last) and not asks:   # "done!" while nothing was done: never shown
+                if attempt == 0:
+                    msgs = msgs + [{"role": "assistant", "content": mask.hide(reply)},
+                                   {"role": "user", "content": "NOTHING was changed: only type propose with actions changes anything. Reply again with the JSON object: propose the actions, or ask for what is missing."}]
+                    continue
+                return {"mode": "llm", "type": "ask", "text": "ยังไม่ได้เปลี่ยนอะไร เพราะยังอ่านคำสั่งไม่ครบ ช่วยพิมพ์อีกครั้งให้มีชื่อหรือรหัส และค่าที่ต้องการ"}
             return {"mode": "llm", "type": "ask" if obj.get("type") == "ask" else "answer", "text": text or "ช่วยบอกให้ชัดขึ้นอีกนิดได้ไหม"}
         mine = [a for a in raw if a.get("action") in CHANGES + READS]
         rules, rejected = assistant._validate_all(prob, [a for a in raw if a.get("action") not in CHANGES + READS])
