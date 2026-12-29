@@ -62,7 +62,7 @@ def find_teachers(prob, text):
     """Teachers named in the text: by name (with or without the title written in the data: "ครูสุภาดา" finds "นางสาวสุภาดา คำตา")
     or by the id written in the file ("T05", "TX06")."""
     found = _best([(t.id, t.name) for t in prob.teachers.values()], text, TITLE)
-    taken = {i for i, _ in found}
+    taken, at = {i for i, _ in found}, {pos for _i, pos in found}
     extra = []
     for t in prob.teachers.values():
         if t.id in taken:
@@ -71,7 +71,7 @@ def find_teachers(prob, text):
         if m is None:
             first = re.sub(_PERSON_TITLE, "", _title_free(t.name)).strip().split()
             if first and len(first[0]) >= 3:
-                m = re.search(TITLE + r"\s*" + re.escape(first[0]), text, re.I)
+                m = next((x for x in re.finditer(TITLE + r"\s*" + re.escape(first[0]), text, re.I) if x.start() not in at), None)   # a full name already read there means that one person
         if m:
             extra.append((t.id, m.start()))
     return sorted(found + extra, key=lambda x: x[1])

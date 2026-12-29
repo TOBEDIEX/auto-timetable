@@ -11,6 +11,7 @@ import io
 import json
 import re
 from collections import defaultdict
+from functools import lru_cache
 from dataclasses import dataclass, asdict
 from typing import Optional
 
@@ -109,7 +110,20 @@ def _norm(s: str) -> str:
 
 def _fz(s: str) -> str:
     """Aggressive normalisation for fuzzy header matching (drops spaces and punctuation)."""
-    return re.sub(r"[\s_\-\.\(\)\[\]:/\\,*#]+", "", str(s or "").strip().lower())
+    return _fz_text(str(s or ""))
+
+
+@lru_cache(maxsize=50000)
+def _fz_text(s: str) -> str:
+    return re.sub(r"[\s_\-\.\(\)\[\]:/\\,*#]+", "", s.strip().lower())
+
+
+@lru_cache(maxsize=200000)
+def _alike(h: str, fa: str) -> float:
+    """How alike two texts are (difflib); 0 when their lengths alone already rule out the 0.8 the caller asks for."""
+    if 2 * min(len(h), len(fa)) < 0.8 * (len(h) + len(fa)):
+        return 0.0
+    return difflib.SequenceMatcher(None, h, fa).ratio()
 
 
 def _map_headers(table: str, headers: list[str], override: Optional[dict] = None) -> dict:
@@ -138,8 +152,8 @@ def _map_headers(table: str, headers: list[str], override: Optional[dict] = None
                         sc = 1.0
                     elif passno == 2 and len(fa) >= 4 and (fa in h or (len(h) >= 4 and h in fa)):
                         sc = 0.9
-                    elif passno == 3 and len(fa) >= 4 and difflib.SequenceMatcher(None, h, fa).ratio() >= 0.8:
-                        sc = difflib.SequenceMatcher(None, h, fa).ratio()
+                    elif passno == 3 and len(fa) >= 4 and _alike(h, fa) >= 0.8:
+                        sc = _alike(h, fa)
                     else:
                         continue
                     if sc > best_score:
@@ -151,7 +165,12 @@ def _map_headers(table: str, headers: list[str], override: Optional[dict] = None
 
 
 def _header_score(table: str, headers: list[str]) -> int:
-    m = _map_headers(table, headers)
+    return _header_score_of(table, tuple(headers))
+
+
+@lru_cache(maxsize=20000)
+def _header_score_of(table: str, headers: tuple) -> int:   # the same first rows are asked about again and again (every table kind, every page)
+    m = _map_headers(table, list(headers))
     return sum(2 if f in REQUIRED[table] else 1 for f in m)
 
 

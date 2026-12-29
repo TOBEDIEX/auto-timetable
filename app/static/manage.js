@@ -93,34 +93,39 @@ $("#mgd_cancel").addEventListener("click", () => $("#mgdlg").close());
 
 async function mgSend(body) {
   if (MG.busy) return false; MG.busy = true;
+  let d;
   try {
-    await api("/api/manage/save", { json: { key: MG.t.key, version: MG.t.version, ...body } });
+    d = await api("/api/manage/save", { json: { key: MG.t.key, version: MG.t.version, ...body } });
   } catch (e) { MG.busy = false; throw e; }
   MG.busy = false;
-  window.hasSchedule = false;
+  if (!d.kept) window.hasSchedule = false;
   try { await syncStepLocks(); if (typeof loadOverview === "function") await loadOverview(); } catch { /* the menu card refreshes later */ }
+  if (d.kept) { renderConditions(d.conditions); await loadSchedule(); }
   await loadManage();
-  return true;
+  if (d.kept && d.lost.length) toast("เงื่อนไขที่ใช้ต่อไม่ได้: " + d.lost.join(" · "), 9000);
+  if (d.regenerate) regenerate([d.text]);
+  return d;
 }
 
 $("#mgd_form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const values = {}; MG.t.columns.forEach((c) => { const el = $("#mgf_" + c.i); if (el) values[c.i] = el.value; });
   $("#mgd_save").disabled = true; $("#mgd_err").hidden = true;
-  try { await mgSend({ op: MG.mode, row: MG.row ? MG.row.r : undefined, values }); }
+  let saved;
+  try { saved = await mgSend({ op: MG.mode, row: MG.row ? MG.row.r : undefined, values }); }
   catch (er) { $("#mgd_err").textContent = er.message; $("#mgd_err").hidden = false; $("#mgd_save").disabled = false; return; }
   $("#mgd_save").disabled = false; $("#mgdlg").close();
-  toast("บันทึกแล้ว ระบบอ่านข้อมูลทั้งหมดใหม่" + (MG.hasSchedule ? "" : ""), 4500);
+  if (!saved.regenerate && !(saved.lost || []).length) toast("บันทึกแล้ว", 4500);
 });
 
 async function mgDelete(r) {
   const nm = r.cells.filter((x) => x).slice(0, 2).join(" · ");
-  if (!confirm(`ลบ “${nm}” ใช่หรือไม่?` + (MG.hasSchedule || MG.conds ? "\n\nตารางที่จัดไว้และเงื่อนไขจะถูกล้าง ต้องจัดตารางใหม่" : ""))) return;
+  if (!confirm(`ลบ “${nm}” ใช่หรือไม่?` + (MG.hasSchedule ? "\n\nคาบที่ใช้ข้อมูลนี้จะถูกจัดที่ใหม่ คาบอื่นอยู่ที่เดิม" : ""))) return;
   try { await mgSend({ op: "delete", row: r.r }); }
   catch (e) {
     if (!/ยังถูกใช้อยู่/.test(e.message)) { toast(e.message, 7000); return; }
-    if (!confirm(`${e.message}\n\nลบต่อไปหรือไม่? (ระบบจะแจ้งที่หน้า ตรวจสอบ ว่ามีรายการที่ต้องแก้)`)) return;
+    if (!confirm(`${e.message}\n\nลบต่อไปหรือไม่? (ระบบจะแจ้งที่หน้า ตรวจสอบ ว่ามีรายการที่ต้องแก้ และถ้าข้อมูลที่เหลือจัดตารางไม่ได้ ตารางกับเงื่อนไขเดิมจะถูกล้าง)`)) return;
     try { await mgSend({ op: "delete", row: r.r, force: true }); } catch (e2) { toast(e2.message, 7000); return; }
   }
-  toast("ลบแล้ว ระบบอ่านข้อมูลทั้งหมดใหม่", 4500);
+  toast("ลบแล้ว", 4500);
 }

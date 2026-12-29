@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import admin as adm, archives, assistant, conditions as conditions_mod, editing, filecheck, loader, merge, official, sample, security, views
-from . import weeks, college_logos, explain, fontsel, manage, privacy, report_pdf, report_xlsx, rubric, sections, sections_sample, severity, shortfall as sf, sources, store, users
+from . import weeks, college_logos, explain, fontsel, livechat, manage, privacy, report_pdf, report_xlsx, rubric, sections, sections_sample, severity, shortfall as sf, sources, store, users
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import DAY_NAMES, DAY_SHORT, Placement, Problem
@@ -64,6 +64,7 @@ class State:
         self.current: Optional[str] = None
         self.jobs: dict[str, dict] = {}
         self.undo: list = []
+        self.chat_undo: list = []   # what the live chat can take back: whole earlier states, newest last (memory only)
         self.week_items: list[dict] = []   # changes for single calendar weeks (see weeks.py), valid for the run in week_run only
         self.week_run: Optional[str] = None
         self.fix_log: dict = {"total": 0, "groups": []}
@@ -944,6 +945,7 @@ def _adopt(prob: Problem, issues: list, source: str, method: str = "cpsat", qual
         S.runs.clear()
         S.current = None
         S.undo.clear()
+        S.chat_undo.clear()
         S.conditions = []
         conditions_mod.default_conditions(prob, S.conditions)   # the organisers' rule: common subjects are studied by pairs of groups, from the start
         S.file_report = files or []
@@ -1131,8 +1133,9 @@ async def manage_rows(key: str, q: str = "", offset: int = 0, limit: int = 100, 
 
 
 @app.post("/api/manage/save")
-async def manage_save(request: Request, _: dict = Depends(admin)):
-    """One add / edit / delete of a row of a master-data table (checked first), then the files are read again."""
+async def manage_save(request: Request, u: dict = Depends(admin)):
+    """One add / edit / delete of a row of a master-data table (checked first), then the files are read again. A timetable and conditions that exist are
+    kept as far as they still hold (the same way as an order in the chat)."""
     body = await _json(request)
     if _job_running():
         raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จ (หรือกดยกเลิก) ก่อนแก้ข้อมูล")
@@ -1145,7 +1148,22 @@ async def manage_save(request: Request, _: dict = Depends(admin)):
         raise HTTPException(422, str(e))
     idx = next(t["idx"] for t in manage.tables(files) if t["key"] == str(body.get("key")))
     sheet = next(t["sheet"] for t in manage.tables(files) if t["key"] == str(body.get("key")))
-    return _commit_file_edit(idx, sheet, edits)
+    if not S.problem or (S.current_run() is None and not S.conditions):
+        return _commit_file_edit(idx, sheet, edits)
+    name, data = _source(idx)
+    try:
+        files[idx] = (name, sources.apply_edits(name, data, sheet, edits))
+    except sources.SourceError as e:
+        raise HTTPException(422, str(e))
+    title = next(t["title"] for t in manage.tables(files) if t["key"] == str(body.get("key")))
+    text = {"add": "เพิ่ม", "delete": "ลบ"}.get(str(body.get("op")), "แก้ไข") + f"ข้อมูล{title}"
+    try:
+        sim = _live_store([], text, u, (files, text))
+    except livechat.ChatError as e:
+        if body.get("force"):   # the person was told that the rest of the data may no longer be usable, and said yes
+            return _commit_file_edit(idx, sheet, edits)
+        raise HTTPException(422, str(e))
+    return {"ok": True, "edited_file": name, "kept": True, "regenerate": sim["regenerate"], "lost": sim["lost"], "conditions": S.conditions, "text": text}
 
 
 def _grid_settings() -> dict:
@@ -1740,6 +1758,224 @@ async def joint_mode_put(request: Request, _: dict = Depends(admin)):
     return {**_joint_mode(), "conditions": S.conditions}
 
 
+# ---------------------------------------------------------------- live chat: order any change in plain Thai (see livechat.py)
+def _live_state() -> dict:
+    r = S.current_run()
+    items = _week_items_now(r)[0] if r else []
+    return {"problem": S.problem, "conditions": S.conditions, "placements": list(r.placements) if r else [], "files": list(S.sources), "week_items": items}
+
+
+def _live_sim(commands, edited=None) -> dict:
+    """The commands done on a copy (nothing live changes). A change that would leave data the system refuses to schedule is refused here."""
+    def ingest(files):
+        try:
+            return _ingest(files, [])
+        except HTTPException as e:
+            raise livechat.ChatError(str(e.detail))
+    sim = livechat.simulate(_live_state(), commands, ingest, edited)
+    if sim["read"]:
+        _p, issues, report, found = sim["read"]
+        for e in report:
+            if e.get("idx") is not None and e["file"].split(" › ")[0] in set(S.edited) | _changed_names(sim["files"]):
+                e["edited"] = True
+        sim["issues"], sim["report"] = issues, report
+        sim["findings"] = [f for f in found if f.get("stage") != 3] + filecheck.feasibility(sim["problem"])
+        gate = severity.assess(sim["findings"], report, sim["problem"])
+        if gate["stop"] and not _gate()["stop"]:
+            raise livechat.ChatError("ทำไม่ได้ เพราะข้อมูลจะเสียจนจัดตารางไม่ได้: " + "; ".join(i["message"] for i in gate["items"][:2]))
+    return sim
+
+
+def _changed_names(files) -> set:
+    old = dict(S.sources)
+    return {n for n, d in files or [] if old.get(n) != d}
+
+
+def _live_view(sim: dict) -> dict:
+    """What the card shows about a simulated change."""
+    return {k: sim[k] for k in ("commands", "lost", "loose", "kept", "blocks", "regenerate", "fresh", "has_schedule")} | {"data": sim["files"] is not None}
+
+
+def _live_remember(text: str) -> None:
+    """Keep the state before a chat order. The objects are never changed in place afterwards: every order works on copies of them."""
+    r = S.current_run()
+    S.chat_undo.append({"text": text, "at": time.time(), "problem": S.problem, "conditions": S.conditions, "run": r, "sources": list(S.sources), "edited": set(S.edited),
+                        "findings": S.findings, "file_report": S.file_report, "fix_log": S.fix_log, "week_items": list(S.week_items), "week_run": S.week_run})
+    del S.chat_undo[:-5]
+
+
+def _live_files(sim: dict) -> None:
+    if sim.get("files") is None:
+        return
+    source = S.fix_log.get("source", "")
+    S.edited = set(S.edited) | _changed_names(sim["files"])
+    S.sources, S.sources_dirty = list(sim["files"]), True
+    S.fix_log = {**_fix_groups(sim["issues"]), "source": source}
+    S.file_report, S.findings = sim["report"], sim["findings"]
+
+
+def _live_guard(what: str) -> None:
+    if not S.problem:
+        raise HTTPException(400, "ยังไม่ได้นำเข้าข้อมูล")
+    if _job_running():
+        raise HTTPException(409, f"กำลังจัดตารางอยู่ รอให้เสร็จ (หรือกดยกเลิก) ก่อน{what}")
+
+
+def _live_check(commands) -> None:
+    if any(isinstance(c, dict) and c.get("action") != "data_edit" for c in commands or []):
+        _refuse_if_stopped("สั่งงานนี้")   # with fatal data only repairing the data stays open
+
+
+@app.get("/api/live/status")
+async def live_status(_: dict = Depends(admin)):
+    ex = []
+    if S.problem and S.problem.teachers:
+        p, has = S.problem, S.current_run() is not None
+        ts = sorted(p.teachers.values(), key=lambda t: t.id)
+        busy = {c.teacher_id for c in p.courses.values()}
+        t = next((t for t in ts if t.id in busy), ts[0])
+        ex = ["ห้องไหนว่างวันพุธบ่าย", f"{t.name} ลาพรุ่งนี้", f"ถ้า{t.name} ไม่ว่างวันศุกร์ จะเป็นยังไง", f"ตารางของ {t.name}"] if has else \
+             [f"เปลี่ยนชื่อครู {t.id} เป็น ", "เพิ่มห้อง ", f"{t.name} ไม่ว่างวันศุกร์บ่าย"]
+    return {"llm": assistant.llm_available(), "examples": ex, "undo": S.chat_undo[-1]["text"] if S.chat_undo else None}
+
+
+@app.post("/api/live/chat")
+def live_chat(body: dict, _: dict = Depends(admin)):
+    """One turn of the live chat: an answer, a question, or a card with commands to confirm. Changes nothing.
+    A plain def: the model and the simulation run in a worker thread, so the other users of the server are not held up."""
+    if not S.problem:
+        return {"mode": "rule", "type": "answer", "text": "ยังไม่ได้เปิดข้อมูลวิทยาลัย อัปโหลดไฟล์หรือเลือกวิทยาลัยก่อน แล้วสั่งได้เลย"}
+    facts, r = None, S.current_run()
+    if r:
+        facts, _un = assistant.summary_lines({"verification": r.verification, "metrics": r.metrics, "comparison": r.comparison, "unplaced": r.unplaced})
+
+    def preview(commands):
+        g = _gate()
+        if g["stop"] and any(c.get("action") != "data_edit" for c in commands):
+            raise livechat.ChatError(severity.stop_message(g, "สั่งงานนี้"))
+        return _live_view(_live_sim(commands))
+    try:
+        return livechat.turn(_live_state(), body.get("messages"), facts, preview)
+    except livechat.ChatError as e:
+        return {"mode": "rule", "type": "ask" if e.choices else "answer", "text": str(e), "choices": e.choices}
+
+
+def _live_run(sim: dict):
+    """The timetable of a simulated change: the blocks that still hold, checked afresh."""
+    from dataclasses import replace
+    r = S.current_run()
+    if r is None:
+        return None
+    new = replace(r, placements=list(sim["placements"]), unplaced=list(r.unplaced), trace=list(r.trace))
+    prob = sim["problem"]
+    new.verification, new.metrics = verify(prob, new.placements), compute_metrics(prob, new.placements, S.weights)
+    placed = {(p.course_id, p.index) for p in new.placements}
+    new.unplaced = [u for u in new.unplaced if u["course_id"] in prob.courses and (u["course_id"], u.get("index")) not in placed]
+    return new
+
+
+def _live_store(commands, text, u: dict, edited=None) -> dict:
+    """Simulate on the state of this moment and store the result; the state before it is remembered. Raises ChatError with nothing changed."""
+    ws = _ws()
+    with S.lock:
+        sim = _live_sim(commands, edited)
+        text = text or " · ".join(c["text"] for c in sim["commands"])
+        old_placements, run = S.current_run() and list(S.current_run().placements), _live_run(sim)
+        _live_remember(text)
+        _live_files(sim)
+        S.problem, S.conditions = sim["problem"], sim["conditions"]
+        S.drafts.clear()
+        if run is not None:
+            S.runs[run.id] = run
+            S.current = run.id
+            if sim["files"] is not None or sim["regenerate"]:
+                S.undo.clear()   # single-block undo steps describe the timetable before this change
+            elif sim["moves"]:
+                S.undo.append(old_placements)
+                del S.undo[:-30]
+        if sim["week_items"]:
+            if S.week_run != run.id:
+                S.week_items, S.week_run = [], run.id
+            S.week_items = (S.week_items + sim["week_items"])[-2000:]
+    if sim["files"] is None:
+        _refresh_findings()
+    save_state()
+    _audit(u, "data_edit" if edited else "live_chat", ws.college_id, ws.college_name, text[:500])
+    return sim
+
+
+@app.post("/api/live/do")
+def live_do(body: dict, u: dict = Depends(admin)):
+    """The administrator pressed the button on the card: the same commands, simulated again on the state of this moment, then stored."""
+    _live_guard("สั่งงาน")
+    commands = body.get("commands")
+    _live_check(commands)
+    try:
+        sim = _live_store(commands, None, u)
+    except livechat.ChatError as e:
+        raise HTTPException(409, str(e))
+    text = " · ".join(c["text"] for c in sim["commands"])
+    return {"done": [c["text"] for c in sim["commands"]], "regenerate": sim["regenerate"], "fresh": sim["fresh"], "conditions": S.conditions, "data": sim["files"] is not None,
+            "week": sim["week_items"][0]["week"] if sim["week_items"] else None, "undo": text}
+
+
+@app.post("/api/live/undo")
+def live_undo(u: dict = Depends(admin)):
+    """Back to the state before the last chat order (data, conditions, timetable and weekly changes together)."""
+    _live_guard("ย้อนกลับ")
+    ws = _ws()
+    with S.lock:
+        if not S.chat_undo:
+            raise HTTPException(400, "ไม่มีคำสั่งให้ย้อนกลับ")
+        b = S.chat_undo.pop()
+        cur = S.current_run()
+        if b["run"] is None and cur is not None:   # a first timetable was made since: it is not thrown away, only the blocks that no longer fit
+            b["run"] = _live_run({"problem": b["problem"], "placements": livechat.still_valid(S.problem, b["problem"], list(cur.placements))})
+        S.problem, S.conditions, S.sources, S.edited = b["problem"], b["conditions"], b["sources"], b["edited"]
+        S.findings, S.file_report, S.fix_log = b["findings"], b["file_report"], b["fix_log"]
+        S.week_items, S.week_run, S.sources_dirty = b["week_items"], b["week_run"], True
+        S.undo.clear()
+        S.drafts.clear()
+        if b["run"] is not None:
+            S.runs[b["run"].id] = b["run"]
+            S.current = b["run"].id
+    save_state()
+    _audit(u, "live_undo", ws.college_id, ws.college_name, b["text"][:500])
+    return {"undone": b["text"], "conditions": S.conditions, "undo": S.chat_undo[-1]["text"] if S.chat_undo else None}
+
+
+@app.post("/api/live/whatif")
+def live_whatif(body: dict, _: dict = Depends(admin)):
+    """Try the commands on a copy and make the timetable they would give, as a draft beside the main one (read and used through /api/shortfall)."""
+    _live_guard("ลองผล")
+    _need_run()
+    commands = body.get("commands")
+    _live_check(commands)
+    try:
+        sim = _live_sim(commands)
+    except livechat.ChatError as e:
+        raise HTTPException(409, str(e))
+    if sim["week_items"]:
+        raise HTTPException(400, "การลาเฉพาะวันดูผลได้จากการ์ดแล้ว ไม่ต้องลองจัด")
+    draft_id = uuid.uuid4().hex[:8]
+    draft = {"id": draft_id, "problem": sim["problem"], "conditions": sim["conditions"], "option": {"text": " · ".join(c["text"] for c in sim["commands"])}, "base": S.problem,
+             "sig": _draft_sig(), "run": None, "summary": None, "live": {k: sim.get(k) for k in ("files", "issues", "report", "findings")}}
+    if not sim["regenerate"]:
+        from dataclasses import replace
+        draft["run"] = replace(_live_run(sim), id=uuid.uuid4().hex[:8], seconds=0.0)
+    with S.lock:
+        S.drafts[draft_id] = draft
+        while len(S.drafts) > 3:
+            S.drafts.pop(next(iter(S.drafts)))
+    if draft["run"]:
+        return {"job_id": None, "draft_id": draft_id}
+    try:
+        return {"job_id": _start_job("cpsat", 42, adm.clamp_limit(None, auto_time_limit(sim["problem"], "normal")), False, keep=None if sim["fresh"] else list(sim["placements"]), draft=draft), "draft_id": draft_id}
+    except HTTPException:
+        S.drafts.pop(draft_id, None)
+        raise
+
+
 @app.get("/api/assistant/explain")
 async def assistant_explain(_: dict = Depends(user)):
     r = _need_run()
@@ -2090,6 +2326,11 @@ async def shortfall_apply(request: Request, _: dict = Depends(admin)):
             raise HTTPException(409, "กำลังจัดตารางอยู่ รอให้เสร็จก่อน")
         if d["sig"] != _draft_sig():
             raise HTTPException(409, "ข้อมูลหรือตารางหลักเปลี่ยนไปหลังจากสร้างฉบับร่างนี้ กรุณาลองจัดใหม่")
+        if d.get("live"):   # a what-if from the live chat: it may carry changed files, and it can be taken back like any chat order
+            _live_remember(d["option"]["text"])
+            _live_files(d["live"])
+        else:
+            S.chat_undo.clear()   # the states kept for the chat's undo describe another line of changes
         S.problem = d["problem"]
         S.conditions = d["conditions"]
         S.runs[d["run"].id] = d["run"]

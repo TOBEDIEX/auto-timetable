@@ -8,6 +8,7 @@
 <link rel="preload" href="/static/fonts/IBMPlexSansThai-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/BaiJamjuree-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/livechat.css">
 <link rel="stylesheet" href="/static/desktop.css" media="screen">
 </head>
 <body>
@@ -69,6 +70,7 @@
 <!-- ชุดไอคอน -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-mark" viewBox="0 0 32 32"><rect x="2" y="2" width="12" height="12" rx="3" fill="var(--brand)"/><rect x="18" y="2" width="12" height="12" rx="3" fill="var(--h2)"/><rect x="2" y="18" width="12" height="12" rx="3" fill="var(--h4)"/><rect x="18" y="18" width="12" height="12" rx="3" fill="var(--ink)"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-5 4v-4H4zM8 9h8M8 12h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></symbol>
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
   <symbol id="i-college" viewBox="0 0 24 24"><path d="M3 21h18M5 21V9l7-5 7 5v12M9 21v-6h6v6M12 11h.01" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-checkc" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-4-9 3 3 5-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -172,7 +174,7 @@
       <div class="cdhead"><h3 id="mgd_title"></h3><button type="button" class="cdx" id="mgd_cancel" aria-label="ปิด">×</button></div>
       <div class="cdbody">
         <div id="mgd_fields" class="mgfields"></div>
-        <p class="mgwarn" id="mgd_warn" hidden>บันทึกแล้ว ตารางและเงื่อนไขที่ตั้งไว้เดิมจะถูกล้าง ต้องจัดตารางใหม่</p>
+        <p class="mgwarn" id="mgd_warn" hidden>แก้แล้วตารางและเงื่อนไขเดิมยังอยู่ ระบบจะย้ายเฉพาะคาบที่ใช้ต่อไม่ได้</p>
         <p class="msg e" id="mgd_err" role="alert" hidden></p>
         <div class="mgbtns"><button type="submit" class="btn primary" id="mgd_save">บันทึก</button><button type="button" class="btn out" onclick="document.getElementById('mgdlg').close()">ยกเลิก</button></div>
       </div>
@@ -406,7 +408,7 @@
           <div class="mgtabs" id="mg_tabs" role="tablist" aria-label="ตารางข้อมูล"></div>
           <div class="mghead"><div><h3 id="mg_title"></h3><p class="muted" id="mg_hint"></p><small class="muted" id="mg_file"></small></div>
             <div class="mgtools"><input type="search" id="mg_q" placeholder="ค้นหาในตารางนี้" aria-label="ค้นหาในตารางนี้" autocomplete="off"><button type="button" class="btn primary" id="mg_add">+ เพิ่ม</button></div></div>
-          <p class="mgwarn" id="mg_warn" hidden>มีตารางหรือเงื่อนไขที่ตั้งไว้แล้ว ถ้าบันทึกการแก้ไข ระบบจะล้างตารางและเงื่อนไขเดิม แล้วต้องกดจัดตารางใหม่</p>
+          <p class="mgwarn" id="mg_warn" hidden>แก้แล้วตารางและเงื่อนไขเดิมยังอยู่ ระบบจะย้ายเฉพาะคาบที่ใช้ต่อไม่ได้</p>
           <div class="tablewrap"><table id="mg_table"></table></div>
           <p class="muted" id="mg_none" hidden></p>
           <div class="mgpager"><span class="muted" id="mg_range"></span><span><button type="button" class="btn sm out" id="mg_prev">ก่อนหน้า</button> <button type="button" class="btn sm out" id="mg_next">ถัดไป</button></span></div>
@@ -657,7 +659,13 @@
             <div class="row" id="sp_apply_row" hidden><button class="btn primary lg" id="sp_apply" type="button">ใช้ข้อกำหนดเหล่านี้ แล้วจัดตารางใหม่</button><button class="btn linkish" id="sp_clear" type="button">ล้างรายการ</button></div>
           </section>
 
-          <section class="panel step p-cond">
+          <section class="panel step p-cond lcafter">
+            <h3>จัดตารางแล้ว อยากเปลี่ยนอะไรอีก</h3>
+            <p class="lead">สั่งผ่านแชทมุมขวาล่างได้ทุกหน้า ทั้งแก้ข้อมูล ย้ายคาบ และเพิ่มเงื่อนไข ส่วนหน้านี้ใช้ดูและยกเลิกเงื่อนไขที่ตั้งไว้</p>
+            <div class="row"><button class="btn primary" type="button" data-lcopen>เปิดแชทสั่งงาน</button><button class="btn linkish" type="button" id="spec_show">ตั้งข้อกำหนดแบบเลือกจากรายการ</button></div>
+          </section>
+
+          <section class="panel step p-cond lcbefore">
             <h3><span id="step1title">บอกสิ่งที่อยากเปลี่ยน</span> <span class="pill" id="llmmode">rule-based</span></h3>
             <p class="lead">พิมพ์เป็นภาษาไทย แล้วระบบจะสรุปให้ตรวจก่อนใช้ เช่น “ครูสมชายไม่ว่างวันศุกร์”</p>
             <label class="whytoggle muted"><input type="checkbox" id="ai_showwhy"> แสดงวิธีที่ผู้ช่วยคิดและตีความข้อความ</label>
@@ -1028,10 +1036,19 @@
         <div class="row"><a class="btn sm out" href="/api/me/data" download="my_data.json">ดาวน์โหลดข้อมูลของฉัน</a><button class="btn sm out" type="button" id="pw_delreq">ขอลบบัญชี</button><button class="link" type="button" data-privacy>ประกาศความเป็นส่วนตัว</button></div></div>
     </form>
   </dialog>
+  <button class="lcfab admin-only" id="lc_open" type="button" aria-expanded="false" aria-controls="lc" hidden><svg aria-hidden="true"><use href="#i-chat"/></svg>สั่งงาน AI<span id="lc_dot" hidden></span></button>
+  <section class="lc" id="lc" role="dialog" aria-label="แชทสั่งงาน" hidden>
+    <header><div><b>สั่งงาน AI</b><small id="lc_mode"></small></div>
+      <button class="btn sm linkish" type="button" id="lc_undo" hidden>ย้อนกลับ</button><button class="btn sm linkish" type="button" id="lc_close">ปิด</button></header>
+    <div class="chatlog" id="lc_log" aria-live="polite"></div>
+    <div id="lc_ex" aria-label="ตัวอย่างคำสั่ง"></div>
+    <form onsubmit="return false"><input id="lc_text" type="text" maxlength="1000" autocomplete="off" placeholder="พิมพ์คำสั่งหรือคำถาม" aria-label="คำสั่งถึง AI"><button class="btn primary" type="button" id="lc_go">ส่ง</button></form>
+  </section>
   </div>
 </div>
 <script src="/static/app.js"></script>
 <script src="/static/files.js"></script>
 <script src="/static/manage.js"></script>
+<script src="/static/livechat.js"></script>
 </body>
 </html>

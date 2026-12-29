@@ -13,6 +13,7 @@ Kinds
 """
 from __future__ import annotations
 
+import copy
 import re
 import uuid
 from collections import defaultdict
@@ -1005,10 +1006,12 @@ def apply_conditions(prob: Problem, actions: list[dict], existing: list[dict]) -
         clean, _err = validate(prob, a)  # re-validate: never trust the client
         if not clean:
             continue
+        src = copy.deepcopy(clean)
         rec = _apply_one(prob, clean, existing)
         if rec is None:
             skipped.append(clean["text"] + " (มีอยู่แล้ว)")
             continue
+        rec["src"] = src   # the checked action itself: what puts this condition back after the files are read again
         out.append(rec)
         existing.append(rec)
     return out, skipped

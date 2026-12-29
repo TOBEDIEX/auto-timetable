@@ -1190,7 +1190,7 @@ async function loadScheduleInner() {
     ["", "⏱", m.latest_end ? `เลิกช้าสุด ${m.latest_end} น.` : "เลิกช้าสุด –", m.late_group_days ? `${m.late_group_days} วันเรียนของกลุ่มเลิกหลัง 16:00${m.late_forced_min ? " (เลี่ยงไม่ได้อย่างน้อย " + m.late_forced_min + ")" : ""}` : "ไม่มีวันเรียนที่เลิกหลัง 16:00"],
   ].map(([c, ic, t, s]) => `<div class="sumi ${c}"><i>${ic}</i><div><b>${esc(t)}</b><span>${esc(s)}</span></div></div>`).join("");
   paintShortBar(missingN);
-  if (missingN && me && me.role === "admin") {   // an incomplete timetable is never left silent: the method is offered once for each timetable
+  if (missingN && me && me.role === "admin" && $("#lc").hidden) {   // (the open chat offers it itself, with a button) an incomplete timetable is never left silent: the method is offered once for each timetable
     let seen = ""; try { seen = sessionStorage.getItem("tt_sf_offered") || ""; sessionStorage.setItem("tt_sf_offered", String(rep.run.id)); } catch { /* ignore */ }
     if (seen !== String(rep.run.id)) setTimeout(() => openShortfall(), 500);
   }
@@ -1829,16 +1829,16 @@ $$("#jm_seg button").forEach((b) => b.addEventListener("click", async () => {
 }));
 async function loadConditions() { try { renderConditions(await api("/api/conditions")); } catch { /* ignore */ } }
 
-function showNotice(kind, html) { const n = $("#notice"); n.className = "notice " + kind; n.innerHTML = html; n.hidden = false; n.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+function showNotice(kind, html) { const n = $("#notice"); n.className = "notice " + kind; n.innerHTML = html; n.hidden = false; n.scrollIntoView({ block: "nearest", behavior: "smooth" }); if (kind !== "busy" && window.lcNotice) window.lcNotice(kind, html); }
 function goTab(name) { const b = $(`#subnav button[data-s="${name}"]`); if (b) b.click(); window.scrollTo({ top: 0, behavior: "smooth" }); }
 
-async function regenerate(reasons) {
+async function regenerate(reasons, fresh) {   // fresh: a whole new timetable; otherwise the old one is disturbed as little as possible
   if (busyRegen) return;
   busyRegen = true; $("#go").disabled = true;
   const why = `<ul class="why">${reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
-  showNotice("busy", `<b>กำลังจัดตารางใหม่ตามเงื่อนไขที่เปลี่ยน</b>${why}<div class="bar2"><i id="nbar" style="width:3%"></i></div><p class="muted" id="ntext" style="margin:6px 0 0">เริ่มทำงาน…</p>`);
+  showNotice("busy", `<b>กำลังปรับตารางตามสิ่งที่เปลี่ยน</b>${why}<div class="bar2"><i id="nbar" style="width:3%"></i></div><p class="muted" id="ntext" style="margin:6px 0 0">เริ่มทำงาน…</p>`);
   let jobId;
-  try { jobId = (await api("/api/generate", { json: { method: "cpsat", seed: 42, time_limit: null, quality: "normal", deterministic: false, stable: true } })).job_id; }
+  try { jobId = (await api("/api/generate", { json: { method: "cpsat", seed: 42, time_limit: null, quality: "normal", deterministic: false, stable: !fresh } })).job_id; }
   catch (e) { busyRegen = false; $("#go").disabled = false; showNotice("bad", `<b>จัดตารางใหม่ไม่ได้</b><p>${esc(e.message)}</p>`); return; }
   curJob = jobId;
   const finish = async (j) => {
@@ -1856,10 +1856,10 @@ async function regenerate(reasons) {
     if (una && una.ok) lines.push("ตรวจแล้ว ไม่มีคาบสอนในเวลาที่ครูไม่ว่าง");
     if (j.changes) {
       const mv = j.changes.moved, tot = j.changes.total;
-      lines.push(!mv ? "ตารางเดิมยังใช้ได้ ไม่มีบล็อกไหนย้าย" : mv <= 0.3 * tot ? `ย้ายเพียง ${mv.toLocaleString()} จาก ${tot.toLocaleString()} บล็อก ที่เหลืออยู่ที่เดิม` : `ต้องจัดใหม่เกือบทั้งตาราง ย้าย ${mv.toLocaleString()} จาก ${tot.toLocaleString()} บล็อก`);
+      lines.push(!mv ? "ตารางเดิมยังใช้ได้ ไม่มีบล็อกไหนย้าย" : mv <= 0.3 * tot ? `ย้ายเพียง ${mv.toLocaleString()} จาก ${tot.toLocaleString()} บล็อก ที่เหลืออยู่ที่เดิม` : `${mv > 0.7 * tot ? "ต้องจัดใหม่เกือบทั้งตาราง " : ""}ย้าย ${mv.toLocaleString()} จาก ${tot.toLocaleString()} บล็อก`);
     }
     const ok = clean && full;
-    showNotice(ok ? "good" : "warn", `<b>${ok ? "จัดตารางใหม่เสร็จแล้ว" : "จัดตารางใหม่แล้ว แต่มีเรื่องที่ต้องดู"}</b><div class="changed"><span>เงื่อนไขที่เปลี่ยน</span>${why}</div><ul class="res">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul><div class="row"><button class="btn primary" type="button" id="n_view">ดูตารางใหม่</button><button class="btn" type="button" id="n_close">ปิด</button></div>`);
+    showNotice(ok ? "good" : "warn", `<b>${ok ? "จัดตารางใหม่เสร็จแล้ว" : "จัดตารางใหม่แล้ว แต่มีเรื่องที่ต้องดู"}</b><div class="changed"><span>สิ่งที่เปลี่ยน</span>${why}</div><ul class="res">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul><div class="row"><button class="btn primary" type="button" id="n_view">ดูตารางใหม่</button><button class="btn" type="button" id="n_close">ปิด</button></div>`);
     $("#n_view").addEventListener("click", () => goTab("grid")); $("#n_close").addEventListener("click", () => ($("#notice").hidden = true));
     aiBubble("bot", `จัดตารางใหม่เสร็จแล้ว ${ok ? "ผลเรียบร้อย" : "มีเรื่องที่ต้องดู"} ดูรายละเอียดในกล่องด้านบนของหน้า`);
   };

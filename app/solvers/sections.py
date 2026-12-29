@@ -18,6 +18,7 @@ from .common import SolveResult, add_practice_cap, build_options
 
 W_GAP, W_OVER, W_SPREAD, W_WISH, W_KEEP = 10, 20, 2, 30, 50
 # (S1 free periods, S3 long days, S2 uneven days, teacher wishes, keeping the earlier time)
+STAY_ROOM = 20        # a block changes its room only when it must
 GROUP_DAY = 7         # S3: "a group studies at most 7 periods a day"
 
 
@@ -218,8 +219,8 @@ def _timing(prob, items, keep, seconds, seed, workers, rooms_inside: bool, show=
     return {i: (d, s, r) for (i, d, s, r), on in found.items() if on}, sv.status_name(status)
 
 
-def _rooms(prob, items, timed, seed, workers):
-    """A room for every timed block, the smallest that fits where possible. None when they cannot all get one."""
+def _rooms(prob, items, timed, seed, workers, prefer=None):
+    """A room for every timed block, the smallest that fits where possible (`prefer`: the room it had before, item -> room). None when they cannot all get one."""
     m = cp_model.CpModel()
     y, cell, costs = {}, defaultdict(list), []
     for i, (d, s, _r) in timed.items():
@@ -232,7 +233,7 @@ def _rooms(prob, items, timed, seed, workers):
             v = m.new_bool_var("")
             y[(i, rid)] = v
             mine.append(v)
-            costs.append(rank * v)
+            costs.append((0 if (prefer or {}).get(i) == rid else rank + (STAY_ROOM if (prefer or {}).get(i) else 0)) * v)
             for p in range(s, s + ln):
                 cell[(rid, d, p)].append(v)
         if not mine:
@@ -295,6 +296,65 @@ def first_fit(prob: Problem) -> SolveResult:
     return SolveResult("greedy", placements, [u.uid for u in prob.units() if u.uid not in done], "BASELINE", time.time() - t0, notes=["first fit"])
 
 
+def _frozen(prob, items, keep_map, level):
+    """The blocks that can stay where they are while the timetable is repaired: item -> (day, start).
+    Free: what is no longer allowed there, sits where a wish says no, clashes, or belongs to a teacher now over a limit; level 1 also frees the
+    other blocks of the teachers involved, level 2 those of the groups involved."""
+    cfg = prob.config
+    valid, bad = {}, set()
+    for i, it in enumerate(items):
+        want = keep_map.get((it["first"].id, it["key"][1]))
+        if want is None or want not in it["times"]:
+            bad.add(i)
+            continue
+        valid[i] = want
+        d, s = want
+        if any((d, p) in prob.teachers[it["first"].teacher_id].avoid or (cfg.soft_end is not None and p >= cfg.soft_end) for p in range(s, s + it["length"])):
+            bad.add(i)
+    busy, day, week = set(), defaultdict(int), defaultdict(int)
+    for i, (d, s) in valid.items():
+        if i in bad:
+            continue
+        it = items[i]
+        who = [("t", it["first"].teacher_id)] + [("g", c.group_id) for c in it["courses"]]
+        slots = {(*w, d, p) for w in who for p in range(s, s + it["length"])}
+        if slots & busy:
+            bad.add(i)
+            continue
+        busy |= slots
+        day[(it["first"].teacher_id, d)] += it["length"]
+        week[it["first"].teacher_id] += it["length"]
+    over = {t for (t, _d), n in day.items() if n > prob.teachers[t].max_per_day}
+    over |= {t for t, n in week.items() if prob.teachers[t].max_per_week is not None and n > prob.teachers[t].max_per_week}
+    over |= {t.id for t in prob.teachers.values() if t.every_day and week[t.id] and any(not day[(t.id, d)] for d in range(cfg.days))}
+    free = bad | {i for i, it in enumerate(items) if it["first"].teacher_id in over}
+    if level >= 1:
+        ts = over | {items[i]["first"].teacher_id for i in bad}
+        free |= {i for i, it in enumerate(items) if it["first"].teacher_id in ts}
+    if level >= 2:
+        gs = {c.group_id for i in free for c in items[i]["courses"]}
+        free |= {i for i, it in enumerate(items) if gs & {c.group_id for c in it["courses"]}}
+    return {i: w for i, w in valid.items() if i not in free}
+
+
+def _repair(prob, items, keep_map, prefer, seconds, seed, workers, show, cancel):
+    """Place only what the change unsettled, everything else frozen. (timed, rooms, status, note), or None when that cannot place everything."""
+    last = None
+    for level in (0, 1, 2):
+        stay = _frozen(prob, items, keep_map, level)
+        if not stay or len(stay) == last or (cancel is not None and cancel.is_set()):
+            continue
+        last = len(stay)
+        part = [{**it, "times": [stay[i]]} if i in stay else it for i, it in enumerate(items)]
+        timed, status = _timing(prob, part, keep_map, max(4.0, 0.2 * seconds), seed, workers, False, show, cancel)
+        if timed is None or len(timed) < sum(1 for it in items if it["times"]):
+            continue
+        rooms = _rooms(prob, items, timed, seed, workers, prefer)
+        if rooms is not None:
+            return timed, rooms, status, f"repair level {level}: {len(items) - len(stay)} blocks free"
+    return None
+
+
 def solve_sections(prob: Problem, seed: int = 0, time_limit: float = 60.0, deterministic: bool = False, keep=None,
                    show=None, cancel=None) -> SolveResult:
     t0 = time.time()
@@ -302,8 +362,15 @@ def solve_sections(prob: Problem, seed: int = 0, time_limit: float = 60.0, deter
     items = _items(prob)
     keep_map = {(p.course_id, p.index): (p.day, p.start) for p in keep} if keep else None
     notes = [f"blocks={len(items)} workers={workers}"]
-    timed, status = _timing(prob, items, keep_map, float(time_limit), seed, workers, False, show, cancel)
-    rooms = _rooms(prob, items, timed, seed, workers) if timed else None
+    old_room = {(p.course_id, p.index): p.room_id for p in keep} if keep else {}
+    prefer = {i: old_room[k] for i, it in enumerate(items) if (k := (it["first"].id, it["key"][1])) in old_room}
+    fixed = _repair(prob, items, keep_map, prefer, float(time_limit), seed, workers, show, cancel) if keep_map else None
+    if fixed:
+        timed, rooms, status, note = fixed
+        notes.append(note)
+    else:
+        timed, status = _timing(prob, items, keep_map, float(time_limit), seed, workers, False, show, cancel)
+        rooms = _rooms(prob, items, timed, seed, workers, prefer) if timed else None
     if timed and rooms is None:                   # the count of rooms was not enough to seat everyone: rooms inside the model
         notes.append("rooms-inside")
         timed, status = _timing(prob, items, keep_map, float(time_limit), seed, workers, True, show, cancel)

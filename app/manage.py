@@ -13,19 +13,22 @@ from . import loader, official, sources
 
 # the competition's seven files: the table each one is, and the column that holds the table's own code
 OFFICIAL_ROLE = {"teacher": "teachers", "room": "rooms", "student_group": "groups", "subject": "subjects", "teach": "teach", "register": "register"}
-OFFICIAL_OWN = {"teachers": "teacher_id", "rooms": "room_id", "groups": "group_id", "subjects": "subject_id"}
+OFFICIAL_OWN = {"teachers": "teacher_id", "rooms": "room_id", "groups": "group_id", "subjects": "subject_id", "sections": "section_id"}
 OFFICIAL_NAME = {"teachers": "teacher_name", "rooms": "room_name", "groups": "group_name", "subjects": "subject_name"}
 
-TITLE = {"teachers": "ครู", "rooms": "ห้องเรียน", "groups": "กลุ่มเรียน", "subjects": "รายวิชา", "courses": "รายการสอน (วิชา · กลุ่ม · ครู)", "students": "นักเรียน",
+TITLE = {"sections": "ตอนเรียน (วิชา · ครู · กลุ่ม)", "teachers": "ครู", "rooms": "ห้องเรียน", "groups": "กลุ่มเรียน", "subjects": "รายวิชา", "courses": "รายการสอน (วิชา · กลุ่ม · ครู)", "students": "นักเรียน",
          "teach": "ครูที่สอนแต่ละวิชา", "register": "วิชาที่แต่ละกลุ่มลงทะเบียน"}
-HINT = {"teachers": "ครูทุกคนในวิทยาลัย", "rooms": "ห้องเรียน ห้องปฏิบัติการ และสนาม", "groups": "กลุ่มเรียน/ห้องของนักเรียน พร้อมครูที่ปรึกษา",
+HINT = {"sections": "แต่ละแถวคือ วิชาหนึ่งที่ครูคนหนึ่งสอนให้กลุ่มหนึ่งหรือหลายกลุ่มพร้อมกัน", "teachers": "ครูทุกคนในวิทยาลัย", "rooms": "ห้องเรียน ห้องปฏิบัติการ และสนาม", "groups": "กลุ่มเรียน/ห้องของนักเรียน พร้อมครูที่ปรึกษา",
         "subjects": "รายวิชาในหลักสูตร", "courses": "แต่ละแถวคือ วิชาหนึ่งของกลุ่มหนึ่ง ที่ครูคนหนึ่งสอน", "students": "รายชื่อนักเรียนรายคน",
         "teach": "ครูคนไหนสอนวิชาอะไรได้ ระบบใช้เลือกครูให้เมื่อวิชานั้นไม่ได้ระบุครู", "register": "กลุ่มเรียนแต่ละกลุ่มต้องเรียนวิชาอะไรบ้าง"}
-ORDER = ["groups", "teachers", "subjects", "rooms", "courses", "register", "teach", "students"]
-ENTITY = ("teachers", "rooms", "groups", "subjects", "courses", "students")   # roles that have a code of their own
-OWN_LABEL = {"teachers": "รหัสครู", "rooms": "รหัสห้อง", "groups": "รหัสกลุ่ม", "subjects": "รหัสวิชา", "courses": "รหัสรายการ", "students": "รหัสนักเรียน"}
+ORDER = ["groups", "teachers", "subjects", "rooms", "courses", "sections", "register", "teach", "students"]
+ENTITY = ("teachers", "rooms", "groups", "subjects", "courses", "sections", "students")   # roles that have a code of their own
+OWN_LABEL = {"sections": "รหัสตอนเรียน", "teachers": "รหัสครู", "rooms": "รหัสห้อง", "groups": "รหัสกลุ่ม", "subjects": "รหัสวิชา", "courses": "รหัสรายการ", "students": "รหัสนักเรียน"}
 NAME_LABEL = {"teachers": "ชื่อครู", "rooms": "ชื่อห้อง", "groups": "ชื่อกลุ่ม", "subjects": "ชื่อวิชา", "students": "ชื่อ-สกุล"}
-LABEL = {"capacity": "ความจุ (ที่นั่ง)", "type": "ประเภทห้อง", "size": "จำนวนนักเรียน", "student_count": "จำนวนนักเรียน", "advisor": "ครูที่ปรึกษา",
+LABEL = {"max_periods_per_day": "สอนสูงสุดต่อวัน (คาบ)", "max_periods_per_week": "สอนไม่เกิน/สัปดาห์", "level": "ระดับชั้น", "building": "อาคาร",
+         "periods_per_week": "คาบต่อสัปดาห์", "credits": "หน่วยกิต", "block_pattern": "แบ่งช่วงคาบ", "required_room_type": "ประเภทห้องที่ใช้",
+         "total_students": "จำนวนนักเรียนรวม", "group_ids": "กลุ่มเรียน (คั่นด้วย ;)",
+         "capacity": "ความจุ (ที่นั่ง)", "type": "ประเภทห้อง", "size": "จำนวนนักเรียน", "student_count": "จำนวนนักเรียน", "advisor": "ครูที่ปรึกษา",
          "subject": "ชื่อวิชา", "group_id": "กลุ่มเรียน", "teacher_id": "ครู", "subject_id": "วิชา", "periods": "คาบต่อสัปดาห์", "room_type": "ประเภทห้องที่ใช้",
          "block": "คาบติดกัน", "fixed_time": "ล็อกเวลา", "joint": "เรียนรวมกับ", "max_per_day": "สอนสูงสุดต่อวัน (คาบ)", "unavailable": "เวลาที่ไม่ว่าง",
          "role": "ตำแหน่ง", "dept": "แผนก", "every_day": "ต้องสอนทุกวัน", "min_per_week": "สอนอย่างน้อย/สัปดาห์", "max_per_week": "สอนไม่เกิน/สัปดาห์",
@@ -33,7 +36,7 @@ LABEL = {"capacity": "ความจุ (ที่นั่ง)", "type": "ป�
          # the competition's own column names
          "group_code": "รหัสกลุ่มตามทะเบียน", "advisor_name": "ครูที่ปรึกษา", "department": "แผนก", "room_type": "ประเภทห้อง",
          "theory_hours": "ทฤษฎี (ชม.)", "practice_hours": "ปฏิบัติ (ชม.)"}
-NUMERIC = {"capacity", "size", "student_count", "periods", "block", "max_per_day", "min_per_week", "max_per_week", "theory", "practice", "credit", "theory_hours", "practice_hours"}
+NUMERIC = {"max_periods_per_day", "max_periods_per_week", "periods_per_week", "credits", "total_students", "capacity", "size", "student_count", "periods", "block", "max_per_day", "min_per_week", "max_per_week", "theory", "practice", "credit", "theory_hours", "practice_hours"}
 HELP = {"unavailable": "เช่น จ.1;จ.2;ศ (ใช้ ; คั่น)", "fixed_time": "เช่น พ.8;พ.9 (เว้นว่างถ้าให้ระบบจัดเอง)", "joint": "ชื่อเดียวกันของวิชาที่เรียนรวมกัน", "every_day": "ใส่ 1 ถ้าใช่",
         "type": "เช่น ทั่วไป แล็บ สนาม", "room_type": "เช่น ทั่วไป แล็บ สนาม"}
 
@@ -54,12 +57,17 @@ def role_of(name: str, data: bytes, grid: list) -> Optional[str]:
         return OFFICIAL_ROLE[k]
     if not grid:
         return None
+    heads = {_fz(h) for h in grid[sources.header_row(grid)]}   # the "sections" workbook: its sheets are known by their exact column names
+    if {"section_id", "teacher_id", "group_ids"} <= heads:
+        return "sections"
+    if {"subject_id", "subject_name"} <= heads and not heads & {"section_id", "teacher_id", "group_id"}:
+        return "subjects"
     return loader.detect_table(grid)
 
 
 def _columns(role: str, headers: list) -> list[dict]:
     """One entry per header cell: what the column is called, whether it holds the table's own code, whether it points at another table."""
-    off = role in OFFICIAL_OWN or role in ("teach", "register")
+    off = role in OFFICIAL_OWN or role in ("teach", "register", "sections")
     canon: dict = {}
     if role in loader.TABLES and not (off and any(h in headers for h in ("teacher_id", "room_id", "group_id", "subject_id"))):
         canon = {i: c for c, i in loader._map_headers(role, [str(h) for h in headers]).items()}
@@ -85,7 +93,7 @@ def _columns(role: str, headers: list) -> list[dict]:
             label = NAME_LABEL[role]
         else:
             label = ("ประเภทห้อง" if role == "rooms" and key in ("type", "room_type") else LABEL.get(key)) or h or f"คอลัมน์ {i + 1}"
-        cols.append({"i": i, "header": h, "label": label, "own": bool(own), "name": bool(name), "ref": ref, "num": key in NUMERIC, "help": HELP.get(key, ""),
+        cols.append({"i": i, "header": h, "label": label, "own": bool(own), "name": bool(name), "ref": ref, "many": "groups" if key == "group_ids" else None, "num": key in NUMERIC, "help": HELP.get(key, ""),
                      "free": key in ("advisor", "advisor_name")})
     return cols
 
@@ -115,6 +123,8 @@ def tables(files: list) -> list[dict]:
             seen.add(role)
             out.append({"key": f"{idx}:{sh}", "role": role, "title": TITLE[role], "hint": HINT[role], "file": name + (f" › {sh}" if sh else ""), "idx": idx, "sheet": sh,
                         "count": n, "head": head, "columns": cols, "version": sources.version(data)})
+    if "sections" in seen:   # that workbook states its classes in one sheet; whatever else looked like a list of classes is a read-me
+        out = [t for t in out if t["role"] != "courses"]
     out.sort(key=lambda t: ORDER.index(t["role"]) if t["role"] in ORDER else 99)
     return out
 
@@ -149,17 +159,17 @@ def usage(files: list, tabs: list[dict]) -> dict:
     """role -> {value: how many rows of other tables point at it}; a teacher is also found by name (an advisor written as a name)."""
     use: dict = {"teachers": {}, "groups": {}, "subjects": {}}
     for t in tabs:
-        refs = [c for c in t["columns"] if c["ref"]]
+        refs = [c for c in t["columns"] if c["ref"] or c["many"]]
         if not refs:
             continue
         name, data = files[t["idx"]]
         grid = sources.read_grid(name, data, t["sheet"])
         for _i, r in _data_rows(grid, t["head"], len(t["columns"])):
             for c in refs:
-                v = r[c["i"]].strip()
-                if v:
-                    d = use[c["ref"]]
-                    d[v] = d.get(v, 0) + 1
+                for v in ([x.strip() for x in re.split(r"[;,|]", r[c["i"]])] if c["many"] else [r[c["i"]].strip()]):
+                    if v:
+                        d = use[c["ref"] or c["many"]]
+                        d[v] = d.get(v, 0) + 1
     return use
 
 
@@ -246,6 +256,11 @@ def plan(files: list, body: dict) -> dict:
             known = {o["id"] for o in opts.get(c["ref"], [])} | ({o["label"] for o in opts.get(c["ref"], []) if o["label"]} if c["free"] else set())   # an advisor may be written as a name
             if v not in known:
                 raise sources.SourceError(f"“{c['label']}” ต้องเลือกจากรายการที่มีอยู่ ({v} ไม่มีในระบบ)")
+        if c["many"] and v:
+            known = {o["id"] for o in opts.get(c["many"], [])}
+            gone = [x.strip() for x in re.split(r"[;,|]", v) if x.strip() and x.strip() not in known]
+            if gone:
+                raise sources.SourceError(f"“{c['label']}” มีรหัสที่ไม่มีในระบบ: {', '.join(gone)}")
         clean[c["i"]] = v
     if own and t["role"] in ENTITY:
         code = clean.get(own["i"], "")
