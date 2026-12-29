@@ -14,7 +14,7 @@ function collegeId() { try { return sessionStorage.getItem("tt_college") || ""; 
 function setCollege(id) { try { if (id) { sessionStorage.setItem("tt_college", String(id)); localStorage.setItem("tt_last_college", String(id)); } else sessionStorage.removeItem("tt_college"); } catch { /* no storage: the cookie is used */ } fixExportLinks(); }
 function fixExportLinks() {   // a link is not an api() call, so it carries the college in the address
   const id = collegeId();
-  $$('#exportmenu a[href^="/api/export"]').forEach((a) => { const u = new URL(a.getAttribute("href"), location.origin); u.searchParams.delete("college"); if (id) u.searchParams.set("college", id); a.setAttribute("href", u.pathname + u.search); });
+  $$('a[href^="/api/export"]').forEach((a) => { const u = new URL(a.getAttribute("href"), location.origin); u.searchParams.delete("college"); if (id) u.searchParams.set("college", id); a.setAttribute("href", u.pathname + u.search); });
 }
 const UNBOUND_OK = /^\/api\/(privacy|me\/data|me\/delete-request|login|logout|loginhint|me|colleges|rules|template|guide|admin|signup)/;   // calls that are not about one college's data
 function forgetCollege() { setCollege(""); try { document.cookie = "tt_college=; Path=/; Max-Age=0"; } catch { /* ignore */ } }
@@ -27,17 +27,21 @@ async function api(path, opts = {}) {
   if (!cid && !nn && !UNBOUND_OK.test(path)) throw new Error("ยังไม่ได้เลือกวิทยาลัย โปรดเลือกวิทยาลัยที่เมนู นำเข้าข้อมูล ก่อน");
   if (nn) o.headers = { ...(o.headers || {}), "X-College-New": encodeURIComponent(nn) };
   else if (cid) o.headers = { ...(o.headers || {}), "X-College": cid };
-  const r = await fetch(path, o);
+  let r; try { r = await fetch(path, o); } catch (e) { throw Object.assign(new Error("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่"), { lost: true }); }
   const made = r.headers.get("x-college");   // the server says which college answered: an upload that created one switches this tab to it (a plain read never binds a tab)
   if (made && /^\/api\/(auto\/|import|sample)/.test(path)) setCollege(made);
   if (r.status === 401 && path !== "/api/login") { showLogin(); throw new Error("กรุณาเข้าสู่ระบบ"); }
   if (r.status === 403 && r.headers.get("x-error-code") === "must_change_password") { openPwDlg(true); }
-  let data = null; try { data = await r.json(); } catch (e) { /* no body */ }
+  let data = null; try { data = await r.json(); } catch (e) {   // no body, or the line was cut in the middle of one
+    if (r.ok && /json/.test(r.headers.get("content-type") || "")) throw Object.assign(new Error("การเชื่อมต่อขาดกลางคัน"), { lost: true });
+  }
   if (data && data.code === "college_forbidden") { forgetCollege(); toast(data.detail, 6000); location.hash = "#colleges"; setTimeout(() => location.reload(), 1500); }   // no right to that college: choose again
   if (data && data.code === "college_gone") { forgetCollege(); location.hash = "#colleges"; setTimeout(() => location.reload(), 1200); }   // deleted from another tab or machine
-  if (!r.ok) throw new Error((data && data.detail) || `เกิดข้อผิดพลาด (${r.status})`);
+  if (!r.ok) throw Object.assign(new Error((data && data.detail) || `เกิดข้อผิดพลาด (${r.status})`), { lost: r.status === 502 || r.status === 504 });
   return data;
 }
+/* While a timetable is being made the work goes on in the server, so a lost connection only means "ask again", never "the job is gone". */
+const LOST_WAIT = 3000, LOST_TEXT = "การเชื่อมต่อขาดหาย กำลังลองใหม่ (เซิร์ฟเวอร์ยังจัดตารางต่ออยู่)";
 
 /* ---------- theme (a per-viewer convenience; works without storage) ---------- */
 function applyTheme(t) { if (t) document.documentElement.setAttribute("data-theme", t); else document.documentElement.removeAttribute("data-theme"); }
@@ -742,7 +746,7 @@ function liveBoard(id) {
         }
       }
       if (R.status !== "running") return;
-    } catch { return; }
+    } catch (e) { if (!e.lost) return; $("#lv_stage").textContent = LOST_TEXT; setTimeout(tick, LOST_WAIT); return; }
     setTimeout(tick, 250);
   })();
   const close = () => { stop = true; clearInterval(cycle); clearInterval(clock); if (dlg.open) dlg.close(); };
@@ -777,7 +781,10 @@ function watchJob(id, ui) {
       if (j.status === "error") toast("เกิดข้อผิดพลาด: " + j.error, 8000);
       else if (j.status === "cancelled" && !j.run_id) toast("ยกเลิกแล้ว");
       else if (ui.done) ui.done();
-    } catch (e) { if (lv) lv.close(); $("#go").disabled = false; $("#cancel").disabled = true; }
+    } catch (e) {
+      if (e.lost) { if (ui.now) $(ui.now).textContent = LOST_TEXT; pollTimer = setTimeout(tick, LOST_WAIT); return; }
+      if (lv) lv.close(); $("#go").disabled = false; $("#cancel").disabled = true; toast("ติดตามงานไม่ได้: " + e.message, 8000);
+    }
   })();
 }
 
@@ -1351,7 +1358,7 @@ function renderCompare(list) {
   const NAME = { greedy: "Greedy (baseline)", ga: "Genetic Algorithm", cpsat: "CP-SAT" };
   $("#cmppanel").hidden = !(list && list.length > 1);
   $("#compare").innerHTML = list && list.length > 1 ? `<table><tr><th>วิธี</th><th>วางได้</th><th>ชนกัน</th><th>คะแนนโทษ (ต่ำ = ดี)</th><th>เวลา</th></tr>` +
-    list.map((c) => `<tr><td>${NAME[c.method] || c.method}</td><td class="mono">${c.placed}/${c.demand}</td><td><span class="pill ${c.conflicts ? "bad" : "ok"}">${c.conflicts}</span></td><td class="mono">${c.soft}</td><td class="mono">${c.seconds}s</td></tr>`).join("") + "</table>"
+    list.map((c) => `<tr><td>${NAME[c.method] || c.method}${c.fallback ? "<small class=\"muted\"> หาไม่ทันเวลา ใช้ผลของ Greedy แทน</small>" : ""}${c.used ? ' <span class="pill ok">ตารางที่ใช้</span>' : ""}</td><td class="mono">${c.placed}/${c.demand}</td><td><span class="pill ${c.conflicts ? "bad" : "ok"}">${c.conflicts}</span></td><td class="mono">${c.soft}</td><td class="mono">${c.seconds}s</td></tr>`).join("") + "</table>"
     : '<p class="muted" style="margin:0">เลือกวิธี “เทียบทุกวิธี” แล้วจัดตารางใหม่ เพื่อดูตารางนี้</p>';
   $("#compare2").innerHTML = list && list.length > 1 ? $("#compare").innerHTML : "";
 }
@@ -1863,7 +1870,9 @@ async function regenerate(reasons) {
       const t = $("#ntext"); if (t) t.textContent = nowText(j);
       if (j.status === "running") { setTimeout(tick, 800); return; }
       finish(j);
-    } catch (e) { busyRegen = false; $("#go").disabled = false; showNotice("bad", `<b>ติดตามงานไม่ได้</b><p>${esc(e.message)}</p>`); }
+    } catch (e) {
+      if (e.lost) { const t = $("#ntext"); if (t) t.textContent = LOST_TEXT; setTimeout(tick, LOST_WAIT); return; }
+      busyRegen = false; $("#go").disabled = false; showNotice("bad", `<b>ติดตามงานไม่ได้</b><p>${esc(e.message)}</p>`); }
   })();
 }
 
@@ -2365,7 +2374,9 @@ async function sfRun(payload, auto = false) {
       }
       if (auto) out.insertAdjacentHTML("beforebegin", '<div class="sfno">ฉบับร่างนี้ไม่ได้ผลดีกว่าตารางหลัก จึงยังไม่เปลี่ยนตารางหลัก ดูรายละเอียดด้านล่างแล้วเลือกเอง</div>');
       sfShow(dd);
-    } catch (e) { out.innerHTML = `<div class="msg e">${esc(e.message)}</div>`; }
+    } catch (e) {
+      if (e.lost) { const p = $("#sf_prog"); if (p) { p.textContent = LOST_TEXT; sfPoll = setTimeout(tick, LOST_WAIT); return; } }
+      out.innerHTML = `<div class="msg e">${esc(e.message)}</div>`; }
   })();
 }
 const SF_ST = { ok: "ผ่าน", violate: "ไม่ผ่าน", na: "ตรวจไม่ได้" };
@@ -2496,14 +2507,17 @@ function paintReady(rep, official) {
   $("#ready_detail").onclick = () => { goTab("report"); const p = $("#rubricpanel"); if (p) p.scrollIntoView({ behavior: "smooth", block: "start" }); };
 }
 var specAsked = false;
-$("#outdl").addEventListener("click", (e) => {
-  if (e.currentTarget.dataset.ready === "0" && !confirm("ตารางนี้ยังมีข้อที่ไม่ผ่าน ถ้าส่งกรรมการอาจโดนตัดคะแนน ต้องการดาวน์โหลดต่อใช่หรือไม่?")) { e.preventDefault(); return; }
+document.addEventListener("click", (e) => {   // before anything else: the link gets the college of THIS tab, whoever wrote the link and whenever
+  const a = e.target.closest && e.target.closest('a[href^="/api/export"]'); if (!a) return;
+  fixExportLinks();
+  if (!/^\/api\/export\/(official|sections)(\?|$)/.test(a.getAttribute("href"))) return;   // only the file for the judges is asked about, from every button that gives it
+  if ($("#outdl").dataset.ready === "0" && !confirm("ตารางนี้ยังมีข้อที่ไม่ผ่าน ถ้าส่งกรรมการอาจโดนตัดคะแนน ต้องการดาวน์โหลดต่อใช่หรือไม่?")) { e.preventDefault(); return; }
   const own = (window._condList || []).filter((c) => c.action !== "groups_joint_common");   // the two default joint-class rules do not count as the round's own rules
   if (!own.length && !specAsked) {
     if (!confirm("ยังไม่ได้ใส่ข้อกำหนดพิเศษของรอบนี้ (ที่กรรมการแจกในวันแข่ง) ถ้ามีแล้ว กดยกเลิกแล้วไปที่เมนู เงื่อนไข เพื่อใส่ก่อนส่ง ถ้าไม่มี กดตกลงเพื่อดาวน์โหลดต่อ")) { e.preventDefault(); return; }
     specAsked = true;
   }
-});
+}, true);
 $("#oc_close").addEventListener("click", () => $("#ocdlg").close());
 $("#outview").addEventListener("click", async () => {
   const body = $("#oc_body"); body.innerHTML = '<p class="muted">กำลังอ่านไฟล์…</p>'; $("#ocdlg").showModal();
@@ -2512,4 +2526,5 @@ $("#outview").addEventListener("click", async () => {
     <div class="ocscroll"><table class="octable"><tr>${d.header.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>${d.rows.map((r) => `<tr>${r.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</table></div>
     <h4 style="margin:14px 0 6px">ตรวจไฟล์นี้ก่อนส่ง</h4>${d.checks.map((c) => `<div class="check"><span class="pill ${c.ok ? "ok" : "bad"}">${c.ok ? "ผ่าน" : "ไม่ผ่าน"}</span><span>${esc(c.label)} <small class="muted">${esc(c.detail)}</small></span></div>`).join("")}
     <div class="sfrow"><a class="btn primary" href="/api/export/official" download="output.csv">ดาวน์โหลด output.csv</a></div>`;
+  fixExportLinks();
 });

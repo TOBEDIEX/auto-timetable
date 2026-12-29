@@ -112,7 +112,7 @@ def diagnose(prob: Problem, placements: list[Placement], unplaced_uids: list[int
     return out
 
 
-def _evaluate(prob, res: SolveResult, weights) -> dict:
+def _evaluate(prob, res: SolveResult, weights, used: Optional[SolveResult] = None) -> dict:
     v = verify(prob, res.placements)
     s = soft_cost(prob, res.placements, weights)
     placed = sum(p.length for p in res.placements)
@@ -121,6 +121,7 @@ def _evaluate(prob, res: SolveResult, weights) -> dict:
         "method": res.method, "placed": placed, "demand": demand,
         "conflicts": v["conflicts"], "soft": s["total"], "soft_detail": s,
         "seconds": round(res.seconds, 2), "status": res.status, "notes": res.notes,
+        "used": res is used, "fallback": res.status == "FALLBACK_HINT",   # fallback: the optimiser found nothing in time, these are Greedy's numbers
     }
 
 
@@ -266,7 +267,7 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
         run.placements, run.verification = r.placements, v
         run.metrics = compute_metrics(prob, r.placements, weights)
         run.unplaced = diagnose(prob, r.placements, r.unplaced) if r.unplaced else []
-        run.comparison = [_evaluate(prob, base, weights), _evaluate(prob, r, weights)]
+        run.comparison = [_evaluate(prob, base, weights, r), _evaluate(prob, r, weights, r)]
         run.seconds = round(time.time() - t0, 2)
         run.status = "cancelled" if cancel is not None and cancel.is_set() else "done"
         return run
@@ -465,7 +466,7 @@ def run_agent(prob: Problem, method: str = "cpsat", seed: int = 42, time_limit: 
         step("check", f"มี {len(run.unplaced)} ช่วงเรียนที่ยังหาที่ลงไม่ได้ สาเหตุของแต่ละช่วงอยู่ในหน้าผลลัพธ์")
     else:
         step("check", "วางครบทุกช่วงเรียนและผ่านเงื่อนไขบังคับทั้งหมด เสร็จเรียบร้อย" if v["ok"] else "วางครบทุกช่วงเรียนแล้ว แต่ยังมีเงื่อนไขบางข้อไม่ผ่าน ดูรายละเอียดในหน้าสรุปผล")
-    run.comparison = [_evaluate(prob, results[k], weights) for k in ("greedy", "ga", "cpsat") if k in results]
+    run.comparison = [_evaluate(prob, results[k], weights, primary) for k in ("greedy", "ga", "cpsat") if k in results]
     run.seconds = round(time.time() - t0, 2)
     run.status = "done" if not cancelled() else "cancelled"
     return run

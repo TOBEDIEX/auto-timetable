@@ -2356,7 +2356,9 @@ async def export_official_preview(limit: int = 400, _: dict = Depends(user)):
     shared = len(body) - len({(x[1], x[2], x[3], x[4], x[5]) for x in body})
     dup = lambda xs: len(xs) - len(set(xs))
     checks = [
-        {"label": "ครบทุกคาบตามที่ลงทะเบียน", "ok": len(body) == demand, "detail": f"{len(body)} แถว จาก {demand} คาบที่ต้องมี" + ("" if len(body) == demand else f" · ขาด {demand - len(body)} คาบ ซึ่งไม่อยู่ในไฟล์")},
+        {"label": "อ่านข้อมูลนำเข้าได้ครบทุกแถว", "ok": not p.skipped,
+         "detail": "ไม่มีแถวที่ถูกข้าม" if not p.skipped else f"ข้าม {len(p.skipped)} แถว ซึ่งไม่อยู่ในไฟล์นี้ เช่น {p.skipped[0]}"},
+        {"label": "ครบทุกคาบตามที่ลงทะเบียน" if not p.skipped else "ครบทุกคาบของแถวที่อ่านได้", "ok": len(body) == demand, "detail": f"{len(body)} แถว จาก {demand} คาบที่ต้องมี" + ("" if len(body) == demand else f" · ขาด {demand - len(body)} คาบ ซึ่งไม่อยู่ในไฟล์")},
         {"label": "กลุ่มเรียนไม่ซ้อนคาบ", "ok": dup(keys) == 0, "detail": f"ซ้ำ {dup(keys)} แถว"},
         {"label": "ครูไม่ซ้อนคาบ", "ok": dup(teacher_slots) == 0, "detail": f"ซ้ำ {dup(teacher_slots)} แถว" + (f" (ไม่นับ {shared} แถวของวิชาเรียนรวมที่ครูสอนหลายกลุ่มพร้อมกัน)" if shared else "")},
         {"label": "ห้องไม่ซ้อนคาบ", "ok": dup(room_slots) == 0, "detail": f"ซ้ำ {dup(room_slots)} แถว"},
