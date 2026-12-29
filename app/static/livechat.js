@@ -65,7 +65,7 @@ function lcShow(r) {
   const why = /\((.+)\)/.exec(r.mode || ""); if (why) b.append(lcEl("small", "muted", why[1]));
   if (r.open) openView(r.open === "export" ? "export" : r.open);
   if (r.type === "undo") lcAskUndo();
-  if (r.type === "propose") { const card = lcCard(r); if (r.what_if) lcTry(r, card); }
+  if (r.type === "propose") { const card = lcCard(r); if (r.plans) lcPlans(r, card); else if (r.what_if) lcTry(r, card); }
   lcEnd();
 }
 
@@ -104,7 +104,7 @@ function lcCard(r) {
   const row = lcEl("div", "lcrow"), danger = r.commands.some((c) => c.danger);
   const yes = lcBtn(danger ? "danger" : "primary", danger ? "ลบเลย" : "ยืนยัน", () => lcDo(r, box));
   row.append(yes);
-  if (p.has_schedule && p.regenerate) row.append(lcBtn("out", "ลองดูผลก่อน", () => lcTry(r, box)));
+  if (p.has_schedule && p.regenerate) row.append(lcBtn("out", "ลองดูผลก่อน", () => lcTry(r, box)), lcBtn("out", "เทียบหลายแผน", () => lcPlans(r, box)));
   row.append(lcBtn("linkish", "ไม่ทำ", () => { lcDone(box, "ไม่ได้ทำ"); lcRemember("assistant", "ผู้ใช้ไม่ยืนยัน จึงไม่ได้ทำ"); }));
   box.append(row); $("#lc_log").append(box); lcEnd();
   return box;
@@ -184,6 +184,84 @@ function lcCompare(r, box, d) {
     lcDone(c, "✓ ใช้แล้ว"); lcRemember("assistant", "ทำแล้ว: " + d.option.text); lcSay("bot", "ใช้ตารางใหม่แล้ว"); await lcRefresh(a);
   }), lcBtn("linkish", "ไม่ใช้", () => { api("/api/shortfall/draft/" + d.id, { method: "DELETE" }).catch(() => {}); lcDone(c, "ไม่ได้ใช้ ตารางเดิมอยู่ครบ"); }));
   c.append(row); lcDone(box, "ดูผลด้านล่าง"); $("#lc_log").append(c); lcRemember("assistant", `ลองแล้ว: วางไม่ได้ ${s.missing_after} คาบ ย้าย ${s.blocks_changed} ช่วง`); lcEnd();
+}
+
+/* several plans: each way is really scheduled on a copy, one after the other, and shown as soon as it is ready */
+async function lcPlans(r, box) {
+  lcLock(box, true);
+  const b = lcSay("bot", "กำลังคิดแผน…"), my = ++LC.job, ready = {};
+  const fail = (m) => { b.textContent = m; lcLock(box, false); lcEnd(); };
+  let list; try { list = (await api("/api/live/plans", { json: { commands: r.commands } })).plans; } catch (e) { return fail(e.message); }
+  if (list.length < 2) return fail("คำสั่งนี้ทำได้ทางเดียว ใช้ปุ่มบนการ์ดด้านบนได้เลย");
+  const wrap = lcEl("div", "lcplans"), t = lcEl("span"); $("#lc_log").append(wrap); lcEnd();
+  let halt = false, job = null;
+  b.replaceChildren(t, " ", lcBtn("linkish", "พอแค่นี้", () => { halt = true; if (job) api(`/api/jobs/${job}/cancel`, { method: "POST" }).catch(() => {}); }));
+  for (const [i, p] of list.entries()) {
+    if (halt) break;
+    const say = (sec) => { t.textContent = `กำลังลองแผน ${i + 1} จาก ${list.length}: ${p.title}${sec ? ` (${sec} วินาที)` : ""} ตารางจริงไม่เปลี่ยน`; };
+    say(0);
+    let w; try { w = await api("/api/live/whatif", { json: { commands: r.commands, plan: p.id } }); } catch (e) { wrap.append(lcEl("div", "msg w", `${p.title}: ${e.message}`)); continue; }
+    job = w.job_id;
+    let ok = !job, j = null;
+    while (job) {
+      if (my !== LC.job) { b.remove(); return; }
+      try { j = await api("/api/jobs/" + job); } catch (e) { if (e.lost) { await new Promise((k) => setTimeout(k, LOST_WAIT)); continue; } break; }
+      if (j.status !== "running") { ok = j.status === "done"; break; }
+      say(Math.round(j.elapsed)); await new Promise((k) => setTimeout(k, 700));
+    }
+    job = null;
+    if (!ok) { if (!halt) wrap.append(lcEl("div", "msg w", `${p.title}: ลองจัดไม่สำเร็จ`)); continue; }
+    ready[p.id] = w.draft_id;
+    try { lcPlanCards(r, box, wrap, list, await api("/api/live/plans/compare?ids=" + Object.values(ready).join(",")), false); } catch (e) { b.remove(); wrap.remove(); lcLock(box, false); lcSay("bot", e.message); return; }
+  }
+  b.remove();
+  if (!Object.keys(ready).length) { wrap.remove(); lcLock(box, false); lcSay("bot", "ยังไม่มีแผนที่ลองเสร็จ ตารางจริงไม่เปลี่ยน"); return; }
+  const c = await api("/api/live/plans/compare?ids=" + Object.values(ready).join(",")).catch(() => null);
+  if (!c) { wrap.remove(); lcLock(box, false); lcSay("bot", "ข้อมูลเปลี่ยนไประหว่างลอง สั่งใหม่อีกครั้ง"); return; }
+  lcPlanCards(r, box, wrap, list, c, true); lcDone(box, "เลือกแผนด้านล่าง");
+  lcRemember("assistant", "เสนอแผนแล้ว: " + c.rows.map((x) => `${list.find((p) => p.id === x.id).title} (${x.reason})`).join(" / "));
+}
+function lcPlanCards(r, box, wrap, list, c, final) {
+  wrap.querySelectorAll(".lcplan,.lcplanend").forEach((e) => e.remove());
+  const names = list.filter((p) => c.rows.some((x) => x.id === p.id));
+  names.forEach((p) => {
+    const x = c.rows.find((y) => y.id === p.id), best = final && c.best === p.id && c.rows.length > 1, d = lcEl("section", "lccard lcplan" + (best ? " best" : ""));
+    const h = lcEl("h4", "", p.title); if (best) h.append(" ", lcEl("span", "pill ok", "แนะนำ")); d.append(h, lcEl("p", "", p.why));
+    const t = lcEl("table"), line = (k, v, bad) => { const tr = lcEl("tr"); tr.append(lcEl("th", "", k), lcEl("td", bad ? "bad" : "", v)); t.append(tr); };
+    line("ผู้ได้รับผลกระทบ", `ครู ${x.teachers} คน, ${x.groups} กลุ่ม` + (x.students ? ` (${x.students.toLocaleString()} คน)` : ""));
+    line("ช่วงที่ย้ายเวลา", `${x.moved} จาก ${x.blocks}` + (x.rooms ? `, ย้ายห้องอย่างเดียว ${x.rooms}` : ""));
+    line("วางไม่ได้", x.missing ? `${x.missing} คาบ` : "ไม่มี", x.missing > 0);
+    line("คาบชน", x.conflicts ? `${x.conflicts} จุด` : "ไม่มี", x.conflicts > 0);
+    line("คาบว่างคั่นของกลุ่ม", `${x.idle_before} → ${x.idle}`);
+    if (x.late !== x.late_before) line("วันที่เลิกเย็น", `${x.late_before} → ${x.late}`);
+    if (x.left) line("ยังต้องสอนช่วงที่ขอไว้", `${x.left} คาบ`, true);
+    d.append(t);
+    if (final) d.append(lcEl("p", "lcwhy", x.reason));
+    if (x.changes.length) {
+      const e = lcEl("details"), ul = lcEl("ul", "lclist"); e.append(lcEl("summary", "", `ดูสิ่งที่เปลี่ยน ${x.changes_total} รายการ`));
+      x.changes.forEach((s) => ul.append(lcEl("li", "", s))); if (x.changes_total > x.changes.length) ul.append(lcEl("li", "muted", `และอีก ${x.changes_total - x.changes.length} รายการ`));
+      e.append(ul); d.append(e);
+    }
+    if (final) {
+      const row = lcEl("div", "lcrow"); row.append(lcBtn(best ? "primary" : "out", "ใช้แผนนี้", async () => {
+        lcLock(wrap, true);
+        let a; try { a = await api("/api/shortfall/apply", { json: { draft_id: x.draft_id } }); } catch (e) { lcLock(wrap, false); lcSay("bot", e.message); return; }
+        try { sessionStorage.setItem("tt_sf_offered", String(a.run_id)); } catch { /* ignore */ }
+        wrap.querySelectorAll(".lcrow").forEach((q) => q.remove()); d.classList.add("used"); d.append(lcEl("p", "muted", "✓ ใช้แผนนี้แล้ว"));
+        lcRemember("assistant", "ทำแล้วตามแผน: " + p.title); lcSay("bot", "ใช้ตารางใหม่แล้ว ถ้าเปลี่ยนใจกด “ย้อนกลับ” ได้"); await lcRefresh(a);
+      })); d.append(row);
+    }
+    wrap.append(d);
+  });
+  const title = (id) => list.find((p) => p.id === id).title;
+  if (final) c.twins.forEach((x) => wrap.append(lcEl("p", "muted lcplanend", `“${title(x.id)}” ได้ตารางเดียวกับ “${title(x.of)}” จึงไม่แสดงซ้ำ`)));
+  if (final) {
+    const end = lcEl("div", "lcplanend lcrow"); end.append(lcBtn("linkish", "ไม่ใช้แผนไหน", () => {
+      c.rows.forEach((x) => api("/api/shortfall/draft/" + x.draft_id, { method: "DELETE" }).catch(() => {}));
+      wrap.querySelectorAll(".lcrow").forEach((q) => q.remove()); wrap.append(lcEl("p", "muted", "ไม่ได้ใช้ ตารางเดิมอยู่ครบ")); lcRemember("assistant", "ผู้ใช้ไม่เลือกแผนใด ตารางเดิมอยู่ครบ");
+    })); wrap.append(end);
+    const top = wrap.querySelector(".lcplan"); if (top) top.scrollIntoView({ block: "start" });
+  } else lcEnd();
 }
 
 async function lcAskUndo() {

@@ -20,7 +20,7 @@ import datetime as dt
 import re
 from typing import Callable, Optional
 
-from . import assistant, conditions, editing, manage, rules_th, sources, weeks
+from . import assistant, conditions, editing, manage, plans, rules_th, sources, weeks
 from .conditions import _strip_title, find_courses, find_group, find_room, find_teacher
 from .loader import _fz
 from .model import DAY_NAMES, Placement, Problem
@@ -1069,12 +1069,24 @@ def _grounded(a: dict, blob: str) -> str:
 
 def turn(state: dict, messages, facts: Optional[list], preview: Callable) -> dict:
     """One turn. `preview(commands)` = simulate on the caller's state, as a plain dict for the page (raises ChatError).
-    -> {"mode","type","text","commands","preview","what_if","choices","list","link","open","undo","rejected"}"""
-    prob, files, conds, placements = state["problem"], state["files"], state["conditions"], state["placements"]
+    -> {"mode","type","text","commands","preview","what_if","choices","list","link","open","undo","rejected","plans"}"""
     hist = assistant._clean_history(messages)
     if not hist or hist[-1]["role"] != "user":
         return {"mode": "rule", "type": "answer", "text": "พิมพ์คำสั่งหรือคำถามได้เลย"}
-    last = hist[-1]["content"]
+    many, rest = plans.asked(hist[-1]["content"])
+    if many:   # "… เสนอ 3 แผน": the order is read without those words; alone, they are about the order before
+        if len(rest) < 6:
+            rest = next((m["content"] for m in reversed(hist[:-1]) if m["role"] == "user"), "")
+        many, rest = bool(rest), plans.asked(rest)[1] if rest else hist[-1]["content"]
+        hist = hist[:-1] + [{**hist[-1], "content": rest}]
+    out = _turn(state, hist, facts, preview)
+    pv = out.get("preview") or {}
+    if many and out.get("type") == "propose" and pv.get("regenerate") and pv.get("has_schedule"):
+        out.update(plans=True, what_if=False)
+    return out
+
+
+def _turn(state: dict, hist: list, facts: Optional[list], preview: Callable) -> dict:
     texts = [m["content"] for m in hist if m["role"] == "user"][-6:]
     note = ""
     if assistant.llm_available():

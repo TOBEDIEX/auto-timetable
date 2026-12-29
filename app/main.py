@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import admin as adm, archives, assistant, conditions as conditions_mod, editing, filecheck, loader, merge, official, sample, security, views
-from . import weeks, college_logos, explain, fontsel, livechat, manage, privacy, report_pdf, report_xlsx, rubric, sections, sections_sample, severity, shortfall as sf, sources, store, users
+from . import weeks, college_logos, explain, fontsel, livechat, manage, plans, privacy, report_pdf, report_xlsx, rubric, sections, sections_sample, severity, shortfall as sf, sources, store, users
 from .agent import RunResult, run_agent
 from .metrics import compute_metrics
 from .model import DAY_NAMES, DAY_SHORT, Placement, Problem
@@ -1834,7 +1834,7 @@ async def live_status(_: dict = Depends(admin)):
         ts = sorted(p.teachers.values(), key=lambda t: t.id)
         busy = {c.teacher_id for c in p.courses.values()}
         t = next((t for t in ts if t.id in busy), ts[0])
-        ex = ["ห้องไหนว่างวันพุธบ่าย", f"{t.name} ลาพรุ่งนี้", f"ถ้า{t.name} ไม่ว่างวันศุกร์ จะเป็นยังไง", f"ตารางของ {t.name}"] if has else \
+        ex = ["ห้องไหนว่างวันพุธบ่าย", f"{t.name} ลาพรุ่งนี้", f"{t.name} ไม่ว่างวันศุกร์ เสนอ 3 แผน", f"ตารางของ {t.name}"] if has else \
              [f"เปลี่ยนชื่อครู {t.id} เป็น ", "เพิ่มห้อง ", f"{t.name} ไม่ว่างวันศุกร์บ่าย"]
     return {"llm": assistant.llm_available(), "examples": ex, "undo": S.chat_undo[-1]["text"] if S.chat_undo else None}
 
@@ -1949,17 +1949,25 @@ def live_whatif(body: dict, _: dict = Depends(admin)):
     """Try the commands on a copy and make the timetable they would give, as a draft beside the main one (read and used through /api/shortfall)."""
     _live_guard("ลองผล")
     _need_run()
-    commands = body.get("commands")
+    commands, plan = body.get("commands"), None
     _live_check(commands)
     try:
         sim = _live_sim(commands)
+        if body.get("plan"):   # one of the ways of /api/live/plans, worked out again here: the page only names it
+            plan = next((p for p in plans.variants(S.problem, sim, list(S.current_run().placements)) if p["id"] == body["plan"]), None)
+            if plan is None:
+                raise livechat.ChatError("แผนนี้ใช้ไม่ได้แล้ว เพราะข้อมูลหรือตารางเปลี่ยนไป")
+            if plan["commands"] is not sim["commands"]:
+                sim = _live_sim(plan["commands"])
+            sim["fresh"] = plan["fresh"]
     except livechat.ChatError as e:
         raise HTTPException(409, str(e))
     if sim["week_items"]:
         raise HTTPException(400, "การลาเฉพาะวันดูผลได้จากการ์ดแล้ว ไม่ต้องลองจัด")
     draft_id = uuid.uuid4().hex[:8]
     draft = {"id": draft_id, "problem": sim["problem"], "conditions": sim["conditions"], "option": {"text": " · ".join(c["text"] for c in sim["commands"])}, "base": S.problem,
-             "sig": _draft_sig(), "run": None, "summary": None, "live": {k: sim.get(k) for k in ("files", "issues", "report", "findings")}}
+             "sig": _draft_sig(), "run": None, "summary": None, "live": {k: sim.get(k) for k in ("files", "issues", "report", "findings")},
+             "plan": plan and {"id": plan["id"], "watch": plan.get("watch")}}
     if not sim["regenerate"]:
         from dataclasses import replace
         draft["run"] = replace(_live_run(sim), id=uuid.uuid4().hex[:8], seconds=0.0)
@@ -1974,6 +1982,42 @@ def live_whatif(body: dict, _: dict = Depends(admin)):
     except HTTPException:
         S.drafts.pop(draft_id, None)
         raise
+
+
+@app.post("/api/live/plans")
+def live_plans(body: dict, _: dict = Depends(admin)):
+    """The ways this order can be carried out (names and reasons only; each is then tried through /api/live/whatif with its id)."""
+    _live_guard("เทียบแผน")
+    _need_run()
+    commands = body.get("commands")
+    _live_check(commands)
+    try:
+        sim = _live_sim(commands)
+    except livechat.ChatError as e:
+        raise HTTPException(409, str(e))
+    return {"plans": [{k: p[k] for k in ("id", "title", "why")} for p in plans.variants(S.problem, sim, list(S.current_run().placements))]}
+
+
+@app.get("/api/live/plans/compare")
+def live_plans_compare(ids: str, _: dict = Depends(admin)):
+    """The tried plans side by side, counted against the timetable in use, and the one the rules put first."""
+    r, rows = _need_run(), []
+    for i in ids.split(",")[:3]:
+        d = S.drafts.get(i)
+        if not d or not d.get("plan") or d["run"] is None:
+            continue
+        if d["sig"] != _draft_sig():
+            raise HTTPException(409, "ข้อมูลหรือตารางเปลี่ยนไประหว่างลอง สั่งใหม่อีกครั้ง")
+        if "facts" not in d:
+            d["facts"] = plans.facts(S.problem, r, d["problem"], d["run"], d["plan"]["watch"])
+        rows.append({"id": d["plan"]["id"], "draft_id": i, **d["facts"]})
+    if not rows:
+        raise HTTPException(404, "ไม่พบแผนที่ลองไว้")
+    same: dict = {}   # two ways that came out as the very same timetable are one plan
+    one = [x for x in rows if same.setdefault((x["same"], x["left"]), x["id"]) == x["id"]]
+    best, why = plans.rank(one)
+    return {"rows": [{**{k: v for k, v in x.items() if k != "same"}, "reason": why[x["id"]]} for x in one], "best": best,
+            "twins": [{"id": x["id"], "of": same[(x["same"], x["left"])]} for x in rows if x not in one]}
 
 
 @app.get("/api/assistant/explain")
