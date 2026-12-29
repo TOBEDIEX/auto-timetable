@@ -81,13 +81,20 @@ def call_llm_chat(system: str, messages: list[dict], max_tokens: int = 900) -> s
         effort = os.environ.get("TT_LLM_EFFORT", "low").strip()
         if effort:
             body["reasoning_effort"] = effort
-        for attempt in (0, 1):
+        spare = os.environ.get("TT_LLM_FALLBACK_MODEL", "openai/gpt-oss-20b" if "groq.com" in base else "").strip()
+        for attempt in (0, 1, 2):
             r = httpx.post(f"{base}/chat/completions", timeout=60, json=body,
                            headers={"Authorization": f"Bearer {key}", "content-type": "application/json"})
             wait = _retry_after(r) if r.status_code == 429 else None
-            if wait is None or attempt == 1 or wait > 25:
+            if wait is None or attempt == 2:
+                break
+            if spare and spare != body["model"]:   # limits are counted per model: the smaller one answers now (the code checks its proposal all the same)
+                body["model"] = spare
+                continue
+            if wait > 25:
                 break
             time.sleep(wait + 0.5)  # free tiers refill within seconds: wait once instead of failing the demo
+            spare = ""
         r.raise_for_status()
         msg = (r.json().get("choices") or [{}])[0].get("message") or {}
         text = (msg.get("content") or "").strip()

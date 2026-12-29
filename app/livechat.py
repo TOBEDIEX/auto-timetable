@@ -15,6 +15,7 @@ and the read-only ones, answered by code (never by the model): find_free, show_t
 from __future__ import annotations
 
 import copy
+import difflib
 import datetime as dt
 import re
 from typing import Callable, Optional
@@ -564,6 +565,11 @@ def simulate(state: dict, commands: list, ingest: Callable, edited: Optional[tup
 
 
 # ------------------------------------------------------------------ questions answered by code
+def _room_label(r) -> str:
+    kind = KIND_TH.get(r.type, r.type)
+    return r.name + (f" ({kind})" if kind and kind != "ทั่วไป" and kind not in r.name else "")
+
+
 def find_free(prob: Problem, placements: list, a: dict) -> dict:
     cfg = prob.config
     day = _day(a.get("day"))
@@ -577,6 +583,11 @@ def find_free(prob: Problem, placements: list, a: dict) -> dict:
     slots = {(day, p) for p in range(max(1, lo) - 1, min(cfg.periods, hi)) if not cfg.is_break(p)}
     if not slots:
         raise ChatError("ช่วงนั้นเป็นเวลาพัก")
+    closed = slots & cfg.blocked
+    slots -= closed
+    note = f" (ไม่นับคาบ {', '.join(str(p + 1) for _d, p in sorted(closed))} ที่ปิดไม่ให้จัดเรียน)" if closed else ""
+    if not slots:
+        return {"text": f"วัน{DAY_NAMES[day]} คาบ {lo}" + (f"–{hi}" if hi > lo else "") + " ปิดไม่ให้จัดเรียนทั้งช่วง จึงใช้ห้องหรือนัดสอนในระบบไม่ได้", "list": []}
     busy = {}   # ("room" | "teacher", id) -> the asked slots it is taken in
     for p in placements:
         hit = slots & set(p.slots())
@@ -587,15 +598,15 @@ def find_free(prob: Problem, placements: list, a: dict) -> dict:
     def answer(noun, unit, items):   # items = [(shown name, slots it is not free in)]
         whole = [n for n, taken in items if not slots & taken]
         if whole or len(slots) == 1:
-            return {"text": f"{when} มี{noun}ว่าง {len(whole)} จาก {len(items)} {unit}", "list": whole}
+            return {"text": f"{when} มี{noun}ว่าง {len(whole)} จาก {len(items)} {unit}{note}", "list": whole}
         part = [f"{n}: ว่างคาบ " + ", ".join(str(q + 1) for _d, q in sorted(slots - taken)) for n, taken in items if slots - taken]
-        return {"text": f"{when} ไม่มี{noun}ที่ว่างตลอดช่วง" + (f" แต่ว่างบางคาบ {len(part)} {unit}" if part else ""), "list": part}
+        return {"text": f"{when} ไม่มี{noun}ที่ว่างตลอดช่วง" + (f" แต่ว่างบางคาบ {len(part)} {unit}" if part else "") + note, "list": part}
     when = f"วัน{DAY_NAMES[day]} คาบ {lo}" + (f"–{hi}" if hi > lo else "")
     if a.get("what") == "teacher":
         return answer("ครู", "คน", [(t.name, busy.get(("teacher", t.id), set()) | t.unavailable) for t in prob.teachers.values()])
     kind = _fz(a.get("type") or "")
-    rooms = [r for r in prob.rooms.values() if not kind or kind in _fz(r.type) or kind in _fz(r.name)]
-    return answer("ห้อง", "ห้อง", [(r.name + (f" ({r.type})" if r.type and r.type not in r.name else ""), busy.get(("room", r.id), set()) | r.unavailable | cfg.blocked) for r in rooms])
+    rooms = [r for r in prob.rooms.values() if not kind or kind in _fz(r.type) or kind in _fz(r.name) or kind in _fz("ห้อง" + KIND_TH.get(r.type, ""))]
+    return answer("ห้อง", "ห้อง", [(_room_label(r), busy.get(("room", r.id), set()) | r.unavailable) for r in rooms])
 
 
 def _who(prob: Problem, a: dict) -> tuple[str, str, str]:
@@ -713,6 +724,29 @@ _PAGE_WORD = [("จัดการข้อมูล", "manage"), ("เงื่
               ("คู่มือ", "manual"), ("ผู้ดูแล", "admin"), ("วิทยาลัย", "colleges"), ("อัปโหลด", "upload"), ("ตรวจสอบ", "check"), ("หน้าแรก", "home"), ("ตาราง", "timetable")]
 
 
+_KIND_SAID = {"computer_lab": r"ห้อง\s*คอม", "electrical_lab": r"ห้อง\s*(?:ไฟฟ้า|ช่างไฟ|ปฏิบัติการไฟฟ้า)", "lecture": r"ห้อง\s*(?:ทฤษฎี|เรียนทฤษฎี|บรรยาย(?!รวม))", "hall": r"ห้อง\s*(?:ประชุม|บรรยายรวม)|หอประชุม"}
+KIND_TH = {"computer_lab": "คอมพิวเตอร์", "electrical_lab": "ปฏิบัติการไฟฟ้า", "lecture": "ทฤษฎี", "hall": "บรรยายรวม"}   # the codes of the sections workbook
+
+
+def _put_name(text: str, first: str, full: str) -> str:
+    text = re.sub(r"\s*(?:ครู|อาจารย์|อ\.|พี่|คุณ)?\s*" + re.escape(first), lambda _m: f" ครู{full} ", text, count=1)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _known_words(prob: Problem, text: str) -> str:
+    """The names as the data has them: teachers by first name, rooms by their everyday name ("ห้องคอม 3")."""
+    text = _full_names(prob, text)
+    if not rules_th.find_rooms(prob, text):
+        for kind, rx in _KIND_SAID.items():
+            m = re.search(rx + r"[ก-๙]*\s*(\d+)", text)
+            if not m:
+                continue
+            hits = [r for r in prob.rooms.values() if r.type == kind and (re.findall(r"\d+", r.name) or re.findall(r"\d+", str(r.id)) or [""])[-1].lstrip("0") == m.group(1).lstrip("0")]
+            if len(hits) == 1:
+                return re.sub(r"\s+", " ", text[:m.start()] + f"ห้อง {hits[0].id} " + text[m.end():]).strip()
+    return text
+
+
 def _full_names(prob: Problem, text: str) -> str:
     """"สมชาย ลาพรุ่งนี้" -> the teacher's name as the data has it, when that first name belongs to one teacher only."""
     first: dict = {}
@@ -725,14 +759,14 @@ def _full_names(prob: Problem, text: str) -> str:
             for t in first[n]:
                 bare, core = _strip_title(t.name), rules_th._title_free(t.name)
                 if " " in bare and bare in text and "ครู" + core not in text:
-                    text = re.sub(r"\s*(?:ครู|อาจารย์|อ\.)?\s*" + re.escape(bare), lambda _m: " ครู" + core + " ", text, count=1)
+                    text = re.sub(r"\s*(?:ครู|อาจารย์|อ\.|พี่|คุณ)?\s*" + re.escape(bare), lambda _m: " ครู" + core + " ", text, count=1)
                     text = re.sub(r"\s+", " ", text).strip()
             continue
         core = rules_th._title_free(first[n][0].name)   # the rules find a teacher as "ครู" + this
         bare = _strip_title(first[n][0].name)
         for said in (core, bare, n):
             if said in text:
-                text = re.sub(r"\s*(?:ครู|อาจารย์|อ\.)?\s*" + re.escape(said), lambda _m: " ครู" + core + " ", text, count=1)
+                text = re.sub(r"\s*(?:ครู|อาจารย์|อ\.|พี่|คุณ)?\s*" + re.escape(said), lambda _m: " ครู" + core + " ", text, count=1)
                 text = re.sub(r"\s+", " ", text).strip()
                 break
     return text
@@ -756,9 +790,22 @@ def parse_command(prob: Problem, files: list, conds: list, text: str, now: Optio
     if m:
         inner = parse_command(prob, files, conds, m.group(1), now)
         if inner is None:
-            acts, _q2, _s = rules_th.parse_ex(prob, _full_names(prob, m.group(1)))
+            acts, _q2, _s = rules_th.parse_ex(prob, _known_words(prob, m.group(1)))
             inner = {"actions": acts} if acts else None
         return {**inner, "what_if": True} if inner else None
+    parts = [p.strip() for p in re.split(_NEXT_ORDER, s) if p.strip()]
+    if len(parts) > 1:
+        got = [parse_command(prob, files, conds, p, now) for p in parts]
+        if any(g and g.get("actions") and g["actions"][0].get("action") in CHANGES for g in got):   # (several plain conditions are read together by the older rules)
+            acts: list = []
+            for p, g in zip(parts, got):
+                more = (g or {}).get("actions") or ([] if g else rules_th.parse_ex(prob, _known_words(prob, p))[0])
+                if not more or any(x.get("action") in READS for x in more):
+                    return g if g and g.get("ask") else {"ask": f"อ่านส่วนนี้ไม่ออก: “{p}” ลองสั่งทีละเรื่อง", "choices": [x for x in parts if x != p][:3]}
+                acts += more
+            return {"actions": acts}
+    if re.search(r"(?:ลบ|เปลี่ยน|แก้|รีเซ็ต|ตั้ง).*(?:วิทยาลัย|รหัสผ่าน|บัญชีผู้ใช้|password)", s, re.I):
+        return {"ask": "แชทนี้ลบวิทยาลัย หรือแก้บัญชีและรหัสผ่านไม่ได้ ทำได้ที่หน้า วิทยาลัย และหน้าตั้งค่าของผู้ดูแลระบบ"}
     if re.fullmatch(r"(?:ช่วย)?(?:จัดตาราง(?:สอน)?ใหม่|จัดใหม่(?:ทั้งหมด)?)", s):
         return {"actions": [{"action": "regenerate"}]}
     if re.fullmatch(r"(?:ช่วย)?(?:ย้อนกลับ|เลิกทำ|undo|เอาคืน|ยกเลิก(?:คำสั่ง)?ล่าสุด)", s, re.I):
@@ -790,14 +837,27 @@ def parse_command(prob: Problem, files: list, conds: list, text: str, now: Optio
         c = re.search(r"(?:ความ)?จุ\s*(\d+)\s*(?:คน|ที่นั่ง)?", rest)
         if c and role == "rooms":
             vals["ความจุ"], rest = c.group(1), rest.replace(c.group(0), " ")
+        c = re.search(r"\s*แผนก(?:วิชา)?\s*(.+)$", rest)
+        if c and role == "teachers":
+            rest = rest[:c.start()]
+            try:
+                _column(_table(files, role), "แผนก")
+                vals["แผนก"] = c.group(1).strip()
+            except ChatError:
+                pass
         name = re.sub(r"\s+", " ", rest).strip()
         if name:
             vals["ชื่อ"] = ("ห้อง " + name) if role == "rooms" and re.fullmatch(r"[\w./-]+", name) and any(n.startswith("ห้อง") for _i, _c, n in _entities(files, role)) else name
             return {"actions": [{"action": "data_edit", "op": "add", "table": role, "values": vals}]}
     same = _same_first_name(prob, s)
     if same:
-        return {"ask": f"มีครูชื่อ {same[0]} {len(same[1])} คน หมายถึงคนไหนครับ", "choices": [s.replace(same[0], n, 1) for n in same[1][:6]]}
-    s = _full_names(prob, s)   # from here on: orders about the timetable (above, a name may be a new value)
+        return {"ask": f"มีครูชื่อ {same[0]} {len(same[1])} คน หมายถึงคนไหนครับ", "choices": [_put_name(s, same[0], n) for n in same[1][:6]]}
+    s = _known_words(prob, s)   # from here on: orders about the timetable (above, a name may be a new value)
+    if re.search(r"ห้อง", s) and re.search(rules_th.KW_CLOSE, s) and not re.search(r"ทุกห้อง|ห้องไหน", s) and not rules_th.find_rooms(prob, s) and not rules_th.find_subjects(prob, s):
+        return {"ask": "หมายถึงห้องไหนครับ ไม่พบชื่อห้องนี้ในข้อมูล", "choices": [re.sub(r"ห้อง\S*(?:\s*\d+)?", lambda _m, r=r: f"ห้อง {r.id} ", s, count=1).strip() for r in list(prob.rooms.values())[:8]]}
+    m = re.search(r"^(?:ครู|อาจารย์)\s*([ก-๙]{3,}?(?:\s[ก-๙]{2,}?)?)\s*(?:ไม่ว่าง|ลา(?=พรุ่ง|วัน|\s|$))", s)
+    if m and not rules_th.find_teachers(prob, s) and not re.search(r"ทุกคน|แผนก|ประจำ|พิเศษ|หัวหน้า|ที่ปรึกษา|คนไหน|ใคร", s):
+        return {"ask": f"ไม่พบครู “{m.group(1)}” ในข้อมูล ตรวจตัวสะกดหรือใช้รหัสครูแทน"}
     m = re.search(r"(ห้อง|ครู)(.*?)(?:ไหน|ใคร|คนไหน)?\s*(?:ที่)?ว่าง(?:บ้าง|มั้ย|ไหม)?|(?:หา|มี)(ห้อง|ครู)(?:ที่)?ว่าง", s)
     if m and not re.search(r"ไม่ว่าง", s) and re.search(r"ไหน|ใคร|หา|บ้าง|ไหม|มั้ย|มี", s) and not rules_th.find_teachers(prob, s):
         days = rules_th.parse_days(s)
@@ -807,7 +867,8 @@ def parse_command(prob: Problem, files: list, conds: list, text: str, now: Optio
                 return {"ask": "ดูวันไหนครับ", "choices": [f"{s} วัน{DAY_NAMES[i]}" for i in range(prob.config.days)]}
             days = [DAY_NAMES[d.weekday()]]
         per = rules_th.parse_periods(s, prob.config) or {"from": 1, "to": prob.config.periods}
-        kind = next((r.type for r in prob.rooms.values() if r.type and r.type != "ทั่วไป" and r.type in s), "")
+        kind = next((r.type for r in prob.rooms.values() if r.type and r.type != "ทั่วไป" and (r.type in s or re.search(_KIND_SAID.get(r.type, r"(?!)"), s))), "") \
+            or next((w for w in ("คอม", "แล็บ", "ปฏิบัติการ", "บรรยาย", "ทฤษฎี", "ประชุม", "สนาม") if "ห้อง" + w in s.replace(" ", "")), "")
         return {"actions": [{"action": "find_free", "what": "teacher" if (m.group(1) or m.group(3)) == "ครู" else "room", "day": days[0], **per, "type": kind}]}
     if re.search(_LEAVE, s):
         ts = rules_th.find_teachers(prob, s)
@@ -863,25 +924,83 @@ def parse_command(prob: Problem, files: list, conds: list, text: str, now: Optio
 
 
 # ------------------------------------------------------------------ words -> commands, with a model
-LIVE_SYSTEM = """
-YOU ARE NOW THE LIVE CHAT of the whole system: besides the actions above you may ALSO put these in "actions" (they are supported; this overrides
-"NOT SUPPORTED" above):
- data:   {"action":"data_edit","op":"add|edit|delete","table":"<table>","target":"<code or name of the row>","values":{"<column>":"<new value>"}}
-         tables and their columns are listed below. "values" holds ONLY the columns the user asked to change. For add: no "target"; leave the code out
-         unless the user gave one. For tables whose rows have no code of their own (register, teach) use "where":{"teacher":"..","subject":"..","group":".."}
-         instead of "target"; to add there, give the columns in "values". Never invent a value the user did not say: ask for it.
- move:   {"action":"block_move","subject":"..","group":"<optional>","from_day":"<optional>","day":"พุธ","period":5}    ("ย้ายวิชา X ไปวันพุธคาบ 5" = block_move, not subject_pin)
- leave:  {"action":"teacher_leave","teacher":"<id>","date":"YYYY-MM-DD"}   one teacher away on ONE date (วันนี้, พรุ่งนี้, วันจันทร์นี้, วันที่ 12): the
-         system finds the substitutes itself. "ไม่ว่างทุกวันจันทร์" (every week) is teacher_unavailable. When it is unclear which, ask.
- rules:  {"action":"remove_condition","id":"<id from the list of conditions below>"}
- remake: {"action":"regenerate"}
- look:   {"action":"find_free","what":"room|teacher","day":"พุธ","from":5,"to":8,"type":"<room kind, optional>"}
-         {"action":"show_timetable","teacher|group|room":"<id>","day":"<optional>"}    (also for "how many periods does X teach")
-         {"action":"open_page","page":"PAGELIST"}
-         {"action":"export_file","format":"pdf|xlsx|output","teacher|group|room":"<id, optional>"}
-A question "what happens if ... / ถ้า ... จะเป็นยังไง" is a proposal with the actions and "what_if":true beside "type".
-A question about a timetable, free rooms or free teachers is type "propose" with a look action (never answer such a question from memory).
-You cannot delete a college, touch user accounts, passwords or settings, or edit students: say so (type "answer") and name the page to use."""
+LIVE_SYSTEM = """You are the assistant of a Thai college timetable system, talking with its administrator in Thai.
+Reply with ONLY one JSON object:
+{"type":"ask","text":"<one short Thai question>"}   ambiguous or incomplete request
+{"type":"propose","text":"<Thai: what will be done>","actions":[...],"what_if":true|false}   sure what is meant; EVERY request in the message gets its own action
+{"type":"answer","text":"<Thai>"}   a question answered from the facts below only; not a request the system can do: say so plainly
+You only propose: the code checks everything and the user confirms. Name people, rooms, groups and subjects by id when listed below, otherwise exactly as
+typed (the code finds them or asks). Never invent a name or a value. "days" = full Thai day names or ["ทุกวัน"]; from/to = period numbers (table below),
+omitted for a whole day; ช่วงเช้า = periods before lunch, ช่วงบ่าย = after it. Lunch is always free.
+DATA
+ {"action":"data_edit","op":"add|edit|delete","table":"<table>","target":"<code or name>","values":{"<column>":"<value>"}}
+   only the columns the user asked to change; a name holds only the name, never the rest of the sentence; add: no target, no code unless given.
+   Tables whose rows have no code (register, teach): "where":{"teacher":"..","subject":"..","group":".."} instead of target.
+TIMETABLE
+ {"action":"block_move","subject":"..","group":"..?","from_day":"..?","day":"พุธ","period":5}   ย้ายวิชา/คาบ
+ {"action":"teacher_leave","teacher":"..","date":"YYYY-MM-DD"}   away on ONE date (พรุ่งนี้, วันจันทร์นี้); finds substitutes itself
+ {"action":"regenerate"}
+CONDITIONS (strict: ไม่ว่าง ห้าม ต้อง ปิด)
+ {"action":"teacher_unavailable","teacher":"..","days":[..],"from":n,"to":n}   every week
+ {"action":"room_unavailable","room":"..","days":[..],"from":n,"to":n}   ปิดห้อง
+ {"action":"group_unavailable","group":"..","days":[..],"from":n,"to":n}
+ {"action":"block_time","days":[..],"from":n,"to":n}   the WHOLE college, only when no room, teacher or group is named
+ {"action":"subject_forbid","subject":"..","group":"..","days":[..],"from":n,"to":n}   {"action":"subject_pin","subject":"..","group":"..","day":"ศุกร์","period":3}
+ {"action":"subject_periods","subject":"..","group":"..?","value":n}   {"action":"subject_joint","subject":"..","groups":[..]}
+ {"action":"subject_type","subject":"..","room_type":".."}   {"action":"room_type","rooms":[..],"type":".."}   {"action":"subject_advisor_only","subject":".."}
+ {"action":"teacher_max_per_day","teacher":"..","value":n}   {"action":"teacher_hours","who":W,"min":n,"max":n} per week   {"action":"teacher_every_day","who":W}
+ {"action":"teacher_replace","from_teacher":"..","to_teacher":"..","subject":"..?","group":"..?"}
+ {"action":"teacher_role","teachers":[..],"role":"หัวหน้า","dept":"..?"}   {"action":"group_advisor","group":"..","teachers":[..]}
+ {"action":"group_practice_limit","days":[..],"limit":n}   {"action":"remove_condition","id":"<id of a condition below>"}
+ W = {"teacher":".."} | {"role":".."} | {"dept":".."} | {"all":true}
+WISHES (ถ้าเป็นไปได้, ควร; never turned into a strict one)
+ {"action":"teacher_avoid","who":W,"days":[..],"from":n,"to":n}   {"action":"soft_end","time":"17:00"}   {"action":"teachers_even","who":W}   {"action":"subject_same_teacher"}
+LOOK (type "propose"; never answer these from memory)
+ {"action":"find_free","what":"room|teacher","day":"พุธ","from":n,"to":n,"type":"<kind of room>?"}
+ {"action":"show_timetable","teacher|group|room":"..","day":"..?"}   {"action":"open_page","page":"PAGELIST"}
+ {"action":"export_file","format":"pdf|xlsx|output","teacher|group|room":"..?"}
+"ถ้า ... จะเป็นยังไง / เกิดอะไรขึ้น" = propose with the actions and "what_if":true. Clashes, breaks and overlaps are always prevented already.
+Not possible here (type "answer", name the page): deleting a college, user accounts, passwords, system settings, student data."""
+
+_ABOUT_RESULTS = r"ผล|ครบ|ทำไม|ชน|วางไม่|ไม่ได้วาง|เหลือ|สรุป|คะแนน|สาเหตุ|ดีขึ้น|เลิก(?:กี่|ช้า)"
+
+
+def _names_said(items: list, said: str, few: int) -> str:
+    """items = [(id, name, note)] -> all of them when few, otherwise those the user's words may mean. A short prompt keeps free tiers usable."""
+    show = lambda xs: ", ".join(f"{i}={n}" + (f" [{k}]" if k else "") for i, n, k in xs)
+    if len(items) <= few:
+        return show(items)
+    fz = _fz(said)
+
+    def hit(i, n):
+        if _fz(i) in fz:
+            return True
+        words = [w for w in re.split(r"[\s()]+", _strip_title(n)) if len(_fz(w)) >= 3]
+        if any(_fz(w) in fz for w in words):
+            return True
+        m = difflib.SequenceMatcher(None, _fz(n), fz, autojunk=False).find_longest_match()
+        return m.size >= 7
+    got = [x for x in items if hit(x[0], x[1])][:25]
+    return (show(got) if got else "(none of the names is in the message)") + f" ({len(items)} in total, use the name as typed for others)"
+
+
+def _slim_context(prob: Problem, texts: list, facts) -> str:
+    said = " ".join(texts)
+    subjects: dict = {}
+    for c in prob.courses.values():
+        subjects.setdefault(c.subject, (c.code or c.id, c.subject, c.room_type if c.room_type != "ทั่วไป" else ""))
+    kinds = sorted({r.type for r in prob.rooms.values() if r.type and r.type != "ทั่วไป"})
+    depts = sorted({t.dept for t in prob.teachers.values() if t.dept})
+    lines = [assistant._schedule_hint(prob),
+             "Teachers: " + _names_said([(t.id, t.name, "") for t in prob.teachers.values()], said, 8),
+             *(["Departments: " + ", ".join(depts[:20])] if depts and "แผนก" in said else []),
+             "Groups: " + _names_said([(g.id, g.name, "") for g in prob.groups.values()], said, 8),
+             "Rooms: " + _names_said([(r.id, r.name, r.type if r.type != "ทั่วไป" else "") for r in prob.rooms.values()], said, 10),
+             *(["Kinds of room: " + ", ".join(kinds)] if kinds else []),
+             "Subjects: " + _names_said(list(subjects.values()), said, 8)]
+    if facts and re.search(_ABOUT_RESULTS, texts[-1] if texts else ""):
+        lines.append("Latest results (facts):\n" + "\n".join(facts))
+    return "\n".join(lines)
 
 
 def _live_context(prob: Problem, files: list, conds: list, has_schedule: bool) -> str:
@@ -895,6 +1014,10 @@ def _live_context(prob: Problem, files: list, conds: list, has_schedule: bool) -
     return "\n".join(lines)
 
 
+_ORDER = r"(?:ช่วย|ให้)?\s*(?:ปิด|ลบ|เพิ่ม|ย้าย|เปลี่ยน|แก้|ปรับ|ตั้ง|ล็อก|จัด|ยกเลิก|ห้าม|ครู|อาจารย์|ห้อง|วิชา|กลุ่ม)"
+_NEXT_ORDER = r"\s*(?:แล้วก็|แล้ว|จากนั้น(?:ก็)?|พร้อมกับ|พร้อมทั้ง|\sและ|[,;])\s*(?=" + _ORDER + ")"
+
+
 def _new_names(texts: list) -> list:
     """Names of people the user is just typing in (not yet in the data): hidden from the outside model like the known ones."""
     out = []
@@ -902,7 +1025,9 @@ def _new_names(texts: list) -> list:
         for rx in (r"ชื่อ\s*(?:ครู|อาจารย์).*?(?:เป็น|->|→)\s*([^\d\n]+)", r"เพิ่ม\s*(?:ครู|อาจารย์)(?:ใหม่)?\s*(?:ชื่อ)?\s*([^\d\n]+?)(?=\s*(?:รหัส|สอน|แผนก|สูงสุด|ไม่เกิน|และ|$))",
                    r"((?:นาย|นางสาว|นาง|น\.ส\.)\s*[ก-๙]{2,}\s+[ก-๙]{2,})"):
             for m in re.finditer(rx, s, re.M):
-                n = re.sub(r"\s*(?:ให้หน่อย|หน่อย|ด้วย|ครับ|ค่ะ|คะ|นะ)+\s*$", "", m.group(1)).strip()
+                n = re.split(_NEXT_ORDER, m.group(1))[0]
+                n = re.split(r"\s+(?:แล้ว|และ|รหัส|สอน|แผนก|สูงสุด|ไม่เกิน|ห้อง|ปิด)|[,;]", n)[0]
+                n = re.sub(r"\s*(?:ให้หน่อย|หน่อย|ด้วย|ครับ|ค่ะ|คะ|นะ)+\s*$", "", n).strip()
                 if len(n) >= 3:
                     out.append(n)
     return list(dict.fromkeys(out))
@@ -924,6 +1049,8 @@ def _grounded(a: dict, blob: str) -> str:
     said = _fz(blob)
     for k, v in (a.get("values") or {}).items() if isinstance(a.get("values"), dict) else []:
         v = str("" if v is None else v).strip()
+        if re.search(_NEXT_ORDER, v):
+            return f"ค่า “{v}” ({k}) มีคำสั่งอื่นติดมาด้วย"
         if v and _fz(v) not in said and _bare(v) not in said:
             return f"ค่า “{v}” ({k}) ไม่ได้อยู่ในข้อความที่พิมพ์มา ระบบจึงไม่ใส่ให้เอง พิมพ์ค่าที่ต้องการให้ชัด"
     return ""
@@ -950,7 +1077,7 @@ def turn(state: dict, messages, facts: Optional[list], preview: Callable) -> dic
     mode = "rule" + (f" ({note})" if note else "")
     cmd = parse_command(prob, files, conds, last)
     if cmd is None:
-        old = assistant._rule_chat(prob, hist[:-1] + [{**hist[-1], "content": _full_names(prob, last)}], facts)
+        old = assistant._rule_chat(prob, hist[:-1] + [{**hist[-1], "content": _known_words(prob, last)}], facts)
         if old["actions"]:
             cmd = {"actions": old["actions"]}
         else:
@@ -988,7 +1115,10 @@ def finish(prob: Problem, placements: list, actions: list, text: str, what_if: b
 
 def _llm_turn(state: dict, hist: list, texts: list, facts, preview: Callable) -> dict:
     prob, files, conds, placements = state["problem"], state["files"], state["conditions"], state["placements"]
-    system = (assistant.CHAT_SYSTEM + LIVE_SYSTEM.replace("PAGELIST", "|".join(PAGES)) + "\n\n" + assistant._chat_context(prob, facts, hist) + "\n"
+    hist = hist[-6:]
+    while hist and hist[0]["role"] != "user":
+        hist = hist[1:]
+    system = (LIVE_SYSTEM.replace("PAGELIST", "|".join(PAGES)) + "\n\n" + _slim_context(prob, texts, facts) + "\n"
               + _live_context(prob, files, conds, bool(placements)))
     if assistant._trailing_asks(hist) >= assistant.MAX_ASKS:
         system += "\n\nYou have already asked several questions. Do NOT ask again."
@@ -996,7 +1126,7 @@ def _llm_turn(state: dict, hist: list, texts: list, facts, preview: Callable) ->
     system, msgs = mask.chat(system, [{"role": m["role"], "content": m["content"]} for m in hist])
     blob, problem_text, choices = " ".join(texts), "", []
     for attempt in (0, 1):
-        reply = mask.show(assistant.call_llm_chat(system, msgs, 700))
+        reply = mask.show(assistant.call_llm_chat(system, msgs, 500))
         obj = assistant._parse_json_object(reply)
         if obj is None:
             return {"mode": "llm", "type": "answer", "text": reply[:1500]}

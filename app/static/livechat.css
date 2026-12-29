@@ -42,3 +42,13 @@ body:not(.presched) .lcbefore{display:none!important}
 /* after the first timetable the pick-from-a-list form waits behind a button (it works without the AI) */
 body:not(.presched):not(.specopen) #specpanel{display:none}
 @media screen{body:has(#lc_open:not([hidden])) main{padding-bottom:96px}}   /* the last buttons of a page stay clear of the chat button */
+/* on the timetable the button is only the icon, so that it covers as little as possible */
+body[data-page="timetable"] .lcfab,body[data-page="schedule"] .lcfab{width:56px;padding:0;justify-content:center;border-radius:50%}
+body[data-page="timetable"] .lcfabt,body[data-page="schedule"] .lcfabt{display:none}
+/* the day and the period stay in sight while the timetable is scrolled */
+@media screen{
+  #grid{overflow:auto;max-height:max(360px,calc(100dvh - 215px))}
+  #grid .tt th{position:sticky;top:0;z-index:3}
+  #grid .tt td.dn{position:sticky;left:0;z-index:2;box-shadow:1px 0 0 var(--line)}
+  #grid .tt th.day{left:0;z-index:4;box-shadow:1px 0 0 var(--line)}
+}

@@ -47,13 +47,17 @@ def grid(prob: Problem, placements: list[Placement], view: str, ent_id: str, onl
     unavailable = []
     if view == "teacher" and ent_id in prob.teachers:
         unavailable = sorted([list(x) for x in prob.teachers[ent_id].unavailable])
+    elif view == "room" and ent_id in prob.rooms:
+        unavailable = sorted([list(x) for x in prob.rooms[ent_id].unavailable])
+    elif view == "group" and ent_id in prob.groups:
+        unavailable = sorted([list(x) for x in prob.groups[ent_id].unavailable])
     return {
         "view": view, "id": ent_id,
         "days": [DAY_NAMES[d] for d in range(cfg.days)],
         "periods": [cfg.period_label(p) for p in range(cfg.periods)],
         "break_after": cfg.break_after, "breaks": sorted(cfg.break_set()),
         "times": [f"{cfg.time_of(p)}-{cfg.time_of(p + 1)}" for p in range(cfg.periods)],
-        "cells": cells, "unavailable": unavailable,
+        "cells": cells, "unavailable": unavailable, "closed": sorted([list(x) for x in cfg.blocked]),
         # the sections workbook numbers teaching periods only (lunch has no number); the screen counts lunch as a period
         "file_no": [None if cfg.is_break(p) else p + 1 - sum(cfg.is_break(q) for q in range(p)) for p in range(cfg.periods)] if prob.source_format == "sections" else None,
     }

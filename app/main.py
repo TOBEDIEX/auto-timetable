@@ -2210,8 +2210,9 @@ async def search(q: str = "", _: dict = Depends(user)):
     q = q.strip().lower()
     out = []
     for row in views.flat_rows(S.problem, r.placements):
-        if not q or any(q in str(c).lower() for c in row):
-            out.append(dict(zip(views.FLAT_HEADERS, row)))
+        code = S.problem.courses[row[4]].code   # the id of a course may be the code of its section: people search by the subject's code
+        if not q or any(q in str(c).lower() for c in (*row, code)):
+            out.append({**dict(zip(views.FLAT_HEADERS, row)), "รหัสวิชา": code or row[4]})
         if len(out) >= 200:
             break
     return out

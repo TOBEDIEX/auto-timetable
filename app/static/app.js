@@ -813,7 +813,7 @@ function wireClassInfo(target) {
 function renderGrid(g, target, vw, editable = false) {
   target._g = g; wireClassInfo(target);
   const brk = new Set(g.breaks || []);
-  const una = new Set((g.unavailable || []).map((x) => x.join(",")));
+  const una = new Set((g.unavailable || []).map((x) => x.join(","))), closed = new Set((g.closed || []).map((x) => x.join(",")));
   // Empty late periods only make every column narrower: show up to the last used period (at least 16:00),
   // unless the user asks for the whole day (or is placing classes by hand into the late periods).
   let lastEnd = 0;
@@ -834,7 +834,7 @@ function renderGrid(g, target, vw, editable = false) {
       if (c) {
         h += `<td class="cls ${hueOf(c.subject)}${c.changed ? " wkchg" : ""}${c.makeup ? " wkmk" : ""}${c.substitute ? " wksub" : ""}" colspan="${c.length}" title="${esc([c.makeup ? "คาบชดเชย" : "", c.substitute ? `สอนแทน ${c.sub_for}` : "", c.code, c.subject, c.teacher, c.group, c.room].filter(Boolean).join(" · "))}" tabindex="0" role="button" data-course="${esc(c.course_id)}" data-index="${c.index}" data-d="${d}" data-p="${p}"${editable ? ' draggable="true"' : ""}>${cellBlock(c, vw)}</td>`;
         p += c.length;
-      } else { const u = una.has(d + "," + p); h += `<td class="${u ? "na" : ""}" data-d="${d}" data-p="${p}">${u ? "ไม่ว่าง" : ""}</td>`; p++; }
+      } else { const k = d + "," + p, u = closed.has(k) ? "ปิด" : una.has(k) ? "ไม่ว่าง" : ""; h += `<td class="${u ? "na" : ""}" data-d="${d}" data-p="${p}"${u === "ปิด" ? ' title="ปิดไม่ให้จัดเรียนตามข้อมูลหรือเงื่อนไข"' : ""}>${u}</td>`; p++; }
     }
     h += "</tr>";
   });
@@ -1127,13 +1127,14 @@ $("#wkthis").addEventListener("click", () => wkGo(wkThisMonday()));
 $("#wkprev").addEventListener("click", () => wkGo(wkAdd(wkDate || wkThisMonday(), -7)));
 $("#wknext").addEventListener("click", () => wkGo(wkAdd(wkDate || wkThisMonday(), 7)));
 $$("#wkmode button").forEach((b) => b.addEventListener("click", () => wkGo(b.dataset.m === "week" ? (wkDate || wkThisMonday()) : "")));
+const kindName = (v, name) => { const k = { group: "กลุ่มเรียน", teacher: "ครู", room: "ห้อง" }[v]; return name.startsWith(k) ? name : `${k} ${name}`; };   // "ห้อง ห้องประชุม" reads twice
 async function loadGrid() {
   const g = wkDate ? await api(`/api/week/timetable?week=${wkDate}&view=${view}&id=${encodeURIComponent(entId)}`) : await api(`/api/timetable?view=${view}&id=${encodeURIComponent(entId)}`);
   const name = ($("#ent").selectedOptions[0] || {}).textContent || "";
   weekPanel(g);
-  $("#gridhead").textContent = wkDate ? `ตาราง${{ group: "กลุ่มเรียน", teacher: "ครู", room: "ห้อง" }[view]} ${name} · สัปดาห์ ${g.label}` : isMine()
-    ? (who.kind === "teacher" ? `ตารางของครู ${who.name}` : who.kind === "student" ? `ตารางของ ${who.name} (กลุ่ม ${name})` : `ตารางของกลุ่ม ${name}`)
-    : `ตารางสอน${{ group: "กลุ่มเรียน", teacher: "ครู", room: "ห้อง" }[view]} ${name}`;
+  $("#gridhead").textContent = wkDate ? `ตาราง${kindName(view, name)} · สัปดาห์ ${g.label}` : isMine()
+    ? (who.kind === "teacher" ? `ตารางของ${kindName("teacher", who.name)}` : who.kind === "student" ? `ตารางของ ${who.name} (กลุ่ม ${name})` : `ตารางของกลุ่ม ${name}`)
+    : `ตารางสอน${kindName(view, name)}`;
   renderGrid(g, $("#grid"), view, false);  // the system schedules by itself: no hand editing
   paintDashBox();
   $("#xpdf").href = `/api/export/pdf?view=${view}&id=${encodeURIComponent(entId)}`;
@@ -1226,8 +1227,8 @@ let st; $("#q").addEventListener("input", () => { clearTimeout(st); st = setTime
 async function doSearch() {
   try {
     const rows = await api("/api/search?q=" + encodeURIComponent($("#q").value));
-    $("#qres").innerHTML = rows.length ? `<table><tr><th>วัน</th><th>คาบ</th><th>วิชา</th><th>กลุ่ม</th><th>ครู</th><th>ห้อง</th></tr>` +
-      rows.map((r) => `<tr><td>${esc(r["วัน"])}</td><td class="mono">${r["คาบเริ่ม"]}–${r["คาบสุดท้าย"]}</td><td>${esc(r["วิชา"])}</td><td>${esc(r["กลุ่มเรียน"])}</td><td>${esc(r["ครู"])}</td><td>${esc(r["ห้อง"])}</td></tr>`).join("") + "</table>"
+    $("#qres").innerHTML = rows.length ? `<table><tr><th>วัน</th><th>คาบ</th><th>รหัสวิชา</th><th>วิชา</th><th>กลุ่ม</th><th>ครู</th><th>ห้อง</th></tr>` +
+      rows.map((r) => `<tr><td>${esc(r["วัน"])}</td><td class="mono">${r["คาบเริ่ม"]}–${r["คาบสุดท้าย"]}</td><td class="mono">${esc(r["รหัสวิชา"])}</td><td>${esc(r["วิชา"])}</td><td>${esc(r["กลุ่มเรียน"])}</td><td>${esc(r["ครู"])}</td><td>${esc(r["ห้อง"])}</td></tr>`).join("") + "</table>"
       : '<p class="muted">ไม่พบรายการ</p>';
   } catch { /* ignore */ }
 }
@@ -1432,6 +1433,7 @@ function showSlide(i) {
 function openGuide() {
   if (!guideSlides.length) return;
   const d = $("#guide"); if (!d.open) d.showModal();
+  try { sessionStorage.setItem("tt_guide_seen", "1"); } catch { /* ignore */ }
   showSlide(0);
 }
 function closeGuide() {
@@ -1446,7 +1448,8 @@ async function loadGuide() {
   $("#gallery").innerHTML = guideSlides.map((s, i) => `<img src="${esc(s)}" alt="คู่มือแบบภาพ ภาพที่ ${i + 1}" loading="lazy">`).join("");
   let off = false; try { off = localStorage.getItem("tt_guide_off") === "1"; } catch { /* ignore */ }
   $("#gskip").checked = off;
-  if (!off && typeof HTMLDialogElement === "function") openGuide();
+  let seen = false; try { seen = sessionStorage.getItem("tt_guide_seen") === "1"; } catch { /* ignore */ }   // a refresh does not open it again
+  if (!off && !seen && typeof HTMLDialogElement === "function") openGuide();
 }
 $("#guidebtn").addEventListener("click", openGuide);
 $("#gopen").addEventListener("click", openGuide);
@@ -2498,7 +2501,7 @@ function paintReady(rep, official) {
   $("#ready_title").textContent = r.ok ? (official ? "พร้อมส่งกรรมการ" : "ตารางพร้อมใช้") : (official ? "ยังไม่ควรส่งกรรมการ" : "ตารางยังมีปัญหา");
   const rows = (m.output_rows ?? m.placed_periods).toLocaleString();
   $("#ready_sum").textContent = r.ok
-    ? (r.judge ? `ผ่าน ${r.pass} ข้อ${r.na ? ` · ตรวจไม่ได้ ${r.na} ข้อ (ข้อมูลไม่มี)` : ""}` : `ไม่พบคาบชน วางครบ ${m.demand_periods.toLocaleString()} คาบ`) + (official ? ` · ${rows} แถว` : "")
+    ? (r.judge ? `ผ่าน ${r.pass} ข้อ${r.na ? ` · ตรวจไม่ได้ ${r.na} ข้อ (ข้อมูลไม่มี)` : ""}` : `ไม่พบคาบชน วางครบ ${m.demand_periods.toLocaleString()} คาบ`) + (official ? ` · ไฟล์มี ${rows} แถว${$("#outdl").dataset.file === "timetable_result.csv" ? " (1 แถวต่อ 1 ช่วงเรียน)" : (m.output_rows ?? m.placed_periods) < m.placed_periods ? " (คาบเรียนรวมนับเป็นแถวเดียว)" : ""}` : "")
     : `พบ ${r.why.length} ปัญหา`;
   $("#ready_why").innerHTML = r.why.slice(0, 3).map((w) => `<li>${esc(w)}</li>`).join("") + (r.why.length > 3 ? `<li class="muted">และอีก ${r.why.length - 3} ข้อ</li>` : "");
   $("#outdl").hidden = !official; $("#outview").hidden = !official || $("#outdl").dataset.file !== "output.csv";

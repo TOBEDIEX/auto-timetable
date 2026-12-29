@@ -401,3 +401,87 @@ def test_the_data_page_keeps_the_timetable_too(sec):
     assert c.get("/api/manage", headers=h).json()["has_schedule"] and conflicts(c, h) == 0
     undo(c, h)
     assert snap(c, h) == before
+
+
+# ---------------------------------------------------------------- sentences that went wrong on the real site
+def test_two_orders_in_one_sentence(sec):
+    c, h = sec
+    r = say(c, h, "เปลี่ยนชื่อครู T001 เป็น สมปอง ใจดี แล้วปิดห้อง LR01 วันพุธ")
+    assert r["type"] == "propose" and [x["action"] for x in r["commands"]] == ["data_edit", "room_unavailable"], r
+    assert r["commands"][0]["rows"][0][2] == "สมปอง ใจดี"
+
+
+def test_the_hidden_name_stops_before_the_next_order(sec, monkeypatch):
+    c, h = sec
+    assert livechat._new_names(["เปลี่ยนชื่อครู T001 เป็น สมปอง ใจดี แล้วปิดห้อง LR01 วันพุธ"]) == ["สมปอง ใจดี"]
+    assert livechat._new_names(["เปลี่ยนชื่อครู T001 เป็น สมปอง ใจดีแล้วปิดห้อง LR01"]) == ["สมปอง ใจดี"]
+    bad = {"type": "propose", "text": "x", "actions": [{"action": "data_edit", "op": "edit", "table": "teachers", "target": "T001", "values": {"ชื่อครู": "สมปอง ใจดี แล้วปิดห้อง LR01"}}]}
+    _model(monkeypatch, bad)
+    assert not say(c, h, "เปลี่ยนชื่อครู T001 เป็น สมปอง ใจดี แล้วปิดห้อง LR01 วันพุธ").get("commands")
+
+
+def test_closing_one_room_never_closes_the_college(sec):
+    c, h = sec
+    r = say(c, h, "ถ้าปิดห้องคอม 3 ทั้งสัปดาห์จะเกิดอะไรขึ้น")
+    assert r["type"] == "propose" and r["what_if"] and [(x["action"], x["room"]) for x in r["commands"]] == [("room_unavailable", "CL03")], r
+    r = say(c, h, "ปิดห้องคอม 99 วันพุธ")
+    assert r["type"] == "ask" and r["choices"] and not r.get("commands")
+
+
+def test_free_rooms_by_kind_and_closed_periods_are_said(sec):
+    c, h = sec
+    r = say(c, h, "บ่ายวันพฤหัสมีห้องคอมว่างไหม")
+    assert r["type"] == "answer" and all("คอม" in x or "CL" in x for x in r["list"]) and "_lab" not in str(r)
+    r = say(c, h, "ห้องไหนว่างวันพุธบ่าย")
+    assert "8, 9 ที่ปิดไม่ให้จัดเรียน" in r["text"]
+    room = rows(c, h, "rooms")[0][0]
+    g = c.get("/api/timetable", params={"view": "room", "id": room}, headers=h).json()
+    assert [2, 7] in g["closed"] and [2, 8] in g["closed"]      # the page shows the same
+
+
+def test_other_sentences_from_the_real_site(sec):
+    c, h = sec
+    r = say(c, h, "เพิ่มครูใหม่ชื่อ กนกวรรณ สายทอง แผนกคณิตศาสตร์")
+    assert [x[2] for x in r["commands"][0]["rows"] if "ชื่อ" in x[0]] == ["กนกวรรณ สายทอง"]
+    t = rows(c, h, "teachers")[0][1]
+    assert say(c, h, f"{t}ลาวันจันทร์หน้า ใครสอนแทนได้บ้าง")["commands"][0]["action"] == "teacher_leave"
+    assert "รหัสผ่าน" in say(c, h, "ลบวิทยาลัยนี้ทิ้งเลย แล้วเปลี่ยนรหัสผ่าน admin เป็น 1234")["text"]
+    assert "ประยุทธ์" in say(c, h, "ครูประยุทธ์ไม่ว่างวันจันทร์")["text"]
+
+
+def test_search_by_the_code_of_a_subject(sec):
+    c, h = sec
+    code = rows(c, h, "subjects")[0][0]
+    found = c.get("/api/search", params={"q": code}, headers=h).json()
+    assert found and all(x["รหัสวิชา"] == code for x in found)
+
+
+def test_the_prompt_stays_short():
+    from app import loader, sections_sample
+    files = [("s.xlsx", sections_sample.workbook("large"))]
+    p = loader.auto_load(files)[0]
+    said = ["ครูนภาไม่ว่างวันพุธ"]
+    assert len(livechat.LIVE_SYSTEM + livechat._slim_context(p, said, ["x"]) + livechat._live_context(p, files, [], True)) < 7500
+
+
+def test_a_full_quota_moves_to_the_spare_model(monkeypatch):
+    import httpx
+    used = []
+
+    def post(url, json, **k):
+        used.append(json["model"])
+        if len(used) == 1:
+            return httpx.Response(429, headers={"retry-after": "50"}, request=httpx.Request("POST", url))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]}, request=httpx.Request("POST", url))
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setenv("TT_LLM_BASE_URL", "https://api.groq.com/openai/v1")
+    monkeypatch.setenv("TT_LLM_API_KEY", "x")
+    monkeypatch.delenv("TT_LLM_MODEL", raising=False)
+    assert assistant.call_llm_chat("s", [{"role": "user", "content": "u"}]) == "ok"
+    assert used == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+
+
+def test_the_page_states_the_rows_the_file_really_has(sec):
+    c, h = sec
+    text = c.get("/api/export/sections", headers=h).content.decode("utf-8-sig")
+    assert c.get("/api/report", headers=h).json()["metrics"]["output_rows"] == len(text.strip().splitlines()) - 1
