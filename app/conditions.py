@@ -872,6 +872,14 @@ def _impact_new(prob: Problem, placements: list[Placement], a: dict) -> list[Pla
 
 
 def validate(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
+    """(clean action with its Thai sentence, "") or (None, why not)."""
+    clean, err = _validate(prob, a)
+    if clean and clean.get("text"):   # names in the data often start with the word themselves: "ครู ครูวรรณิศา"
+        clean["text"] = re.sub(r"(ครู|ห้อง) \1(?=\S)", r"\1", clean["text"])
+    return clean, err
+
+
+def _validate(prob: Problem, a: dict) -> tuple[Optional[dict], str]:
     """Return (clean_action, error). Clean actions can be sent back to validate again and give the same result."""
     kind = a.get("action")
     cfg = prob.config

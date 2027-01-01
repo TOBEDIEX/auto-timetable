@@ -106,3 +106,11 @@ def test_the_rules_put_a_complete_timetable_before_a_gentle_one():
     f = dict(conflicts=0, missing=0, left=0, teachers=1, groups=1, moved=1, idle=5, late=0)
     best, why = plans.rank([{"id": "least", **f, "missing": 2}, {"id": "cover", **f, "teachers": 3}, {"id": "wish", **f, "left": 2}, {"id": "fresh", **f, "teachers": 9, "idle": 1}])
     assert best == "cover" and "วางไม่ได้ 2 คาบ" in why["least"] and "2 คาบ" in why["wish"] and "กระทบมากกว่า" in why["fresh"]
+
+
+def test_a_rule_does_not_say_the_word_teacher_twice(sec):
+    c, h = sec
+    who, day = _busy(c, h)
+    assert who.startswith("ครู")
+    r = say(c, h, f"{who} ไม่ว่างวัน{day}")
+    assert r["commands"][0]["text"].startswith(who + " ไม่ว่าง"), r["commands"]

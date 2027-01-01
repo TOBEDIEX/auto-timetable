@@ -553,7 +553,6 @@ def simulate(state: dict, commands: list, ingest: Callable, edited: Optional[tup
             if not recs:
                 raise ChatError(clean["text"] + " มีอยู่แล้ว")
             again = True
-            clean = {**clean, "text": clean["text"].replace("ครู ครู", "ครู").replace("ห้อง ห้อง", "ห้อง")}
             out.append({**clean, **({"warn": c["warn"]} if c.get("warn") else {})})
     if new_items and again:
         raise ChatError("การลาเป็นการแก้เฉพาะสัปดาห์ สั่งแยกจากการแก้ที่ต้องจัดตารางใหม่")

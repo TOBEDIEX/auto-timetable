@@ -2598,6 +2598,7 @@ function readyVerdict(rep) {
 }
 function paintReady(rep, official) {
   const box = $("#ready"); if (!box) return;
+  if (!(me && me.role === "admin")) { box.hidden = true; return; }   // handing the file in is the administrator's job
   const r = readyVerdict(rep), m = rep.metrics;
   box.hidden = false; box.dataset.state = r.ok ? "ok" : "bad";
   $("#ready_mark").textContent = r.ok ? "✓" : "!";
