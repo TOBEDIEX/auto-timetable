@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/livechat.css">
 <link rel="stylesheet" href="/static/desktop.css" media="screen">
+<link rel="stylesheet" href="/static/calm.css" media="screen">
 </head>
 <body>
 
@@ -348,25 +349,41 @@
     <p class="sideempty muted" role="status">กำลังโหลดข้อมูลวิทยาลัย…</p>
     <nav id="menu" aria-label="เมนู">
       <a href="#" data-v="home"><svg class="mi" aria-hidden="true"><use href="#i-home"/></svg><span class="ml">หน้าแรก</span></a>
-      <a href="#" data-v="colleges"><svg class="mi" aria-hidden="true"><use href="#i-college"/></svg><span class="ml">วิทยาลัย</span></a>
-      <div class="mgroup admin-only"><div class="mhead">นำเข้าข้อมูล</div>
-        <a href="#" data-v="upload" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-up"/></svg><span class="ml">อัปโหลด</span></a>
-        <a href="#" data-v="check" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-checkc"/></svg><span class="ml">ตรวจสอบ</span></a>
+      <div class="mgroup admin-only" data-g="data"><button type="button" class="mtop" aria-expanded="false" aria-controls="mg-data"><svg class="mi" aria-hidden="true"><use href="#i-db"/></svg><span class="ml">ข้อมูล</span></button>
+       <div class="msubs" id="mg-data">
+        <a href="#" data-v="manage" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-db"/></svg><span class="ml">จัดการข้อมูล</span></a>
+        <a href="#" data-v="upload" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-up"/></svg><span class="ml">อัปโหลดไฟล์</span></a>
+        <a href="#" data-v="check" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-checkc"/></svg><span class="ml">ตรวจสอบไฟล์</span></a>
         <a href="#" data-v="merge" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-layers"/></svg><span class="ml">รวมไฟล์</span></a>
+       </div></div>
+      <div class="mgroup admin-only" data-g="make"><button type="button" class="mtop" aria-expanded="false" aria-controls="mg-make"><svg class="mi" aria-hidden="true"><use href="#i-play"/></svg><span class="ml">จัดตาราง</span></button>
+       <div class="msubs" id="mg-make">
+        <a href="#" data-v="conditions" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-sliders"/></svg><span class="ml">เงื่อนไข</span><span class="tabcount" id="menucond" hidden></span></a>
+        <a href="#" data-v="generate" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-play"/></svg><span class="ml">สั่งจัดตาราง</span></a>
+       </div></div>
+      <div class="mgroup" data-g="table"><button type="button" class="mtop" aria-expanded="false" aria-controls="mg-table"><svg class="mi" aria-hidden="true"><use href="#i-grid"/></svg><span class="ml">ตารางเรียน</span></button>
+       <div class="msubs" id="mg-table">
+        <a href="#" data-v="timetable" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-grid"/></svg><span class="ml">ตารางสอน</span></a>
+        <a href="#" data-v="find" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-search"/></svg><span class="ml">ค้นหา</span></a>
+       </div></div>
+      <div class="mgroup" data-g="insight"><button type="button" class="mtop" aria-expanded="false" aria-controls="mg-insight"><svg class="mi" aria-hidden="true"><use href="#i-chart"/></svg><span class="ml">วิเคราะห์ผล</span></button>
+       <div class="msubs" id="mg-insight">
+        <a href="#" data-v="insights" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-chart"/></svg><span class="ml">แดชบอร์ด</span></a>
+        <a href="#" data-v="report" class="sub"><svg class="mi" aria-hidden="true"><use href="#i-checkc"/></svg><span class="ml">ผลตรวจตามเกณฑ์</span></a>
+       </div></div>
+      <div class="mfoot">
+        <a href="#" data-v="colleges"><svg class="mi" aria-hidden="true"><use href="#i-college"/></svg><span class="ml">วิทยาลัย</span></a>
+        <a href="#" data-v="manual"><svg class="mi" aria-hidden="true"><use href="#i-book"/></svg><span class="ml">คู่มือการใช้งาน</span></a>
+        <a href="#" data-v="admin" class="admin-only"><svg class="mi" aria-hidden="true"><use href="#i-shield"/></svg><span class="ml">ผู้ดูแลระบบ</span><span class="tabcount" id="menupending" hidden></span></a>
       </div>
-      <a href="#" data-v="manage" class="admin-only"><svg class="mi" aria-hidden="true"><use href="#i-db"/></svg><span class="ml">จัดการข้อมูล</span></a>
-      <a href="#" data-v="conditions" class="admin-only"><svg class="mi" aria-hidden="true"><use href="#i-sliders"/></svg><span class="ml">เงื่อนไข</span><span class="tabcount" id="menucond" hidden></span></a>
-      <a href="#" data-v="generate" class="admin-only"><svg class="mi" aria-hidden="true"><use href="#i-play"/></svg><span class="ml">จัดตาราง</span></a>
-      <a href="#" data-v="timetable"><svg class="mi" aria-hidden="true"><use href="#i-grid"/></svg><span class="ml">ตารางสอน</span></a>
-      <a href="#" data-v="find"><svg class="mi" aria-hidden="true"><use href="#i-search"/></svg><span class="ml">ค้นหา</span></a>
-      <a href="#" data-v="report"><svg class="mi" aria-hidden="true"><use href="#i-chart"/></svg><span class="ml">สรุปผล</span></a>
-      <div class="msep"></div>
-      <a href="#" data-v="manual"><svg class="mi" aria-hidden="true"><use href="#i-book"/></svg><span class="ml">คู่มือการใช้งาน</span></a>
-      <a href="#" data-v="admin" class="admin-only"><svg class="mi" aria-hidden="true"><use href="#i-shield"/></svg><span class="ml">ผู้ดูแลระบบ</span><span class="tabcount" id="menupending" hidden></span></a>
     </nav>
     <button type="button" id="sidefold" aria-controls="menu"><svg class="mi" aria-hidden="true"><use href="#i-fold"/></svg><span class="ml">พับเมนู</span></button>
   </aside>
   <div class="sidebackdrop" id="sidebackdrop"></div>
+  <aside id="sidep" aria-labelledby="sp_title" hidden>
+    <header><h3 id="sp_title" tabindex="-1"></h3><button type="button" class="iconbtn" id="sp_close" aria-label="ปิดรายละเอียด">✕</button></header>
+    <div id="sp_body"></div>
+  </aside>
   <main>
     <div class="gatebar admin-only" id="gatebar" role="alert" hidden></div>
     <ol class="stepper admin-only" id="stepper" aria-label="ขั้นตอนการใช้งาน (คลิกย้อนกลับได้ ไปข้างหน้าได้เมื่อมีผลลัพธ์แล้ว)">
@@ -374,7 +391,9 @@
     </ol>
     <!-- ============ หน้าแรก ============ -->
     <section id="home" class="page" hidden>
-      <div class="welcome"><img class="wlogo" src="/static/img/retc-logo.png" width="72" height="72" alt=""><div><h2 id="home_h">ยินดีต้อนรับเข้าสู่ RETC Auto Table</h2><p class="muted" id="home_sub"></p></div></div>
+      <header class="hello"><div><h2 id="home_h">สวัสดี</h2><p id="home_sub"></p></div></header>
+      <div class="hnotes" id="hnotes" hidden></div>
+      <nav class="tasks3" id="h3" aria-label="งานหลัก" hidden></nav>
       <section class="hpick" id="hpick" hidden aria-labelledby="hp_h">
         <div class="colhead"><h2 id="hp_h">เลือกชื่อของคุณ</h2><span class="muted" id="hp_count"></span></div>
         <p class="muted" id="hp_sub"></p>
@@ -382,23 +401,18 @@
         <div class="hplist" id="hp_list" role="list"></div>
         <div class="hpconfirm" id="hp_confirm" hidden><span id="hp_ctext"></span><button class="btn primary sm" type="button" id="hp_ok">ยืนยัน</button><button class="btn out sm" type="button" id="hp_no">ยกเลิก</button></div>
       </section>
-      <section class="hme" id="hme" hidden aria-labelledby="hm_name">
-        <span class="avatar big" id="hm_av"></span>
-        <div class="hmtxt"><p class="eyebrow2" id="hm_kind"></p><h2 id="hm_name"></h2><p class="muted" id="hm_sub"></p></div>
-        <div class="hact"><a class="btn primary" href="#" id="hm_tt">ดูตารางของฉัน</a><button class="btn" type="button" id="hm_prof">โปรไฟล์</button></div>
-      </section>
       <section class="panel dash" id="hdash" hidden aria-labelledby="hd_h"><div class="dashhead"><h3 id="hd_h">ภาพรวมของฉัน</h3><button class="btn sm out" id="hd_toggle" type="button" aria-expanded="false" aria-controls="hd_body">แสดง</button></div><div id="hd_body" hidden></div></section>
-      <section class="hcollege" id="hcollege" hidden aria-labelledby="hc_name">
-        <p class="eyebrow2">วิทยาลัยที่เปิดล่าสุด</p>
-        <div class="hchead"><span id="hc_av"></span><div><h2 id="hc_name"></h2><div class="cmeta"><span id="hc_status"></span><small class="muted" id="hc_upd"></small></div></div></div>
-        <div class="hstats" id="hc_stats"></div>
-        <div class="hact" id="hc_actions"></div>
-      </section>
       <p class="homeempty" id="home_empty" hidden></p>
-      <section class="hothers" id="hothers" hidden aria-labelledby="ho_h">
-        <div class="colhead"><h2 id="ho_h">วิทยาลัยอื่นในระบบ</h2><span class="muted" id="ho_count"></span></div>
+      <details class="hothers" id="hothers" hidden>
+        <summary>วิทยาลัยอื่นในระบบ <span class="muted" id="ho_count"></span></summary>
         <div class="collist" id="ho_list"></div>
-      </section>
+      </details>
+    </section>
+
+    <!-- ============ แดชบอร์ด ============ -->
+    <section id="insights" class="page" hidden>
+      <div class="incards" id="in_cards" role="tablist" aria-label="เรื่องที่อยากดู"></div>
+      <div id="in_body" role="tabpanel"></div>
     </section>
 
     <!-- ============ จัดการข้อมูล ============ -->
@@ -406,7 +420,7 @@
       <section class="panel">
         <h2>จัดการข้อมูลวิทยาลัย</h2>
         <p class="lead">แก้ชื่อครู เพิ่มกลุ่มเรียน ลบห้อง ฯลฯ ได้ที่นี่โดยไม่ต้องเปิดไฟล์ ข้อมูลเก็บกลับลงไฟล์ของวิทยาลัยและระบบอ่านใหม่ทั้งหมดทุกครั้งที่บันทึก</p>
-        <p class="homeempty" id="mg_empty" hidden>ยังไม่มีข้อมูลในวิทยาลัยนี้ ไปที่เมนู <a href="#overview">นำเข้าข้อมูล</a> ก่อน</p>
+        <p class="homeempty" id="mg_empty" hidden>ยังไม่มีข้อมูลในวิทยาลัยนี้ ไปที่ <a href="#overview">อัปโหลดไฟล์</a> ก่อน</p>
         <div id="mg_body" hidden>
           <div class="mgtabs" id="mg_tabs" role="tablist" aria-label="ตารางข้อมูล"></div>
           <div class="mghead"><div><h3 id="mg_title"></h3><p class="muted" id="mg_hint"></p><small class="muted" id="mg_file"></small></div>
@@ -426,7 +440,7 @@
         <div class="collist" id="collist"></div>
         <p class="muted colempty" id="colempty" hidden>ยังไม่มีวิทยาลัย</p>
         </section>
-      <p class="muted colhint admin-only">ต้องการเพิ่มวิทยาลัยใหม่? ไปที่เมนู <a href="#overview" data-go="upload">นำเข้าข้อมูล › อัปโหลด</a> แล้วตั้งชื่อวิทยาลัยพร้อมวางไฟล์</p>
+      <p class="muted colhint admin-only">ต้องการเพิ่มวิทยาลัยใหม่? ไปที่เมนู <a href="#overview" data-go="upload">ข้อมูล › อัปโหลดไฟล์</a> แล้วตั้งชื่อวิทยาลัยพร้อมวางไฟล์</p>
     </section>
 
     <!-- ============ นำเข้าข้อมูล ============ -->
@@ -451,9 +465,11 @@
               <p class="muted" id="staged_miss" hidden></p>
               <div class="row"><button class="btn primary" type="button" id="stage_go">เริ่มอ่านไฟล์</button><button class="btn out" type="button" id="stage_more">เพิ่มไฟล์</button><button class="btn out" type="button" id="stage_clear">ล้างรายการ</button></div>
             </div>
+            <details class="more" id="nofile"><summary>ไม่มีไฟล์? ใช้ข้อมูลตัวอย่างหรือแม่แบบ</summary>
             <p class="hero-sample"><span>ไม่มีไฟล์ ลองข้อมูลตัวอย่าง</span><button class="chip" data-sample="small" type="button">เล็ก</button><button class="chip" data-sample="medium" type="button">กลาง</button><button class="chip" data-sample="large" type="button">ใหญ่</button></p>
             <p class="hero-sample"><span>ตัวอย่างแบบตอนเรียน (Excel หลายชีต)</span><button class="chip" data-sample="small" data-fmt="sections" type="button">เล็ก</button><button class="chip" data-sample="medium" data-fmt="sections" type="button">กลาง</button><button class="chip" data-sample="large" data-fmt="sections" type="button">ใหญ่</button></p>
             <p class="hero-template"><span>แม่แบบไฟล์ (ดูรูปแบบแล้วแก้เป็นข้อมูลของคุณ)</span><a class="chip" href="/api/template/official" download>ชุด 7 ไฟล์ CSV (ZIP)</a><a class="chip" href="/api/template/xlsx" download>Excel</a><a class="chip" href="/api/template/sections" download>Excel แบบตอนเรียน</a><a class="chip" href="/api/template/csv" download>CSV แบบตารางเดียว (ZIP)</a><a class="chip" href="/api/template/json" download>JSON</a></p>
+            </details>
             <details class="more" id="moreopt">
               <summary>ตัวเลือกเพิ่มเติม</summary>
               <fieldset class="opt">
@@ -504,15 +520,11 @@
     <section id="schedule" class="page" hidden>
       <div id="noschedule" class="empty" hidden>
         <h2>ยังไม่มีตารางสอน</h2>
-        <p>วางไฟล์ข้อมูลที่เมนู <a href="#overview">นำเข้าข้อมูล › อัปโหลด</a> แล้วตารางจะมาปรากฏที่นี่</p>
+        <p>วางไฟล์ข้อมูลที่เมนู <a href="#overview">ข้อมูล › อัปโหลดไฟล์</a> แล้วตารางจะมาปรากฏที่นี่</p>
       </div>
       <div id="schedbody" hidden>
         <div id="notice" class="notice" hidden role="status" aria-live="polite"></div>
         <div class="sum" id="sum"></div>
-        <div class="shortbar admin-only" id="shortbar" hidden>
-          <span id="shorttext"></span>
-          <button type="button" class="btn sm" id="shortbtn">ดูทางเลือกเมื่อจัดตารางไม่ครบ</button>
-        </div>
         <div class="subnav" id="subnav" role="tablist" aria-label="หมวดในหน้านี้">
           <button role="tab" data-s="grid" aria-selected="true">ตารางสอน</button>
           <button role="tab" data-s="report" aria-selected="false">สรุปผล</button>
@@ -565,21 +577,26 @@
               <button data-v="room" aria-pressed="false">ห้อง</button>
             </div>
             <select id="ent" aria-label="เลือกรายการ"></select>
-            <div class="seg" id="wkmode" role="group" aria-label="ตารางที่ดูอยู่" title="ตารางหลักคือแพตเทิร์นที่ซ้ำทุกสัปดาห์ รายสัปดาห์คือแก้เฉพาะสัปดาห์ที่เลือก โดยตารางหลักไม่เปลี่ยน">
-              <button type="button" data-m="main" aria-pressed="true">ตารางหลัก</button>
-              <button type="button" data-m="week" aria-pressed="false">รายสัปดาห์</button>
-            </div>
+            <div class="seg" id="daymode" role="group" aria-label="แบบที่แสดง"><button type="button" data-m="day" aria-pressed="true">รายวัน</button><button type="button" data-m="full" aria-pressed="false">ทั้งสัปดาห์</button></div>
             <span class="chk wkpick" id="wkpick" hidden role="group" aria-label="เลือกสัปดาห์">
               <button type="button" class="btn sm out" id="wkprev" aria-label="สัปดาห์ก่อนหน้า">‹</button>
               <select id="wkdate" aria-label="เลือกสัปดาห์ที่จะดู"></select>
               <button type="button" class="btn sm out" id="wknext" aria-label="สัปดาห์ถัดไป">›</button>
               <button type="button" class="btn sm out" id="wkthis">สัปดาห์นี้</button>
             </span>
-            <label class="chk"><input type="checkbox" id="allperiods"> แสดงถึง 20:00</label>
             <span class="spacer"></span>
-            <span class="ttend"><button type="button" class="btn out" id="ttfull" aria-pressed="false">เต็มจอ</button>
+            <span class="ttend">
+            <details class="menu" id="viewmenu"><summary class="btn">ตัวเลือก</summary>
+              <div class="menu-pop">
+                <p>ตารางที่ดู</p><div class="seg" id="wkmode" role="group" aria-label="ตารางที่ดูอยู่" title="ตารางหลักคือแพตเทิร์นที่ซ้ำทุกสัปดาห์ รายสัปดาห์คือแก้เฉพาะสัปดาห์ที่เลือก โดยตารางหลักไม่เปลี่ยน">
+              <button type="button" data-m="main" aria-pressed="true">ตารางหลัก</button>
+              <button type="button" data-m="week" aria-pressed="false">รายสัปดาห์</button>
+            </div>
+                <label class="chk"><input type="checkbox" id="allperiods"> แสดงถึง 20:00</label>
+                <button type="button" id="ttfull" aria-pressed="false">เต็มจอ</button>
+              </div></details>
             <details class="menu" id="exportmenu">
-              <summary class="btn primary">ส่งออกและพิมพ์</summary>
+              <summary class="btn">ส่งออก<span class="wide">และพิมพ์</span></summary>
               <div class="menu-pop">
                 <a id="xpdf" href="#">ดูตัวอย่าง PDF ของตารางที่เปิดอยู่ ก่อนโหลด</a>
                 <a id="xpdfall" href="#">ดูตัวอย่าง PDF ทั้งหมด ก่อนโหลด</a>
@@ -616,11 +633,9 @@
             <div id="wk_list"></div>
             <div id="wk_owed" class="wkowed"></div>
           </section>
-          <section class="panel dash" id="dashbox" hidden><div class="dashhead"><h3 id="dash_h">ภาพรวม</h3><button class="btn sm out" id="dash_toggle" type="button" aria-expanded="false" aria-controls="dash">แสดง</button></div><div id="dash" hidden></div></section>
         </div>
 
         <div id="sec-report" hidden>
-          <section class="panel cdash" id="cdash" aria-labelledby="cd_h2"><h3 id="cd_h2">แดชบอร์ดภาพรวมของทั้งวิทยาลัย</h3><div id="cdbody" class="cdbody2"></div></section>
           <section class="panel"><h3>ผลการทดสอบ 4 ด้าน</h3><div class="tests" id="tests4"></div></section>
           <section class="panel" id="cmppanel" hidden><h3>เทียบกับวิธีพื้นฐาน</h3><p class="lead">ข้อมูลชุดเดียวกัน กติกาบังคับชุดเดียวกัน · คะแนนโทษคือผลรวมของสิ่งที่ไม่น่าอยู่ในตาราง เช่น คาบว่างคั่น เลิกดึก ภาระไม่สม่ำเสมอ</p><div class="tablewrap" id="compare2"></div></section>
           <section class="panel" id="rubricpanel"><h3>ตรวจตามเงื่อนไขมาตรฐาน 17 ข้อ</h3><p class="lead" id="rub_sum"></p><div id="rubric"></div>
@@ -631,9 +646,7 @@
               <div id="checks"></div><div id="unplaced"></div>
               <button class="btn sm" id="ai_explain" type="button">อธิบายผลเป็นภาษาคน</button>
               <pre id="ai_explain_out" class="explain"></pre></section>
-            <section class="panel"><h3>อัตราการใช้ห้อง</h3><div id="roomutil"></div></section>
           </div>
-          <section class="panel"><h3>ภาระของครูแต่ละคน</h3><div class="tablewrap" id="teachload" style="max-height:420px;overflow:auto"></div></section>
         </div>
 
         <div id="sec-find" hidden>
@@ -795,7 +808,7 @@
           <li><b>นำเข้าข้อมูล</b> ใส่ชื่อวิทยาลัยแล้ววางไฟล์ (หรือใช้ข้อมูลตัวอย่าง) ระบบตรวจและรวมไฟล์ให้</li>
           <li><b>กด จัดตาราง</b> ปุ่มเดียว ระบบเลือกวิธีแบ่งคาบเอง แล้วดูผลที่ <b>ตารางทั้งหมด</b> และ <b>สรุปผล</b></li>
         </ol>
-        <p>เมนูซ้ายเรียงตามลำดับการทำงาน: หน้าแรก · วิทยาลัย · นำเข้าข้อมูล · จัดการข้อมูล · เงื่อนไข · จัดตาราง · ตารางทั้งหมด · ค้นหา · สรุปผล เมนูสีจางคือยังเปิดไม่ได้ กดแล้วระบบบอกเหตุผล</p>
+        <p>เมนูซ้ายมี 5 หมวด: <b>หน้าแรก · ข้อมูล · จัดตาราง · ตารางเรียน · วิเคราะห์ผล</b> กดที่หมวดแล้วระบบเปิดหน้าที่ใช้บ่อยที่สุดและแสดงเมนูย่อย เมนูสีจางคือยังเปิดไม่ได้ในขั้นนั้น กดแล้วระบบจะบอกว่าต้องทำอะไรก่อน</p>
         <p>ใช้รหัสผ่านที่ระบบตั้งตอนติดตั้ง หรือขอรหัสผ่านจากผู้ดูแลระบบ</p>
         <table class="kv"><tr><th>บัญชีเริ่มต้น</th><th>สิทธิ์</th></tr>
           <tr><td class="mono">admin</td><td>ผู้ดูแล: นำเข้า จัดตาราง ตั้งค่า</td></tr>
@@ -804,20 +817,21 @@
       </div></div>
 
       <div class="card" id="manual-2"><div class="cardhead">2. หน้าแรกและแดชบอร์ด</div><div class="cardbody">
-        <p>เมื่อเปิดวิทยาลัยแล้ว จะเห็น <b>แดชบอร์ดภาพรวมของวิทยาลัย</b> ที่ท้ายหน้า <b>หน้าแรก · นำเข้าข้อมูล · จัดการข้อมูล</b> และบนสุดของหน้า <b>สรุปผล</b> ไม่ต้องเข้าไปหาในหน้าอื่น ตัวเลขทุกตัวนับจากตารางที่แสดงอยู่จริง ไม่ประมาณ</p>
+        <p><b>หน้าแรก</b> มีปุ่มหลัก 3 ปุ่ม ปุ่มสีน้ำเงินคือสิ่งที่ควรทำต่อ ถ้ามีปัญหาจะมีแถบบอกพร้อมปุ่มแก้ไข</p>
+        <p><b>แดชบอร์ด</b> อยู่ที่เมนู <b>วิเคราะห์ผล › แดชบอร์ด</b> ตอบ 5 คำถาม กดการ์ดเพื่อเปลี่ยนเรื่อง กดแท่งหรือแถวเพื่อดูรายละเอียดด้านข้าง</p>
         <ul>
-          <li><b>ความครบของคาบ</b> วางได้กี่คาบจากที่ต้องวาง และขาดกี่คาบ</li>
-          <li><b>เกณฑ์กรรมการ</b> ตรวจตามตัวตรวจของกรรมการ (ข้อกำหนดพิเศษที่จับฉลากได้ใส่เป็นเงื่อนไข) ข้อที่ข้อมูลไม่มีจะบอกว่าตรวจไม่ได้ ไม่นับว่าผ่าน</li>
-          <li><b>ภาระครูแต่ละคน</b> แท่งสีคือคาบที่ได้สอน เส้นดำคือเวลาสอนได้สูงสุด สีแดงคือถูกกำหนดคาบเกินเวลาที่มี</li>
-          <li><b>ช่วงเวลาไหนแน่น</b> แผนที่สีของกลุ่มเรียน ครู และห้อง แยกตามวันและคาบ</li>
-          <li>ถ้ายังไม่ได้จัดตาราง จะแสดงเท่าที่รู้จากข้อมูล เช่น จำนวนคาบที่ต้องวางและภาระของครูเทียบกับเวลาที่สอนได้</li>
-          <li>ครูและนักเรียนเห็นแดชบอร์ดเดียวกัน (อ่านอย่างเดียว) และมีแผง <b>ภาพรวมของฉัน</b> ที่หน้าแรกของตัวเอง</li>
+          <li><b>สุขภาพตาราง</b> กี่เปอร์เซ็นต์ของวันเรียนไม่มีข้อสังเกต (หนึ่งกลุ่ม หนึ่งวัน นับเป็น 1) พร้อมแยกสาเหตุ: คาบว่างคั่น เรียนติดกัน 5 คาบขึ้นไป เลิกหลัง 16:00 เรียนเกิน 7 คาบต่อวัน เรื่องที่ต้องแก้ก่อนใช้ เช่น คาบชนหรือวางไม่ครบ จะแสดงแยกด้านบน</li>
+          <li><b>การใช้ห้อง</b> ห้องที่ใช้หนัก (ตั้งแต่ 80% ของเวลาที่เปิด) และห้องที่ว่างบ่อย (ไม่เกิน 30%) แยกตามวัน</li>
+          <li><b>ภาระครู</b> คาบที่ต้องสอน เทียบกับเวลาที่สอนได้สูงสุดของครูแต่ละคน สีแดงคือเกิน</li>
+          <li><b>ความสบายของนักศึกษา</b> กลุ่มที่มีคาบว่างคั่น เรียนติดกันนาน หรือเลิกหลัง 16:00</li>
+          <li><b>คอขวดของวิทยาลัย</b> ห้องประเภทไหนหรือครูแผนกไหนไม่พอ ห้องคิดตามขนาดกลุ่มด้วย และบอกว่าต้องเพิ่มกี่ห้อง</li>
+          <li>ก่อนจัดตารางดูได้เฉพาะภาระครูกับคอขวด ครูและนักเรียนเห็นแดชบอร์ดเดียวกันแบบอ่านอย่างเดียว</li>
         </ul>
       </div></div>
 
       <div class="card" id="manual-3"><div class="cardhead">3. นำเข้าข้อมูล</div><div class="cardbody">
         <ol>
-          <li><b>อัปโหลด</b> ที่เมนู <b>นำเข้าข้อมูล › อัปโหลด</b> ใส่ชื่อวิทยาลัย แล้ววางไฟล์ (CSV / Excel / JSON / ZIP หลายไฟล์พร้อมกันได้) หรือกดข้อมูลตัวอย่าง เล็ก · กลาง · ใหญ่</li>
+          <li><b>อัปโหลด</b> ที่เมนู <b>ข้อมูล › อัปโหลดไฟล์</b> ใส่ชื่อวิทยาลัย แล้ววางไฟล์ (CSV / Excel / JSON / ZIP หลายไฟล์พร้อมกันได้) หรือกดข้อมูลตัวอย่าง เล็ก · กลาง · ใหญ่</li>
           <li><b>ตรวจสอบ</b> ระบบบอกว่าแต่ละไฟล์คืออะไร มีกี่แถว มีปัญหาตรงไหน และปรับข้อมูลอะไรให้ · <b>✓</b> ปกติ · <b>!</b> มีข้อสังเกต · <b>✕</b> ต้องแก้ ถ้ารหัสซ้ำกด <b>เทียบแถวที่ซ้ำเป็นคู่ๆ</b></li>
           <li><b>รวมไฟล์</b> ระบบรวมเป็นชุดข้อมูลเดียว แสดงจำนวนกลุ่ม รายวิชา ครู ห้อง ให้ตรวจก่อนไปต่อ</li>
         </ol>
@@ -919,8 +933,9 @@
           <li><b>แถบตัวเลขด้านบน</b> conflict (ต้องเป็น 0), จำนวนคาบที่วางได้, อัตราใช้ห้อง, คาบว่างของกลุ่ม, ภาระครู, เวลาคำนวณ</li>
           <li><b>ผลตรวจสอบ</b> ตัวตรวจที่แยกจากตัวจัดตาราง ไม่ใช้โค้ดชุดเดียวกัน เช็กครู/กลุ่ม/ห้องไม่ซ้อน ห้องจุพอและตรงประเภท เวลาไม่ว่าง เพดานสอน และวางครบทุกคาบ</li>
           <li><b>วางไม่ได้</b> ถ้ามีบล็อกที่ลงไม่ได้ จะแสดงรายการพร้อมสาเหตุ เช่น ห้องแน่น ครูเต็ม</li>
-          <li><b>คลิกที่คาบ</b> เปิดป๊อปอัป รายละเอียดรายวิชา: รหัส ชื่อวิชา เวลา ครู ห้อง กลุ่ม</li>
-          <li><b>ภาพรวม</b> แผงเหนือตาราง (ซ่อนไว้ กด แสดง) สรุปคาบต่อสัปดาห์ วันที่สอน/เรียน ห้อง วิชา คาบว่าง แผนภูมิคาบต่อวัน และคาบของวันนี้ ของครูหรือกลุ่มที่เปิดอยู่</li>
+          <li><b>คลิกที่คาบ</b> เปิดรายละเอียดด้านข้าง: รหัส เวลา ครู ห้อง กลุ่ม กด ดูตาราง เพื่อไปที่ครูหรือห้องนั้น ผู้ดูแลสั่งย้ายคาบได้จากตรงนี้</li>
+          <li><b>บนมือถือ</b> แสดงทีละวัน กดชื่อวันเพื่อเปลี่ยน หรือกด ทั้งสัปดาห์ เพื่อดูตารางเต็ม</li>
+          <li><b>ตัวเลือก</b> ดูตารางเฉพาะสัปดาห์ แสดงคาบถึง 20:00 และเต็มจอ</li>
           <li><b>ครูและนักเรียน</b> เมื่อเข้าสู่ระบบ เลือกชื่อของตัวเองจากรายชื่อที่หน้าแรก (เลือกได้ครั้งเดียวต่อการเข้าสู่ระบบ) ชื่อมุมขวาบนจะเปลี่ยนเป็นชื่อนั้น กดดูโปรไฟล์ได้ และตารางเปิดมาที่ตารางของตัวเอง</li>
           <li><b>ค้นหา</b> เมนู ค้นหา พิมพ์ชื่อวิชา ครู ห้อง หรือวัน</li>
         </ul>
@@ -1059,6 +1074,7 @@
 <script src="/static/files.js"></script>
 <script src="/static/manage.js"></script>
 <script src="/static/quick.js"></script>
+<script src="/static/insights.js"></script>
 <script src="/static/livechat.js"></script>
 </body>
 </html>

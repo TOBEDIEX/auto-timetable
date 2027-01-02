@@ -4,10 +4,29 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let me = null, who = null, view = "group", entId = "", curJob = null, pollTimer = null, sel = null;
 
+/* A message that says something is in the way also carries the button that deals with it. */
+const TOAST_FIX = [[/ปัญหาร้ายแรง/, "ไปแก้ไฟล์", "check"], [/ยังไม่มีตาราง/, "จัดตาราง", "generate"], [/ยังไม่มีข้อมูล/, "อัปโหลดไฟล์", "upload"]];
 function toast(msg, ms = 3800) {
   const t = $("#toast"); t.textContent = msg; t.hidden = false;
+  const fix = me && me.role === "admin" && TOAST_FIX.find(([re]) => re.test(msg));
+  if (fix) { const b = document.createElement("button"); b.type = "button"; b.textContent = fix[1]; b.addEventListener("click", () => { t.hidden = true; openView(fix[2]); }); t.append(b); ms = Math.max(ms, 7000); }
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
 }
+/* the details of something that was clicked: beside the page on a wide screen, over its lower half on a phone */
+let sideFrom = null;
+function sideOpen(title, html) {
+  const s = $("#sidep"), fresh = s.hidden; if (fresh) sideFrom = document.activeElement;
+  if (!$("#lc").hidden) lcClose();
+  $("#sp_title").textContent = title; $("#sp_body").innerHTML = html; s.hidden = false; s.scrollTop = 0; document.body.classList.add("sidep");
+  $("#sp_title").focus({ preventScroll: true });
+}
+function sideClose(back) {
+  if ($("#sidep").hidden) return;
+  $("#sidep").hidden = true; document.body.classList.remove("sidep"); $$(".sel").forEach((e) => e.classList.remove("sel"));
+  if (back && sideFrom && sideFrom.isConnected) sideFrom.focus({ preventScroll: true });
+}
+$("#sp_close").addEventListener("click", () => sideClose(true));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) sideClose(true); });
 /* The college this tab works on. It is kept per tab (sessionStorage) and sent with every request, because the session cookie is shared by
    all the tabs: without it a second tab that opened another college would redirect this tab's "apply" and "generate" to that college. */
 function collegeId() { try { return sessionStorage.getItem("tt_college") || ""; } catch { return ""; } }
@@ -24,7 +43,7 @@ async function api(path, opts = {}) {
   // `college` = work on this existing college (replace its data); `newName` = a new college with this name. Neither: the college this tab has open.
   const cid = o.college !== undefined ? String(o.college) : collegeId(), nn = o.newName;
   delete o.college; delete o.newName;
-  if (!cid && !nn && !UNBOUND_OK.test(path)) throw new Error("ยังไม่ได้เลือกวิทยาลัย โปรดเลือกวิทยาลัยที่เมนู นำเข้าข้อมูล ก่อน");
+  if (!cid && !nn && !UNBOUND_OK.test(path)) throw new Error("ยังไม่ได้เลือกวิทยาลัย โปรดเลือกวิทยาลัยที่เมนู ข้อมูล ก่อน");
   if (nn) o.headers = { ...(o.headers || {}), "X-College-New": encodeURIComponent(nn) };
   else if (cid) o.headers = { ...(o.headers || {}), "X-College": cid };
   let r; try { r = await fetch(path, o); } catch (e) { throw Object.assign(new Error("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่"), { lost: true }); }
@@ -186,18 +205,7 @@ $("#sidebackdrop").addEventListener("click", closeSide);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSide(); });
 
 /* ---------- routing ---------- */
-const PAGES = { home: "หน้าแรก", overview: "นำเข้าข้อมูล", manage: "จัดการข้อมูล", colleges: "วิทยาลัย", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน", admin: "ผู้ดูแลระบบ" };
-/* the college dashboard at the foot of the pages of a college: first page, import, manage data (the summary page has its own at the top; the colleges list is only a list) */
-function mountDashboards(id) {
-  const page = document.getElementById(id); if (!page || !["home", "overview", "manage"].includes(id)) return;
-  let sec = page.querySelector(":scope > .cdash-host");
-  if (!sec) {
-    sec = document.createElement("section"); sec.className = "panel cdash cdash-host"; sec.setAttribute("aria-label", "แดชบอร์ดภาพรวมของวิทยาลัย"); sec.hidden = true;
-    sec.innerHTML = '<h3>แดชบอร์ดภาพรวมของวิทยาลัย</h3><div class="cdbody2 cdhost-body"></div>';
-    page.appendChild(sec);   // below what the page is for (the college cards, the upload form, the data forms)
-  }
-  paintCollegeDash(sec, sec.querySelector(".cdhost-body"));
-}
+const PAGES = { home: "หน้าแรก", overview: "นำเข้าข้อมูล", insights: "แดชบอร์ด", manage: "จัดการข้อมูล", colleges: "วิทยาลัย", schedule: "จัดตารางเรียน", manual: "คู่มือการใช้งาน", admin: "ผู้ดูแลระบบ" };
 function route() {
   if (!me) return;   // nobody is logged in yet: boot() routes when it knows who it is
   const h = location.hash.slice(1); if (VIEW_STEP[h]) hashView = h;
@@ -212,19 +220,20 @@ function route() {
     }
     pendingStep = step; pendingTab = h === "find" || h === "report" ? h : "";
   }
-  if (id === "schedule" && !collegeId()) { location.hash = "#colleges"; return; }   // nothing to show until a college is opened
+  sideClose();
+  if ((id === "schedule" || id === "insights") && !collegeId()) { location.hash = "#colleges"; return; }   // nothing to show until a college is opened
   if ((id === "admin" || id === "overview" || id === "manage") && !(me && me.role === "admin")) { location.hash = "#home"; return; }   // the upload and admin pages belong to the administrator
   if (id !== "schedule") ttFull(false);
   Object.keys(PAGES).forEach((p) => { $("#" + p).hidden = p !== id; });
   $$("#nav a").forEach((a) => (a.dataset.t === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   document.body.dataset.page = id; $("#pagetitle").textContent = PAGES[id]; $("#nav").classList.remove("open"); $("#burger").setAttribute("aria-expanded", "false");
   document.title = PAGES[id] + " · ตารางสอนอัตโนมัติ";
-  $("#stepper").style.display = (id === "manual" || id === "admin" || id === "manage") ? "none" : "";
+  $("#stepper").style.display = ["manual", "admin", "manage", "insights", "home", "colleges"].includes(id) ? "none" : "";
   closeSide(); admStop(); if (id === "admin") admOpen();
   if (me && me.role === "admin") syncStepLocks();   // the six steps belong to the working pages, not the manual
   paintMenu();
-  mountDashboards(id);
   if (id === "manage") loadManage();
+  if (id === "insights") loadInsights();
   if (id === "home") loadHome();
   else if (id !== "overview" && id !== "colleges" && id !== "schedule" && collegeId()) loadOverview();   // the college card in the menu is filled on every page (the schedule page refreshes it itself)
   if (id === "overview" || id === "colleges") loadOverview(); else if (id === "schedule") loadSchedule();
@@ -282,7 +291,7 @@ async function boot() {
   loadGuide();
 }
 /* the side card when no college is open: say "no college chosen" (not "no data") whenever the system already holds one, and offer the way back in */
-const SIDE_NONE = "ยังไม่ได้นำเข้าข้อมูล เริ่มที่ นำเข้าข้อมูล › อัปโหลด", SIDE_FAIL = "โหลดข้อมูลวิทยาลัยไม่สำเร็จ ลองรีเฟรชหน้านี้";   // said only once it is known; until then the page says it is loading
+const SIDE_NONE = "ยังไม่ได้นำเข้าข้อมูล เริ่มที่ ข้อมูล › อัปโหลดไฟล์", SIDE_FAIL = "โหลดข้อมูลวิทยาลัยไม่สำเร็จ ลองรีเฟรชหน้านี้";   // said only once it is known; until then the page says it is loading
 async function paintSideEmpty() {
   const box = $(".sideempty"); if (!box || collegeId()) return;
   let l = []; try { l = (await api("/api/colleges")).colleges || []; } catch { box.textContent = SIDE_FAIL; return; }
@@ -491,7 +500,7 @@ const FIX_PLAIN = {
 };
 const FIX_TONE = {
   read: { icon: "✓", title: "ระบบอ่านข้อมูลได้ดังนี้", sub: "ไม่ต้องดำเนินการ" },
-  guess: { icon: "i", title: "ไฟล์ไม่ได้ระบุ ระบบจึงใช้ค่ามาตรฐาน", sub: "หากไม่ตรงกับที่ต้องการ ให้ระบุผ่านแชทที่เมนู เงื่อนไข หรือแก้ไขไฟล์" },
+  guess: { icon: "i", title: "ไฟล์ไม่ได้ระบุ ระบบจึงใช้ค่ามาตรฐาน", sub: "หากไม่ตรงกับที่ต้องการ ให้ระบุผ่านแชทที่เมนู จัดตาราง › เงื่อนไข หรือแก้ไขไฟล์" },
   fixed: { icon: "!", title: "ระบบปรับหรือข้ามข้อมูลบางรายการ", sub: "ควรตรวจสอบว่าถูกต้องหรือไม่" },
 };
 function fixesHtml(f) {
@@ -637,7 +646,7 @@ function startLoad(promise, note) {
     $("#job").hidden = true;
     await loadOverview(); await loadConditions(); loadLlm();   // the example sentences are built from this file's names
     setupStep = 2; applyGate(r.gate);
-    toast(r.stopped ? "อ่านไฟล์แล้ว แต่พบปัญหาร้ายแรง ระบบหยุดไว้ก่อน ดูที่เมนู ตรวจสอบ แล้วแก้ไฟล์" : r.appended ? appendNote(r.appended) : "อ่านไฟล์แล้ว โปรดตรวจสอบผลที่หน้านี้ แล้วคลิกถัดไป", r.appended ? 9000 : 6000);
+    toast(r.stopped ? "อ่านไฟล์แล้ว แต่พบปัญหาร้ายแรง ระบบหยุดไว้ก่อน ดูที่เมนู ข้อมูล › ตรวจสอบไฟล์ แล้วแก้ไฟล์" : r.appended ? appendNote(r.appended) : "อ่านไฟล์แล้ว โปรดตรวจสอบผลที่หน้านี้ แล้วคลิกถัดไป", r.appended ? 9000 : 6000);
     location.hash = "#schedule"; route();
   }).catch((e) => { hideLoading(); $("#job").hidden = true; toast(e.message, 8000); });
 }
@@ -810,21 +819,64 @@ function cellBlock(c, vw) {
 /* a click on a class opens its details (code, name, time, teacher, room, group) */
 function showClassInfo(g, td) {
   const d = +td.dataset.d, p = +td.dataset.p, c = g.cells[d] && g.cells[d][p]; if (!c) return;
-  const a = (g.times[p] || "").split("-")[0], b = (g.times[p + c.length - 1] || "").split("-")[1];
-  $("#cd_code").textContent = c.code || c.course_id; $("#cd_name").textContent = c.subject || "";
-  $("#cd_time").textContent = `${a} - ${b} (${g.days[d]}) · ${c.length} คาบ`;
-  $("#cd_teacher").textContent = c.teacher || "–"; $("#cd_room").textContent = c.room || "–"; $("#cd_group").textContent = c.group || "–";
-  $("#cdlg").showModal();
+  const a = (g.times[p] || "").split("-")[0], b = (g.times[p + c.length - 1] || "").split("-")[1], when = `${g.days[d]} ${a}–${b} น.`;
+  if (td.closest("dialog")) {   // a timetable inside a window keeps its details in a window on top of it
+    $("#cd_code").textContent = c.code || c.course_id; $("#cd_name").textContent = c.subject || "";
+    $("#cd_time").textContent = `${when} · ${c.length} คาบ`;
+    $("#cd_teacher").textContent = c.teacher || "–"; $("#cd_room").textContent = c.room || "–"; $("#cd_group").textContent = c.group || "–";
+    $("#cdlg").showModal(); return;
+  }
+  const row = (ic, label, v, kind) => `<li><svg aria-hidden="true"><use href="#i-${ic}"/></svg><div><small>${label}</small><b>${esc(v || "–")}</b></div>${v && kind && g.view !== kind ? `<button type="button" class="btn sm" data-sname="${esc(v)}" data-skind="${kind}">ดูตาราง</button>` : ""}</li>`;
+  const note = c.makeup ? "คาบชดเชย" : c.substitute ? `สอนแทน ${c.sub_for}` : "";
+  sideOpen(c.subject || c.code, `<p class="scode ${hueOf(c.subject)}">${esc(c.code || c.course_id)}${note ? " · " + esc(note) : ""}</p>
+    <ul class="sinfo">${row("clock", "เวลา", `${when} (${c.length} คาบ)`)}${row("user", "ครู", c.teacher, "teacher")}${row("door", "ห้อง", c.room, "room")}${row("users", "กลุ่ม", c.group, "group")}</ul>
+    ${me && me.role === "admin" ? `<button type="button" class="btn primary" data-sask="${esc(`ย้ายวิชา ${c.subject} ของ ${c.group} วัน${g.days[d].replace(/^วัน/, "")} `)}">ย้ายหรือแก้คาบนี้</button>` : ""}`);
+  $$("#grid .sel").forEach((x) => x.classList.remove("sel")); td.classList.add("sel");
+  if (td.tagName === "TD" && td.scrollIntoView) td.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
+$("#sidep").addEventListener("click", async (e) => {
+  const n = e.target.closest("[data-sname]"), q = e.target.closest("[data-sask]");
+  if (q) { const t = q.dataset.sask; sideClose(); await lcOpen(); $("#lc_text").value = t; $("#lc_text").focus(); return; }
+  if (!n) return;
+  let l = []; try { l = await api("/api/entities?view=" + n.dataset.skind); } catch { return; }
+  const hit = l.find((x) => x.name === n.dataset.sname) || l.find((x) => n.dataset.sname.startsWith(x.name + " + "));   // a class two groups share: the first of them
+  if (hit) { sideClose(); openEntity(n.dataset.skind, hit.id); }
+});
 $("#cd_close").addEventListener("click", () => $("#cdlg").close());
 $("#cdlg").addEventListener("click", (e) => { if (e.target === $("#cdlg")) $("#cdlg").close(); });
 function wireClassInfo(target) {
   if (target._info) return; target._info = true;
-  target.addEventListener("click", (e) => { if (weekEditing(target)) { weekClick(e); return; } const td = e.target.closest("td.cls"); if (td && target._g) showClassInfo(target._g, td); });
+  target.addEventListener("click", (e) => { if (weekEditing(target)) { weekClick(e); return; } const td = e.target.closest("td.cls,.dcard"); if (td && target._g) showClassInfo(target._g, td); });
   target.addEventListener("keydown", (e) => { if (e.key !== "Enter" && e.key !== " ") return; if (weekEditing(target)) { e.preventDefault(); weekClick(e); return; } const td = e.target.closest("td.cls"); if (td && target._g) { e.preventDefault(); showClassInfo(target._g, td); } });
 }
+/* ---------- a phone shows one day as a list; the whole week stays one tap away ---------- */
+const PHONE = matchMedia("(max-width: 640px)");
+let dayFull = false, dayAt = null;
+const dayMode = () => PHONE.matches && !dayFull;
+function renderDay(g, target, vw) {
+  const brk = new Set(g.breaks || []), closed = new Set((g.closed || []).map((x) => x.join(","))), n = g.cells.map((r) => r.filter(Boolean).length);
+  if (dayAt === null || dayAt >= g.days.length) dayAt = todayIdx() < g.days.length ? todayIdx() : 0;
+  const d = dayAt, row = g.cells[d], from = (p) => g.times[p].split("-")[0], to = (p) => g.times[p].split("-")[1];
+  let last = -1; row.forEach((c, p) => { if (c) last = p + c.length - 1; });
+  let h = "", p = row.findIndex(Boolean);
+  while (p >= 0 && p <= last) {
+    const c = row[p];
+    if (c) {
+      h += `<button type="button" class="dcard ${hueOf(c.subject)}" data-d="${d}" data-p="${p}"><span class="dt"><b>${from(p)}</b>${to(p + c.length - 1)}</span><span class="dx"><b>${esc(c.subject || c.code)}</b><small>${esc(vw === "group" ? c.teacher : c.group)}</small><small>${esc(vw === "room" ? c.teacher : c.room)}</small>${c.makeup || c.substitute ? `<em>${c.makeup ? "คาบชดเชย" : "สอนแทน"}</em>` : ""}</span></button>`;
+      p += c.length; continue;
+    }
+    const a = p, lunch = brk.has(p); while (p <= last && !row[p] && brk.has(p) === lunch) p++;
+    h += `<p class="dgap">${from(a)}–${to(p - 1)} ${lunch ? "พัก" : closed.has(d + "," + a) ? "ปิดไม่ให้เรียน" : "ว่าง"}</p>`;
+  }
+  target.innerHTML = `<div class="dtabs" role="tablist" aria-label="เลือกวัน">${g.days.map((x, i) => `<button type="button" role="tab" data-day="${i}" aria-selected="${i === d}"${i === todayIdx() ? ' class="now"' : ""}><b>${esc(x.replace(/^วัน/, "").replace("พฤหัสบดี", "พฤหัสฯ"))}</b><small>${n[i] ? n[i] + " วิชา" : "ว่าง"}</small></button>`).join("")}</div>
+    <div class="dlist">${h || '<p class="dfree">วันนี้ไม่มีคาบ</p>'}</div>`.replace("วันนี้ไม่มีคาบ", d === todayIdx() ? "วันนี้ไม่มีคาบ" : `วัน${esc(g.days[d].replace(/^วัน/, ""))}ไม่มีคาบ`);
+  $$("[data-day]", target).forEach((b) => b.addEventListener("click", () => { dayAt = +b.dataset.day; sideClose(); renderDay(g, target, vw); $(`[data-day="${dayAt}"]`, target).focus({ preventScroll: true }); }));
+}
+$$("#daymode button").forEach((b) => b.addEventListener("click", () => { dayFull = b.dataset.m === "full"; $$("#daymode button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); loadGrid(); }));
+PHONE.addEventListener("change", () => { if (document.body.dataset.page === "schedule" && window.hasSchedule) loadGrid(); });
 function renderGrid(g, target, vw, editable = false) {
   target._g = g; wireClassInfo(target);
+  if (dayMode() && !weekEditing(target) && !target.closest("dialog")) { renderDay(g, target, vw); return; }
   const brk = new Set(g.breaks || []);
   const una = new Set((g.unavailable || []).map((x) => x.join(","))), closed = new Set((g.closed || []).map((x) => x.join(",")));
   // Empty late periods only make every column narrower: show up to the last used period (at least 16:00),
@@ -836,7 +888,7 @@ function renderGrid(g, target, vw, editable = false) {
   let h = `<table class="tt" style="min-width:${150 + used * 100 + brk.size * 44}px"><colgroup><col style="width:96px"><col style="width:46px">${g.periods.slice(0, N).map((_, i) => `<col${brk.has(i) ? ' style="width:44px"' : ""}>`).join("")}</colgroup>`;
   h += `<tr><th class="day">วัน</th><th class="pre">ก่อน<br>คาบแรก</th>${g.periods.slice(0, N).map((_, i) => {
     const [a, b] = g.times[i].split("-");
-    return brk.has(i) ? `<th class="brkh"><span class="pn">พัก</span><span class="pt">${a}</span></th>` : `<th><span class="pn">${i + 1}</span><span class="pt">${a}–${b}</span>${g.file_no && g.file_no[i] && g.file_no[i] !== i + 1 ? `<small class="fileno">ไฟล์: คาบ ${g.file_no[i]}</small>` : ""}</th>`;
+    return brk.has(i) ? `<th class="brkh"><span class="pn">พัก</span><span class="pt">${a}</span></th>` : `<th><span class="pn">${i + 1}</span><span class="pt">${a}–${b}</span>${g.file_no && g.file_no[i] && g.file_no[i] !== i + 1 ? `<small class="fileno">ในไฟล์ ${g.file_no[i]}</small>` : ""}</th>`;
   }).join("")}</tr>`;
   g.days.forEach((dn, d) => {
     h += `<tr><td class="dn">${esc(dn)}</td><td></td>`;
@@ -947,18 +999,10 @@ async function loadDash(el, view, id) {   // false when there is nothing to show
   if (!id || (view !== "teacher" && view !== "group")) return false;
   try { renderDash(el, await api(`/api/dashboard?view=${view}&id=${encodeURIComponent(id)}&day=${todayIdx()}`)); return true; } catch { return false; }
 }
-let dashSeq = 0;
-async function paintDashBox() {
-  const box = $("#dashbox"), name = ($("#ent").selectedOptions[0] || {}).textContent || "", my = ++dashSeq;   // answers can arrive out of order: only the newest question counts
-  const shown = await loadDash($("#dash"), view, entId);
-  if (my !== dashSeq) return;
-  box.hidden = !shown;
-  $("#dash_h").textContent = `ภาพรวม${view === "teacher" ? "ครู" : "กลุ่มเรียน"} ${name}`;
-}
 function foldToggle(btn, body) {   // the overviews start folded; the button opens and closes them
   btn.addEventListener("click", () => { const open = body.hidden; body.hidden = !open; btn.textContent = open ? "ซ่อน" : "แสดง"; btn.setAttribute("aria-expanded", String(open)); });
 }
-foldToggle($("#dash_toggle"), $("#dash")); foldToggle($("#hd_toggle"), $("#hd_body"));
+foldToggle($("#hd_toggle"), $("#hd_body"));
 /* what was on screen (group / teacher / room, and the words searched for), kept per college and per user in this tab: a refresh comes back to it */
 const seenKey = () => "tt_seen_" + collegeId() + "_" + ((me && me.username) || "");
 let seenFor = "";   // the college whose remembered view is already on screen (or was overruled by an explicit choice)
@@ -1157,11 +1201,13 @@ $("#wkdate").addEventListener("change", () => wkGo($("#wkdate").value));
 $("#wkthis").addEventListener("click", () => wkGo(wkThisMonday()));
 $("#wkprev").addEventListener("click", () => wkGo(wkAdd(wkDate || wkThisMonday(), -7)));
 $("#wknext").addEventListener("click", () => wkGo(wkAdd(wkDate || wkThisMonday(), 7)));
+$("#viewmenu").addEventListener("click", (e) => { if (e.target.closest(".menu-pop button")) $("#viewmenu").open = false; });
 $$("#wkmode button").forEach((b) => b.addEventListener("click", () => wkGo(b.dataset.m === "week" ? (wkDate || wkThisMonday()) : "")));
 const kindName = (v, name) => { const k = { group: "กลุ่มเรียน", teacher: "ครู", room: "ห้อง" }[v]; return name.startsWith(k) ? name : `${k} ${name}`; };   // "ห้อง ห้องประชุม" reads twice
 let gridMark = null;   // what the chat was asked about: { view, ids, day, periods } -> those free periods are coloured in each of these timetables
 function paintMark() {
   if (!gridMark || wkDate || gridMark.view !== view || !gridMark.ids.includes(entId)) return;
+  if (dayMode() && dayAt !== gridMark.day) { dayAt = gridMark.day; renderDay($("#grid")._g, $("#grid"), view); }   // the day that was asked about
   let first = null;
   gridMark.periods.forEach((p) => {
     const td = $(`#grid td[data-d="${gridMark.day}"][data-p="${p}"]:not(.cls):not(.na)`);
@@ -1198,7 +1244,7 @@ document.addEventListener("fullscreenchange", () => { if (!document.fullscreenEl
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !document.querySelector("dialog[open]") && $("#lc").hidden) ttFull(false); });
 function nameMenu() {   // folded, the words are not on screen: the icon carries the name; open, the words themselves are the name
   const on = document.body.classList.contains("sidefold");
-  $$("#menu a[data-v]").forEach((a) => { const n = a.querySelector(".ml").textContent; if (on) { a.title = n; a.setAttribute("aria-label", n); } else { a.removeAttribute("title"); a.removeAttribute("aria-label"); } });
+  $$("#menu a[data-v], #menu .mtop").forEach((a) => { const n = a.querySelector(".ml").textContent; if (on) { a.title = n; a.setAttribute("aria-label", n); } else { a.removeAttribute("title"); a.removeAttribute("aria-label"); } });
 }
 function sideFold(on, keep) {
   document.body.classList.toggle("sidefold", on);
@@ -1209,6 +1255,7 @@ function sideFold(on, keep) {
 $("#sidefold").addEventListener("click", () => sideFold(!document.body.classList.contains("sidefold"), true));
 { let f = false; try { f = localStorage.getItem("tt_side_fold") === "1"; } catch { /* no storage */ } sideFold(f); }
 async function loadGrid() {
+  sideClose();
   const g = wkDate ? await api(`/api/week/timetable?week=${wkDate}&view=${view}&id=${encodeURIComponent(entId)}`) : await api(`/api/timetable?view=${view}&id=${encodeURIComponent(entId)}`);
   const name = ($("#ent").selectedOptions[0] || {}).textContent || "";
   weekPanel(g);
@@ -1217,7 +1264,6 @@ async function loadGrid() {
     : `ตารางสอน${kindName(view, name)}`;
   renderGrid(g, $("#grid"), view, false);  // the system schedules by itself: no hand editing
   paintMark();
-  paintDashBox();
   $("#xpdf").href = `/api/export/pdf?view=${view}&id=${encodeURIComponent(entId)}`;
   $("#xpdfall").href = `/api/export/pdf?view=${view}`;
   $("#xxlsx").href = `/api/export/xlsx?style=form&view=${view}&id=${encodeURIComponent(entId)}`;
@@ -1275,11 +1321,10 @@ async function loadScheduleInner() {
   const headline = [v.conflicts ? `พบคาบชน ${v.conflicts} จุด` : "ไม่พบคาบชน", missingN ? `ขาด ${missingN} คาบ` : skipped ? `ข้ามตอนอ่านไฟล์ ${skipped} รายการ` : "วางครบทุกคาบ", ...cantCheck].join(" · ");
   const headLevel = v.conflicts || missingN ? "bad" : cantCheck.length || skipped ? "warn" : "";
   $("#sum").innerHTML = [
-    [headLevel, headLevel ? "!" : "✓", headline, (named ? `วิชาที่ได้รับผลกระทบ: ${named} · ` : "") + `ผ่านเงื่อนไขบังคับที่ตรวจได้ ${hardOk}/${hardAll} ข้อ` + (hardOk === hardAll && v.ok ? "" : " · ยังมีข้อที่ไม่ผ่าน ดูเมนู สรุปผล")],
-    full ? ["", "✓", `วางครบ ${m.demand_periods.toLocaleString()} คาบ`, "ทุกวิชามีคาบครบตามหลักสูตร"] : shortfall.length ? ["bad", "!", `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ`, shortfall.filter((s) => !s.placed).length ? `มี ${shortfall.filter((s) => !s.placed).length} วิชาที่ไม่มีในตารางเลย: ${shortfall.filter((s) => !s.placed).slice(0, 3).map((s) => `${s.subject} (${s.group})`).join(", ")}` : "ที่เหลือมีสาเหตุบอกไว้ในหมวดรายงาน"] : skipped ? ["warn", "!", `ยังไม่ครบ: ข้ามตอนอ่านไฟล์ ${skipped} รายการ`, "รายการที่ข้ามไม่อยู่ในตาราง ดูที่เมนู สรุปผล"] : ["warn", "!", `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ`, "ที่เหลือมีสาเหตุบอกไว้ในหมวดรายงาน"],
+    [headLevel, headLevel ? "!" : "✓", headline, (named ? `วิชาที่ได้รับผลกระทบ: ${named} · ` : "") + `ผ่านเงื่อนไขบังคับที่ตรวจได้ ${hardOk}/${hardAll} ข้อ` + (hardOk === hardAll && v.ok ? "" : " · ยังมีข้อที่ไม่ผ่าน ดูเมนู วิเคราะห์ผล › ผลตรวจตามเกณฑ์")],
+    full ? ["", "✓", `วางครบ ${m.demand_periods.toLocaleString()} คาบ`, "ทุกวิชามีคาบครบตามหลักสูตร"] : shortfall.length ? ["bad", "!", `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ`, shortfall.filter((s) => !s.placed).length ? `มี ${shortfall.filter((s) => !s.placed).length} วิชาที่ไม่มีในตารางเลย: ${shortfall.filter((s) => !s.placed).slice(0, 3).map((s) => `${s.subject} (${s.group})`).join(", ")}` : "ที่เหลือมีสาเหตุบอกไว้ในหมวดรายงาน"] : skipped ? ["warn", "!", `ยังไม่ครบ: ข้ามตอนอ่านไฟล์ ${skipped} รายการ`, "รายการที่ข้ามไม่อยู่ในตาราง ดูที่เมนู วิเคราะห์ผล › ผลตรวจตามเกณฑ์"] : ["warn", "!", `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ`, "ที่เหลือมีสาเหตุบอกไว้ในหมวดรายงาน"],
     ["", "⏱", m.latest_end ? `เลิกช้าสุด ${m.latest_end} น.` : "เลิกช้าสุด –", m.late_group_days ? `${m.late_group_days} วันเรียนของกลุ่มเลิกหลัง 16:00${m.late_forced_min ? " (เลี่ยงไม่ได้อย่างน้อย " + m.late_forced_min + ")" : ""}` : "ไม่มีวันเรียนที่เลิกหลัง 16:00"],
   ].map(([c, ic, t, s]) => `<div class="sumi ${c}"><i>${ic}</i><div><b>${esc(t)}</b><span>${esc(s)}</span></div></div>`).join("");
-  paintShortBar(missingN);
   if (missingN && me && me.role === "admin" && $("#lc").hidden) {   // (the open chat offers it itself, with a button) an incomplete timetable is never left silent: the method is offered once for each timetable
     let seen = ""; try { seen = sessionStorage.getItem("tt_sf_offered") || ""; sessionStorage.setItem("tt_sf_offered", String(rep.run.id)); } catch { /* ignore */ }
     if (seen !== String(rep.run.id)) setTimeout(() => openShortfall(), 500);
@@ -1295,13 +1340,8 @@ async function loadScheduleInner() {
     (c.ok ? "" : `<details open><summary>รายละเอียด</summary>${c.details.slice(0, 8).map((d) => `<div>${esc(d)}</div>`).join("")}</details>`)).join("");
   $("#unplaced").innerHTML = rep.unplaced.length ? `<h4 style="margin:14px 0 8px">วางไม่ได้ ${rep.unplaced.length} บล็อก พร้อมสาเหตุ</h4>` +
     rep.unplaced.slice(0, 20).map((u) => `<div class="msg w"><b>${esc(u.subject)}</b> · ${esc(u.group)} · ${esc(u.teacher)} · ${u.length} คาบ<small>${esc(u.reasons.join(" / "))}</small></div>`).join("") : "";
-  $("#roomutil").innerHTML = m.rooms.slice(0, 12).map((r) => `<div class="hbar"><span>${esc(r.name)}</span><div class="bar2"><i style="width:${r.pct}%"></i></div><span>${r.pct}%</span></div>`).join("")
-    + (m.rooms.length > 12 ? `<p class="muted" style="font-size:13px">แสดง 12 ห้องที่ใช้มากที่สุดจาก ${m.rooms.length}</p>` : "");
-  $("#teachload").innerHTML = `<table><tr><th>ครู</th><th>คาบ/สัปดาห์</th><th>วันที่สอน</th><th>คาบ/วัน</th></tr>` +
-    m.teachers.slice(0, 200).map((t) => `<tr><td>${esc(t.name)}</td><td class="mono">${t.periods}</td><td class="mono">${t.days}</td><td class="mono">${t.avg_per_day}</td></tr>`).join("") + "</table>";
   renderCompare(rep.comparison);
   renderTests(rep); renderRubric(rep.rubric);
-  paintCollegeDash();
   await loadWho(); applyWhoView(); restoreSeen();
   await loadEntities(); await loadGrid(); doSearch();
   if (wasSetup) goTab("grid");
@@ -1364,7 +1404,7 @@ $("#md_logo_del").addEventListener("click", async () => { try { await api("/api/
 
 /* ---------- the optional settings card (step 3): what can be set, its current state, one button each ---------- */
 const UNSPEC_HINT = {
-  unspecified_times: "เพิ่มคอลัมน์ เวลาไม่ว่าง หรือ เวลาไม่สะดวก ใน teacher.csv หรือพิมพ์ที่เมนู เงื่อนไข เช่น “ครูสมศรี ไม่ว่างบ่ายวันศุกร์”",
+  unspecified_times: "เพิ่มคอลัมน์ เวลาไม่ว่าง หรือ เวลาไม่สะดวก ใน teacher.csv หรือพิมพ์ที่เมนู จัดตาราง › เงื่อนไข เช่น “ครูสมศรี ไม่ว่างบ่ายวันศุกร์”",
   unspecified_hours: "เพิ่มคอลัมน์ ชั่วโมงสอน (เช่น 18-24) ใน teacher.csv หรือพิมพ์ เช่น “ครูทุกคนต้องสอนอย่างน้อย 18 ชั่วโมง”",
   unspecified_teacher_day: "เพิ่มคอลัมน์ ชั่วโมงสูงสุดต่อวัน ใน teacher.csv หรือพิมพ์ เช่น “ครูวิชัย สอนไม่เกิน 4 คาบต่อวัน”",
   unspecified_role: "เพิ่มคอลัมน์ ตำแหน่ง และ แผนก ใน teacher.csv หรือพิมพ์ เช่น “ครูสมศรีเป็นหัวหน้าแผนก”",
@@ -1393,7 +1433,7 @@ async function renderOptCard(d) {
         `<ul>${unspec.map((x) => `<li>${esc(x.message.split(" → ")[0])} <em>${esc(UNSPEC_HINT[x.kind] || "")}</em></li>`).join("")}</ul>`, "") : "")
     + row("เงื่อนไขเพิ่มเติมและความต้องการ", "เช่น ครูไม่ว่างบางช่วง ห้องปิดใช้ ล็อกเวลาเรียนของวิชา หรือความต้องการที่ไม่บังคับ (ไม่ให้เรียนเกิน 17:00)",
         window._conds ? `<span class="st2 done">ตั้งแล้ว ${window._conds} รายการ</span>` : '<span class="st2 todo">ยังไม่ได้ตั้ง</span>',
-        `<button class="btn sm out" type="button" data-opt="cond">ไปที่เมนู เงื่อนไข</button>`);
+        `<button class="btn sm out" type="button" data-opt="cond">ไปที่เมนู จัดตาราง › เงื่อนไข</button>`);
   box.querySelector('[data-opt="meta"]').addEventListener("click", openMeta);
   const g = box.querySelector('[data-opt="grid"]'); if (g) g.addEventListener("click", () => openGridSettings(st));
   box.querySelector('[data-opt="cond"]').addEventListener("click", () => { if (stepInfo.stop) { toast("ระบบหยุดการทำงานเนื่องจากข้อมูลมีปัญหาร้ายแรง ให้แก้ไขไฟล์ก่อน", 6000); return; } showPrep(4); });
@@ -1558,7 +1598,7 @@ function setStepper(n) {
 }
 function hidePrep() { $("#sec-prep-check").hidden = true; $("#sec-prep-merge").hidden = true; document.body.classList.remove("reviewing"); }
 let wantSview = "cond";   // which half of the settings section the menu asked for: "cond" (conditions) or "gen" (start the timetable)
-function applySview() { const e = $("#sec-settings"); if (e) e.dataset.sview = window.hasSchedule === false ? "all" : wantSview; }   // before the first timetable both halves are one short page
+function applySview() { const e = $("#sec-settings"); if (e) e.dataset.sview = window.hasSchedule === false && wantSview !== "gen" ? "all" : wantSview; }   // before the first timetable both halves are one short page
 function showPrep(step) {
   setupStep = step; if (step === 4) applySview();
   const hasS = window.hasSchedule === true;   // a timetable exists: steps 2-3 are a read-back, step 4 is the conditions tab
@@ -1578,7 +1618,8 @@ function applyGate(g) {
   g = g || {}; stepInfo.stop = !!g.stop; window._gate = g;
   const bar = $("#gatebar");
   bar.hidden = !g.stop;
-  bar.innerHTML = g.stop ? `<b>⛔ หยุดการทำงาน: ${esc(g.why || "ข้อมูลมีปัญหาร้ายแรง")}</b><small>ขณะนี้ไม่สามารถจัดตาราง เพิ่ม หรือแก้ไขเงื่อนไขได้ ไปที่เมนู ตรวจสอบ แล้วคลิก “แก้ไข” ที่ไฟล์ หรืออัปโหลดไฟล์ใหม่ ระบบจะปลดล็อกโดยอัตโนมัติเมื่อแก้ไขแล้ว</small>` : "";
+  bar.innerHTML = g.stop ? `<b>จัดตารางไม่ได้: ${esc(g.why || "ข้อมูลมีปัญหาร้ายแรง")}</b><small>แก้ไฟล์ที่มีปัญหาหรืออัปโหลดใหม่ ระบบจะปลดล็อกให้เอง</small><button type="button" class="btn sm primary">ไปแก้ไฟล์</button>` : "";
+  if (g.stop) bar.querySelector("button").addEventListener("click", () => openView("check"));
   const lockGo = !!g.stop;
   const go = $("#go"); if (go) go.disabled = lockGo || !$("#cancel").disabled;   // a running job (cancel is enabled) keeps it off too
   $$("[data-apply]").forEach((b) => { b.disabled = lockGo; b.title = lockGo ? "ยังเพิ่มเงื่อนไขไม่ได้ ข้อมูลมีปัญหาร้ายแรง" : ""; });
@@ -1597,7 +1638,7 @@ function paintStepLocks() {
     const n = +li.dataset.n, lock = stepLocked(n), b = li.querySelector("button");
     li.classList.toggle("locked", lock); b.setAttribute("aria-disabled", String(lock));
     li.classList.toggle("stopped", lock && stepInfo.stop && n >= 4);
-    b.title = lock ? (stepInfo.stop && n >= 4 ? "หยุดอยู่: ข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ที่เมนู ตรวจสอบ ก่อน" : n >= 5 ? "ยังไม่มีตาราง ต้องคลิก เริ่มจัดตาราง ก่อน" : "ยังไม่มีข้อมูล ต้องอัปโหลดไฟล์ก่อน") : "คลิกเพื่อไปขั้นนี้";
+    b.title = lock ? (stepInfo.stop && n >= 4 ? "หยุดอยู่: ข้อมูลมีปัญหาร้ายแรง แก้ไฟล์ที่เมนู ข้อมูล › ตรวจสอบไฟล์ ก่อน" : n >= 5 ? "ยังไม่มีตาราง ต้องคลิก เริ่มจัดตาราง ก่อน" : "ยังไม่มีข้อมูล ต้องอัปโหลดไฟล์ก่อน") : "คลิกเพื่อไปขั้นนี้";
   });
   paintMenu();
 }
@@ -1622,19 +1663,19 @@ function goStep(n) {
 $$("#stepper li button").forEach((b) => b.addEventListener("click", async () => {
   const n = +b.closest("li").dataset.n;
   await syncStepLocks();
-  if (stepLocked(n)) { toast(stepInfo.stop && n >= 4 ? "ระบบหยุดการทำงานเนื่องจากข้อมูลมีปัญหาร้ายแรง ให้แก้ไขไฟล์ที่เมนู ตรวจสอบ ก่อน (คลิก “แก้ไข” ที่ไฟล์ หรืออัปโหลดใหม่)" : n >= 5 ? "ยังไปขั้นนี้ไม่ได้ เนื่องจากยังไม่มีตาราง ให้คลิก เริ่มจัดตาราง ที่เมนู จัดตาราง ก่อน" : "ยังไปขั้นนี้ไม่ได้ เพราะยังไม่มีข้อมูล อัปโหลดไฟล์ที่เมนู นำเข้าข้อมูล › อัปโหลด ก่อน", 5000); return; }
+  if (stepLocked(n)) { toast(stepInfo.stop && n >= 4 ? "ระบบหยุดการทำงานเนื่องจากข้อมูลมีปัญหาร้ายแรง ให้แก้ไขไฟล์ที่เมนู ข้อมูล › ตรวจสอบไฟล์ ก่อน (คลิก “แก้ไข” ที่ไฟล์ หรืออัปโหลดใหม่)" : n >= 5 ? "ยังไปขั้นนี้ไม่ได้ เนื่องจากยังไม่มีตาราง ให้คลิก เริ่มจัดตาราง ที่เมนู จัดตาราง ก่อน" : "ยังไปขั้นนี้ไม่ได้ เพราะยังไม่มีข้อมูล อัปโหลดไฟล์ที่เมนู ข้อมูล › อัปโหลดไฟล์ ก่อน", 5000); return; }
   goStep(n);
 }));
 /* ---------- the left menu: it only asks the old step functions to move; where it is comes from what is on screen ---------- */
 const VIEW_STEP = { upload: 1, check: 2, merge: 3, conditions: 4, generate: 4, timetable: 5, find: 5, report: 5, export: 6 };
 function lockWhy(n) {
-  if (stepInfo.stop && n >= 4) return "ระบบหยุดการทำงานเนื่องจากข้อมูลมีปัญหาร้ายแรง ให้แก้ไขไฟล์ที่เมนู ตรวจสอบ ก่อน (คลิก “แก้ไข” ที่ไฟล์ หรืออัปโหลดใหม่)";
+  if (stepInfo.stop && n >= 4) return "ระบบหยุดการทำงานเนื่องจากข้อมูลมีปัญหาร้ายแรง ให้แก้ไขไฟล์ที่เมนู ข้อมูล › ตรวจสอบไฟล์ ก่อน (คลิก “แก้ไข” ที่ไฟล์ หรืออัปโหลดใหม่)";
   if (n >= 5) return "ยังเปิดไม่ได้ เพราะยังไม่มีตาราง ไปที่เมนู จัดตาราง แล้วกด เริ่มจัดตาราง ก่อน";
-  return "ยังเปิดไม่ได้ เพราะยังไม่มีข้อมูล เริ่มที่ นำเข้าข้อมูล › อัปโหลด";
+  return "ยังเปิดไม่ได้ เพราะยังไม่มีข้อมูล เริ่มที่ ข้อมูล › อัปโหลดไฟล์";
 }
 function currentView() {
   const pg = document.body.dataset.page;
-  if (pg === "manual" || pg === "admin" || pg === "colleges" || pg === "home" || pg === "manage") return pg;
+  if (pg === "manual" || pg === "admin" || pg === "colleges" || pg === "home" || pg === "manage" || pg === "insights") return pg;
   if (pg === "overview") return "upload";
   const vis = (id) => { const e = $(id); return e && !e.hidden; };
   if (vis("#sec-prep-check")) return "check";
@@ -1669,10 +1710,24 @@ function paintMenu() {
     a.classList.toggle("locked", lock); a.classList.toggle("stopped", lock && stepInfo.stop && n >= 4);
     a.setAttribute("aria-disabled", String(lock));
   });
+  $$("#menu .mgroup").forEach((g) => {   // only the part being worked in shows its pages
+    const on = !!g.querySelector('[aria-current="page"]'); g.classList.toggle("cur", on);
+    if (paintMenu.at !== cur) menuFold(g, on);
+  });
+  paintMenu.at = cur;
+  document.body.classList.toggle("insetup", !stepInfo.hasSchedule && ["upload", "check", "merge", "conditions", "generate"].includes(cur));   // the six steps guide the first timetable only
 }
+function menuFold(g, open) { g.classList.toggle("open", open); g.querySelector(".mtop").setAttribute("aria-expanded", String(open)); }
+/* a heading of the menu opens the page people want most from that part */
+const MENU_MAIN = { data: () => (stepInfo.loaded ? "manage" : "upload"), make: () => "generate", table: () => "timetable", insight: () => "insights" };
+$$("#menu .mtop").forEach((b) => b.addEventListener("click", () => {
+  const g = b.parentElement;
+  if (g.classList.contains("cur")) { menuFold(g, !g.classList.contains("open")); return; }
+  $$("#menu .mgroup").forEach((x) => menuFold(x, x === g)); openView(MENU_MAIN[g.dataset.g]());
+}));
 async function openView(v) {
   closeSide();
-  if (v === "manual" || v === "admin" || v === "colleges" || v === "home" || v === "manage") { const same = location.hash.slice(1) === v; location.hash = "#" + v; if (same) route(); return; }
+  if (v === "manual" || v === "admin" || v === "colleges" || v === "home" || v === "manage" || v === "insights") { const same = location.hash.slice(1) === v; location.hash = "#" + v; if (same) route(); return; }
   const n = VIEW_STEP[v]; if (n === undefined) return;
   await syncStepLocks();
   if (stepLocked(n)) { toast(lockWhy(n), 6500); return; }
@@ -1705,27 +1760,35 @@ function collegeStatusPill(c) {
   const s = c.summary || {};
   return c.running ? '<span class="pill warn">กำลังจัดตาราง</span>' : s.tier === "fatal" ? '<span class="pill bad">ข้อมูลมีปัญหา</span>' : s.has_schedule ? '<span class="pill ok">มีตารางแล้ว</span>' : '<span class="pill">ยังไม่จัดตาราง</span>';
 }
+function paintNotes(list) {   // what is wrong, in one line, with the button that fixes it
+  const b = $("#hnotes"); b.hidden = !list.length;
+  b.replaceChildren(...list.map(([k, t, go, fn]) => { const d = document.createElement("div"); d.className = "hnote " + k; d.innerHTML = `<i aria-hidden="true">!</i><span>${esc(t)}</span><button type="button" class="btn sm primary">${go}</button>`; d.querySelector("button").addEventListener("click", fn); return d; }));
+}
 async function loadHome() {
   await loadOverview();   // fills COLL, the menu card and lastOverview
   const admin = me && me.role === "admin", bound = Number(collegeId()), cur = COLL.find((c) => c.id === bound), o = lastOverview;
   await loadWho(); await syncStepLocks();   // the menu entries are open or shut by what the college has
-  $("#home_sub").textContent = `สวัสดี ${shownName()} · ${ROLE_FULL[me.role] || me.role}`;
   await paintPick(admin);
   const empty = $("#home_empty"); empty.hidden = !!COLL.length;
   empty.innerHTML = COLL.length ? "" : admin ? 'ยังไม่มีวิทยาลัยในระบบ เริ่มที่ <a href="#overview">นำเข้าข้อมูล</a>' : "ยังไม่มีวิทยาลัยที่คุณเปิดดูได้ ติดต่อผู้ดูแลระบบเพื่อขอสิทธิ์";
-  const box = $("#hcollege"); box.hidden = !cur || (!admin && !who && !$("#hpick").hidden);   // a teacher / student sees the numbers after choosing a name
-  if (cur) {
-    const s = o.loaded ? o.summary : cur.summary || {}, has = o.loaded ? o.has_schedule : (cur.summary || {}).has_schedule;
-    $("#hc_av").innerHTML = collegeAvatar(cur.name); $("#hc_name").textContent = cur.name;
-    $("#hc_status").innerHTML = collegeStatusPill({ ...cur, summary: { ...(cur.summary || {}), has_schedule: has } });
-    $("#hc_upd").textContent = "ข้อมูลล่าสุด " + thDate(cur.updated);
-    const tile = (ic, n, label) => `<div class="hstat"><svg aria-hidden="true"><use href="#i-${ic}"/></svg><b>${hnum(n)}</b><span>${label}</span></div>`;
-    $("#hc_stats").innerHTML = tile("users", s.head_count ?? s.students, "นักศึกษา") + tile("user", s.teachers, "บุคลากรครู") + tile("door", s.rooms, "ห้องเรียน") + tile("book", s.subjects ?? s.courses, "รายวิชา")
-      + tile("college", s.groups, "กลุ่มเรียน") + tile("clock", s.periods_total, "คาบเรียนต่อสัปดาห์");
-    const btn = (href, txt, primary) => `<a class="btn${primary ? " primary" : ""}" href="${href}"${href.startsWith("view:") ? ` data-hv="${href.slice(5)}"` : ""}>${txt}</a>`;
-    $("#hc_actions").innerHTML = has ? btn("view:timetable", admin ? "เปิดตารางทั้งหมด" : "เปิดตารางสอน", true) + (admin ? btn("#overview", "เพิ่มข้อมูล") : "")
-      : admin ? (o.loaded ? btn("view:generate", "จัดตาราง", true) : "") + btn("#overview", o.loaded ? "เพิ่มข้อมูล" : "นำเข้าข้อมูล", !o.loaded) : '<span class="muted">ผู้ดูแลระบบยังไม่ได้จัดตาราง</span>';
-  }
+  const s0 = o.loaded ? o.summary : (cur || {}).summary || {}, has = stepInfo.hasSchedule, run = o.run || {};
+  $("#home_h").textContent = who ? "สวัสดี " + who.name : cur ? cur.name : "สวัสดี " + shownName();
+  $("#home_sub").textContent = !cur ? (admin ? "เริ่มจากนำเข้าไฟล์ข้อมูลของวิทยาลัย" : "")
+    : who ? cur.name + (who.note ? "  " + who.note : "") : !o.loaded ? "ยังไม่มีข้อมูล" : `${hnum(s0.groups)} กลุ่ม  ${hnum(s0.subjects ?? s0.courses)} วิชา  ครู ${hnum(s0.teachers)} คน  ${hnum(s0.rooms)} ห้อง` + (has ? "" : admin ? " พร้อมจัดตาราง" : " ผู้ดูแลยังไม่ได้จัดตาราง");
+  paintNotes(admin && cur ? [
+    stepInfo.stop && ["bad", "ไฟล์ข้อมูลมีปัญหาร้ายแรง จัดตารางไม่ได้จนกว่าจะแก้", "ไปแก้ไฟล์", () => openView("check")],
+    !stepInfo.stop && has && o.placed < o.demand && ["bad", `ตารางยังขาด ${(o.demand - o.placed).toLocaleString()} คาบ`, "ดูวิธีแก้", () => openShortfall()],
+    !stepInfo.stop && has && !run.ok && o.placed >= o.demand && ["bad", "ตารางยังมีข้อที่ไม่ผ่าน", "ดูผลตรวจ", () => openView("report")],
+    !stepInfo.stop && run.skipped && ["warn", `อ่านไฟล์แล้วข้ามไป ${run.skipped} รายการ`, "ตรวจไฟล์", () => openView("check")],
+  ].filter(Boolean) : []);
+  /* three things to do, and which of them is next */
+  const J = (v, ic, t, sub, next, off) => `<button type="button" class="job3${next ? " next" : ""}" data-hv="${v}"${off ? " disabled" : ""}><svg aria-hidden="true"><use href="#i-${ic}"/></svg><b>${t}</b><small>${sub}</small></button>`;
+  const ready = admin ? true : !!cur && has && (!!who || $("#hpick").hidden), box = $("#h3"); box.hidden = !ready;
+  box.innerHTML = !ready ? "" : admin
+    ? (o.loaded ? J("manage", "db", "แก้ไขข้อมูล", "ครู ห้อง วิชา กลุ่มเรียน") : J("upload", "up", "นำเข้าข้อมูล", "อัปโหลดไฟล์ หรือใช้ข้อมูลตัวอย่าง", true))
+      + J("generate", "play", has ? "จัดตารางใหม่" : "จัดตาราง", stepInfo.stop ? "ต้องแก้ไฟล์ก่อน" : o.loaded ? "ระบบจัดให้ทั้งวิทยาลัย" : "ทำได้หลังนำเข้าข้อมูล", o.loaded && !has && !stepInfo.stop, !o.loaded || stepInfo.stop)
+      + J("timetable", "grid", "ดูตาราง", has ? "รายกลุ่ม ครู ห้อง และส่งออกไฟล์" : "ทำได้หลังจัดตาราง", has && !stepInfo.stop, !has || stepInfo.stop)
+    : J("timetable", "grid", who ? (who.kind === "teacher" ? "ตารางสอนของฉัน" : "ตารางเรียนของฉัน") : "ดูตาราง", "ดูวันนี้และทั้งสัปดาห์", true) + J("find", "search", "ค้นหา", "วิชา ครู ห้อง หรือกลุ่ม") + J("insights", "chart", "แดชบอร์ด", "ภาพรวมของวิทยาลัย");
   const others = COLL.filter((c) => c.id !== bound);
   $("#hothers").hidden = !others.length; $("#ho_count").textContent = others.length ? `${others.length} แห่ง` : "";
   $("#ho_list").innerHTML = others.map((c) => {
@@ -1735,20 +1798,16 @@ async function loadHome() {
       <div class="cact"><button class="btn primary sm" type="button" data-hopen="${c.id}">เปิด</button><small>${esc(thDate(c.updated))}</small></div></article>`;
   }).join("");
   $$("#ho_list [data-hopen]").forEach((b) => b.addEventListener("click", () => openCollege(Number(b.dataset.hopen))));
-  $$("#hc_actions [data-hv]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openView(a.dataset.hv); }));
+  $$("#h3 [data-hv]").forEach((a) => a.addEventListener("click", () => openView(a.dataset.hv)));
 }
 /* ---------- teacher / student accounts: pick who you are, then everything is about that person ---------- */
 let pickAll = [], pickSel = null;
 const personText = (p) => (p.kind === "group" ? "กลุ่ม " : "") + p.name;
 async function paintPick(admin) {
-  const pk = $("#hpick"), me_ = $("#hme");
-  pk.hidden = true; me_.hidden = true; $("#hdash").hidden = true;
+  const pk = $("#hpick");
+  pk.hidden = true; $("#hdash").hidden = true;
   if (admin || !collegeId()) return;
   if (who) {
-    me_.hidden = false; $("#hm_av").textContent = who.name.slice(0, 1).toUpperCase();
-    $("#hm_kind").textContent = who.kind === "teacher" ? "คุณคือครู" : "คุณคือนักเรียน"; $("#hm_name").textContent = who.name;
-    $("#hm_sub").textContent = who.kind === "student" ? "กลุ่ม " + (who.note || "") : who.kind === "group" ? "" : who.note || "";
-    $("#hm_tt").textContent = who.kind === "teacher" ? "ดูตารางสอนของฉัน" : "ดูตารางเรียนของฉัน";
     $("#hdash").hidden = !(await loadDash($("#hd_body"), who.kind === "teacher" ? "teacher" : "group", who.kind === "teacher" ? who.id : who.group_id || who.id));
     return;
   }
@@ -1782,7 +1841,6 @@ $("#hp_ok").addEventListener("click", async () => {
   whoApplied = ""; try { sessionStorage.removeItem(seenKey()); } catch { /* no storage */ }
   await loadHome(); toast(`เข้าใช้งานเป็น ${personText(who || pickSel)} แล้ว`, 3500);
 });
-$("#hm_tt").addEventListener("click", (e) => { e.preventDefault(); openView("timetable"); });
 async function openProfile() {
   if (!who) return;
   let d; try { d = await api("/api/profile"); } catch (e) { toast(e.message, 5000); return; }
@@ -1797,7 +1855,6 @@ async function openProfile() {
   $("#pdlg").showModal();
 }
 $("#whobtn").addEventListener("click", openProfile);
-$("#hm_prof").addEventListener("click", openProfile);
 $("#pd_close").addEventListener("click", () => $("#pdlg").close());
 $("#pdlg").addEventListener("click", (e) => { if (e.target === $("#pdlg")) $("#pdlg").close(); });
 async function afterFileEdit() {   // the files were read again: old conditions and timetable are gone
@@ -1829,7 +1886,7 @@ async function loadPrep() {
   const LV = { error: ["error", "✕", "จัดไม่ได้"], warn: ["warn", "!", "ระบบจัดการให้"], info: ["ok", "i", "ข้อมูล"], ok: ["ok", "✓", ""] };
   applyGate(d.gate);
   $("#chk_gate").innerHTML = gateSummary(d.gate);
-  const fnd = (stage) => (d.findings || []).filter((x) => x.stage === stage).map((x) => { const [c, ic] = LV[x.level] || LV.info; return `<div class="finding ${c}"><span class="st ${c}">${ic}</span><div><b>${esc(x.file)}</b>${wtChip(x)} ${esc(x.message)}${x.fix ? `<small>${esc(x.fix)}</small>` : ""}${x.code === "condition_infeasible" && me.role === "admin" ? `<div class="fixchoice"><button class="btn sm primary" type="button" data-relax>ให้ระบบปรับให้ทั้งหมด</button><button class="btn sm out" type="button" data-manual>ไปแก้เองที่เมนู “เงื่อนไข”</button><small class="muted">ระบบจะลดขั้นต่ำของครูลงเท่าที่ทำได้จริง เป็นเงื่อนไขที่ยกเลิกคืนได้</small></div>` : ""}</div></div>`; }).join("");
+  const fnd = (stage) => (d.findings || []).filter((x) => x.stage === stage).map((x) => { const [c, ic] = LV[x.level] || LV.info; return `<div class="finding ${c}"><span class="st ${c}">${ic}</span><div><b>${esc(x.file)}</b>${wtChip(x)} ${esc(x.message)}${x.fix ? `<small>${esc(x.fix)}</small>` : ""}${x.code === "condition_infeasible" && me.role === "admin" ? `<div class="fixchoice"><button class="btn sm primary" type="button" data-relax>ให้ระบบปรับให้ทั้งหมด</button><button class="btn sm out" type="button" data-manual>ไปแก้เองที่เมนู จัดตาราง › เงื่อนไข</button><small class="muted">ระบบจะลดขั้นต่ำของครูลงเท่าที่ทำได้จริง เป็นเงื่อนไขที่ยกเลิกคืนได้</small></div>` : ""}</div></div>`; }).join("");
   const n2 = (d.findings || []).filter((x) => x.stage === 2).length;
   $("#chk_findings").innerHTML = n2 ? `<h4 style="margin:18px 0 6px">ความสัมพันธ์ระหว่างไฟล์ (${n2} ข้อสังเกต)</h4>${fnd(2)}`
     : d.clean ? "" : '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ความสัมพันธ์ระหว่างไฟล์ถูกต้อง</b></div><small>ทุกรหัสที่ไฟล์หนึ่งอ้างถึงในอีกไฟล์ มีอยู่จริง และไม่มีแถวซ้ำ</small></div>';
@@ -1846,7 +1903,8 @@ async function loadPrep() {
   const errs = ((d.gate && d.gate.items) || []).filter((x) => x.tier === "serious" || x.tier === "fatal");
   const bw = $("#blockwarn");
   bw.hidden = !errs.length || !!(d.gate && d.gate.stop);   // a stop has its own red bar at the top
-  bw.innerHTML = errs.length ? `<b>พบ ${errs.length} ปัญหาที่ทำให้จัดตารางไม่ครบ</b><small>${esc(errs[0].file)} ${esc(errs[0].message)} · ดูรายละเอียดที่เมนู ตรวจสอบ เมื่อคลิก เริ่มจัดตาราง ระบบจะขอการยืนยันอีกครั้ง</small>` : "";
+  bw.innerHTML = errs.length ? `<b>พบ ${errs.length} ปัญหาที่ทำให้จัดตารางไม่ครบ</b><small>${esc(errs[0].file)} ${esc(errs[0].message)} </small><div class="row" style="margin-top:10px"><button type="button" class="btn sm primary" data-bw="check">ดูปัญหาทั้งหมด</button><button type="button" class="btn sm" data-bw="manage">แก้ไขข้อมูล</button></div>` : "";
+  $$("[data-bw]", bw).forEach((b) => b.addEventListener("click", () => openView(b.dataset.bw)));
   $("#chk_clean").innerHTML = d.clean ? '<div class="okpanel"><div class="okhead"><span class="okic">✓</span><b>ไฟล์ครบและถูกต้อง ผ่านอัตโนมัติ</b></div><small>ไม่ต้องแก้ไขอะไร กดถัดไปได้เลย</small></div>' : "";
   const info = (d.fixes && d.fixes.info) || [];
   const used = info.filter((x) => !String(x.kind).startsWith("unspecified")), unspec = info.filter((x) => String(x.kind).startsWith("unspecified"));
@@ -1943,30 +2001,35 @@ async function regenerate(reasons, fresh) {   // fresh: a whole new timetable; o
   busyRegen = true; $("#go").disabled = true;
   const why = `<ul class="why">${reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
   showNotice("busy", `<b>กำลังปรับตารางตามสิ่งที่เปลี่ยน</b>${why}<div class="bar2"><i id="nbar" style="width:3%"></i></div><p class="muted" id="ntext" style="margin:6px 0 0">เริ่มทำงาน…</p>`);
+  const failed = (t, m) => {
+    showNotice("bad", `<b>${t}</b><p>${esc(m)}</p><div class="row"><button class="btn primary" type="button" id="n_again">ลองอีกครั้ง</button><button class="btn" type="button" id="n_cond">ดูเงื่อนไขที่ตั้งไว้</button></div>`);
+    $("#n_again").addEventListener("click", () => regenerate(reasons, fresh)); $("#n_cond").addEventListener("click", () => openView("conditions"));
+  };
   let jobId;
   try { jobId = (await api("/api/generate", { json: { method: "cpsat", seed: 42, time_limit: null, quality: "normal", deterministic: false, stable: !fresh } })).job_id; }
-  catch (e) { busyRegen = false; $("#go").disabled = false; showNotice("bad", `<b>จัดตารางใหม่ไม่ได้</b><p>${esc(e.message)}</p>`); return; }
+  catch (e) { busyRegen = false; $("#go").disabled = false; failed("จัดตารางใหม่ไม่ได้", e.message); return; }
   curJob = jobId;
   const finish = async (j) => {
     busyRegen = false; $("#go").disabled = false;
-    if (j.status === "error") { showNotice("bad", `<b>จัดตารางใหม่ไม่สำเร็จ</b><p>${esc(j.error)}</p>`); return; }
-    if (j.status === "cancelled" && !j.run_id) { showNotice("warn", "<b>ยกเลิกการจัดตารางแล้ว</b><p>เงื่อนไขที่ตั้งไว้ยังอยู่ สามารถคลิกจัดตารางใหม่ได้ที่เมนู เงื่อนไข</p>"); return; }
+    if (j.status === "error") { failed("จัดตารางใหม่ไม่สำเร็จ", j.error); return; }
+    if (j.status === "cancelled" && !j.run_id) { showNotice("warn", "<b>ยกเลิกการจัดตารางแล้ว</b><p>เงื่อนไขที่ตั้งไว้ยังอยู่ สามารถคลิกจัดตารางใหม่ได้ที่เมนู จัดตาราง › เงื่อนไข</p>"); return; }
     await loadSchedule(); loadOverview();
     let rep = null; try { rep = await api("/api/report"); } catch { /* ignore */ }
     const m = rep && rep.metrics, v = rep && rep.verification;
     const full = rep && completeness(rep).full, clean = v && !v.conflicts;
     const una = v && v.checks.find((c) => c.key === "unavailable");
     const lines = [];
-    if (m) lines.push(full ? `วางครบ ${m.demand_periods.toLocaleString()} คาบ` : `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ (ที่เหลือดูสาเหตุที่เมนู สรุปผล)`);
-    if (v) lines.push(clean ? "ไม่มีคาบชนกัน" : `พบคาบชนกัน ${v.conflicts} จุด ดูที่เมนู สรุปผล`);
+    if (m) lines.push(full ? `วางครบ ${m.demand_periods.toLocaleString()} คาบ` : `วางได้ ${m.placed_periods.toLocaleString()} จาก ${m.demand_periods.toLocaleString()} คาบ (ที่เหลือดูสาเหตุที่เมนู วิเคราะห์ผล › ผลตรวจตามเกณฑ์)`);
+    if (v) lines.push(clean ? "ไม่มีคาบชนกัน" : `พบคาบชนกัน ${v.conflicts} จุด ดูที่เมนู วิเคราะห์ผล › ผลตรวจตามเกณฑ์`);
     if (una && una.ok) lines.push("ตรวจแล้ว ไม่มีคาบสอนในเวลาที่ครูไม่ว่าง");
     if (j.changes) {
       const mv = j.changes.moved, tot = j.changes.total;
       lines.push(!mv ? "ตารางเดิมยังใช้ได้ ไม่มีบล็อกไหนย้าย" : mv <= 0.3 * tot ? `ย้ายเพียง ${mv.toLocaleString()} จาก ${tot.toLocaleString()} บล็อก ที่เหลืออยู่ที่เดิม` : `${mv > 0.7 * tot ? "ต้องจัดใหม่เกือบทั้งตาราง " : ""}ย้าย ${mv.toLocaleString()} จาก ${tot.toLocaleString()} บล็อก`);
     }
     const ok = clean && full;
-    showNotice(ok ? "good" : "warn", `<b>${ok ? "จัดตารางใหม่เสร็จแล้ว" : "จัดตารางใหม่แล้ว แต่มีเรื่องที่ต้องดู"}</b><div class="changed"><span>สิ่งที่เปลี่ยน</span>${why}</div><ul class="res">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul><div class="row"><button class="btn primary" type="button" id="n_view">ดูตารางใหม่</button><button class="btn" type="button" id="n_close">ปิด</button></div>`);
-    $("#n_view").addEventListener("click", () => goTab("grid")); $("#n_close").addEventListener("click", () => ($("#notice").hidden = true));
+    showNotice(ok ? "good" : "warn", `<b>${ok ? "จัดตารางใหม่เสร็จแล้ว" : "จัดตารางใหม่แล้ว แต่มีเรื่องที่ต้องดู"}</b><div class="changed"><span>สิ่งที่เปลี่ยน</span>${why}</div><ul class="res">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul><div class="row">${!full ? '<button class="btn primary" type="button" id="n_short">ดูวิธีแก้คาบที่ขาด</button>' : !clean ? '<button class="btn primary" type="button" id="n_rep">ดูจุดที่ชน</button>' : ""}<button class="btn${ok ? " primary" : ""}" type="button" id="n_view">ดูตารางใหม่</button><button class="btn" type="button" id="n_close">ปิด</button></div>`);
+    if ($("#n_short")) $("#n_short").addEventListener("click", openShortfall); if ($("#n_rep")) $("#n_rep").addEventListener("click", () => openView("report"));
+    $("#n_view").addEventListener("click", () => openView("timetable")); $("#n_close").addEventListener("click", () => ($("#notice").hidden = true));
     aiBubble("bot", `จัดตารางใหม่เสร็จแล้ว ${ok ? "ผลเรียบร้อย" : "มีเรื่องที่ต้องดู"} ดูรายละเอียดในกล่องด้านบนของหน้า`);
   };
   (async function tick() {
@@ -2394,12 +2457,6 @@ $("#pw_save").addEventListener("click", async () => {
 
 /* ---------- options when the timetable is incomplete: why (proved), what to decide, a draft, and "use this one" ---------- */
 let sfDraft = null, sfPoll = 0;
-function paintShortBar(missingN) {
-  const bar = $("#shortbar"); if (!bar) return;
-  bar.hidden = !(missingN > 0 && me && me.role === "admin");
-  $("#shorttext").textContent = `ขาด ${missingN} คาบ ระบบอธิบายสาเหตุจากข้อมูลจริงและเสนอทางเลือกให้ผู้ดูแลตัดสินใจ`;
-}
-$("#shortbtn").addEventListener("click", openShortfall);
 $("#sf_close").addEventListener("click", closeShortfall);
 $("#sfdlg").addEventListener("cancel", () => { sfStop(); });
 function sfStop() { clearTimeout(sfPoll); sfPoll = 0; }
@@ -2516,72 +2573,6 @@ function sfShow(d) {
 }
 
 
-/* ---------- the college dashboard (top of the summary page): rings, teacher load against capacity, busy-ness heatmaps ---------- */
-const CD_NOMOTION = () => window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
-function cdCount(root) {
-  $$("[data-count]", root).forEach((el) => {
-    const n = +el.dataset.count, suf = el.dataset.suf || "";
-    if (CD_NOMOTION() || !(n > 0)) { el.textContent = n + suf; return; }
-    const t0 = performance.now(), dur = 800;
-    (function step(t) { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.textContent = Math.round(n * e) + suf; if (k < 1) requestAnimationFrame(step); })(t0);
-  });
-}
-function cdRing(parts, big, bigSuf, label, sub) {
-  let off = 0;
-  const segs = parts.filter((p) => p.v > 0).map((p, i) => { const s = `<circle class="seg" cx="18" cy="18" r="15.9155" pathLength="100" stroke="${p.c}" stroke-dasharray="${p.v} ${100 - p.v}" stroke-dashoffset="${-off}" style="--d:${0.1 + i * 0.15}s"/>`; off += p.v; return s; }).join("");
-  return `<div class="cd-ring"><svg viewBox="0 0 36 36" role="img" aria-label="${esc(label)}"><circle class="bg" cx="18" cy="18" r="15.9155"/>${segs}</svg>
-    <div><span class="big" data-count="${big}" data-suf="${bigSuf}">0</span><small>${esc(sub)}</small></div></div>`;
-}
-function cdHeat(d, kind) {
-  const grid = d.heat[kind], total = kind === "groups" ? d.groups : kind === "teachers" ? d.teachers_n : d.rooms, brk = new Set(d.breaks);
-  let h = `<div class="cd-heat" style="grid-template-columns:70px repeat(${d.times.length},minmax(0,1fr))"><span></span>${d.times.map((t, p) => `<span class="hh">${brk.has(p) ? "พัก" : p + 1}</span>`).join("")}`;
-  d.days.forEach((dn, di) => {
-    h += `<span class="rl">${esc(dn)}</span>`;
-    grid[di].forEach((n, p) => {
-      if (brk.has(p)) { h += '<span class="c brk"></span>'; return; }
-      const v = total ? Math.min(100, Math.round(100 * n / total)) : 0;
-      h += `<span class="c${v >= 55 ? " hi" : ""}" style="--v:${v};--d:${(di * 0.06 + p * 0.025).toFixed(2)}s" title="${esc(dn)} ${esc(d.times[p])} · ${n} จาก ${total}">${n || ""}</span>`;
-    });
-  });
-  return h + "</div>";
-}
-async function paintCollegeDash(sec = $("#cdash"), box = $("#cdbody")) {   // the same dashboard is shown on every page of a college (see mountDashboards)
-  if (!sec || !box) return;
-  if (!collegeId()) { sec.hidden = true; return; }
-  let d; try { d = await api("/api/dashboard/college"); } catch { sec.hidden = true; return; }
-  sec.hidden = false;
-  const nr = !!d.no_run;   // data is in but no timetable yet: what is known from the data alone
-  const pct = d.demand ? Math.round(100 * d.placed / d.demand) : 0, miss = d.demand - d.placed;
-  const ru = d.rubric, rTot = ru ? ru.ok + ru.violated + ru.unavoidable + ru.na : 0;
-  const RC = { ok: "var(--ok)", bad: "var(--bad)", warn: "var(--gold)", na: "var(--line)" };
-  const rPct = (n) => rTot ? Math.round(1000 * n / rTot) / 10 : 0;
-  const top = d.teachers.slice(0, 40), maxCap = Math.max(1, ...top.map((t) => Math.max(t.capacity, t.periods)));
-  const full = d.teachers.filter((t) => t.wanted > t.capacity).length;
-  box.innerHTML = `
-    <div class="cd-row">
-      <div class="cd-card" style="--d:0s"><h4>ความครบของคาบ</h4>${nr ? `<p class="muted" style="margin:0">ยังไม่ได้จัดตาราง · ต้องวางทั้งหมด <b>${d.demand}</b> คาบ กดจัดตารางเพื่อดูผล</p>` : cdRing([{ v: pct, c: miss ? RC.warn : RC.ok }], pct, "%", `วางได้ ${pct}%`, `วางได้ ${d.placed} จาก ${d.demand} คาบ${miss ? ` · ขาด ${miss} คาบ` : " · ครบทุกคาบ"}`)}</div>
-      <div class="cd-card" style="--d:.1s"><h4>เกณฑ์กรรมการ</h4>${nr ? '<p class="muted" style="margin:0">ตรวจให้หลังจัดตาราง</p>' : ru ? cdRing([{ v: rPct(ru.ok), c: RC.ok }, { v: rPct(ru.unavoidable), c: RC.warn }, { v: rPct(ru.violated), c: RC.bad }, { v: rPct(ru.na), c: RC.na }], ru.ok, ` / ${rTot}`, `ผ่าน ${ru.ok} จาก ${rTot} ข้อ`, `ผ่าน ${ru.ok} · ไม่ผ่าน ${ru.violated}${ru.unavoidable ? ` · เลี่ยงไม่ได้ตามข้อมูล ${ru.unavoidable}` : ""} · ตรวจไม่ได้ ${ru.na}`)
-        + `<div class="cd-legend"><span><i style="background:${RC.ok}"></i>ผ่าน</span>${ru.unavoidable ? `<span><i style="background:${RC.warn}"></i>เลี่ยงไม่ได้</span>` : ""}<span><i style="background:${RC.bad}"></i>ไม่ผ่าน</span><span><i style="background:${RC.na}"></i>ตรวจไม่ได้</span></div>` : '<p class="muted">ยังไม่มีผลตรวจ</p>'}</div>
-      <div class="cd-card" style="--d:.2s"><h4>ในหนึ่งสัปดาห์</h4><div class="cd-stats">
-        <div class="cd-stat"><b data-count="${d.groups}">0</b><span>กลุ่มเรียน</span></div><div class="cd-stat"><b data-count="${d.teachers_n}">0</b><span>ครู</span></div>
-        <div class="cd-stat"><b data-count="${d.rooms}">0</b><span>ห้อง</span></div><div class="cd-stat"><b data-count="${nr ? d.demand : d.placed}">0</b><span>${nr ? "คาบที่ต้องวาง" : "คาบที่วางแล้ว"}</span></div></div></div>
-    </div>
-    <div class="cd-card" style="--d:.15s"><h4>ภาระของครูแต่ละคน เทียบกับเวลาที่สอนได้</h4>
-      <div class="cd-bars">${top.map((t, i) => { const over = t.wanted > t.capacity, w = Math.round(100 * (nr ? t.wanted : t.periods) / maxCap), cp = Math.round(100 * t.capacity / maxCap);
-        return `<div class="cd-bar${over ? " full" : ""}" title="${esc(t.name)}: ได้ ${t.periods} คาบ จากที่ถูกกำหนด ${t.wanted} · สอนได้สูงสุด ${t.capacity}"><span class="nm">${esc(t.name)}</span>
-          <span class="cd-track"><i style="width:${w}%;--d:${Math.min(i, 20) * 0.04}s;background:${over ? "var(--bad)" : t.periods / Math.max(1, t.capacity) > 0.8 ? "var(--gold)" : "var(--brand)"}"></i><u style="left:${cp}%"></u></span>
-          <span class="v">${t.periods}/${t.wanted > t.capacity ? t.wanted : t.capacity}</span></div>`; }).join("")}</div>
-      <p class="cd-note">แท่ง = คาบที่ได้สอนในตารางนี้ · เส้นดำ = เวลาสอนได้สูงสุดของครู · แดง = ครูที่ถูกกำหนดคาบมากกว่าเวลาที่มี (${full} คน) ตัวเลขท้ายแถว = คาบที่ได้ / ที่ถูกกำหนด (แดง) หรือ / เวลาสอนได้สูงสุด${d.teachers.length > top.length ? ` · แสดง ${top.length} คนแรกจาก ${d.teachers.length}` : ""}</p></div>
-    <div class="cd-card cd-heatcard" style="--d:.25s"><h4>ช่วงเวลาไหนแน่น</h4>
-      <div class="cd-tabs" role="group" aria-label="เลือกมุมมองฮีทแมพ"><button type="button" data-k="groups" aria-pressed="true">กลุ่มเรียนที่มีเรียน</button><button type="button" data-k="teachers" aria-pressed="false">ครูที่กำลังสอน</button><button type="button" data-k="rooms" aria-pressed="false">ห้องที่ถูกใช้</button></div>
-      <div class="cd-heatbox"></div><p class="cd-note">แต่ละช่อง = จำนวนที่ใช้อยู่ในคาบนั้น (สีเข้ม = ใช้มากเมื่อเทียบกับทั้งหมด) · ลายเฉียง = พัก</p></div>`;
-  const paint = (k) => { $(".cd-heatbox", box).innerHTML = cdHeat(d, k); $$(".cd-tabs button", box).forEach((b) => b.setAttribute("aria-pressed", b.dataset.k === k ? "true" : "false")); };
-  if (nr) { $(".cd-heatcard", box).remove(); cdCount(box); return; }
-  paint("groups"); $$(".cd-tabs button", box).forEach((b) => b.addEventListener("click", () => paint(b.dataset.k)));
-  cdCount(box);
-}
-
-
 /* ---------- output.csv: one click to download, one to read it on screen ---------- */
 /* One answer to "can this go to the judges?": a verdict, the reasons when it cannot, and the file. Official-format data is judged by the
    judges' own rows (rubric), other data by clashes and missing periods only. */
@@ -2596,6 +2587,7 @@ function readyVerdict(rep) {
   const na = judge ? items.filter((i) => i.status === "na").length : 0, pass = judge ? items.filter((i) => i.status === "ok").length : 0;
   return { ok: !why.length, why, judge, na, pass, total: items.length };
 }
+$("#ready_why").addEventListener("click", (e) => { const b = e.target.closest("[data-wfix]"); if (!b) return; if (b.dataset.wfix === "short") openShortfall(); else $("#ready_detail").onclick(); });
 function paintReady(rep, official) {
   const box = $("#ready"); if (!box) return;
   if (!(me && me.role === "admin")) { box.hidden = true; return; }   // handing the file in is the administrator's job
@@ -2607,9 +2599,9 @@ function paintReady(rep, official) {
   $("#ready_sum").textContent = r.ok
     ? (r.judge ? `ผ่าน ${r.pass} ข้อ${r.na ? ` · ตรวจไม่ได้ ${r.na} ข้อ (ข้อมูลไม่มี)` : ""}` : `ไม่พบคาบชน วางครบ ${m.demand_periods.toLocaleString()} คาบ`) + (official ? ` · ไฟล์มี ${rows} แถว${$("#outdl").dataset.file === "timetable_result.csv" ? " (1 แถวต่อ 1 ช่วงเรียน)" : (m.output_rows ?? m.placed_periods) < m.placed_periods ? " (คาบเรียนรวมนับเป็นแถวเดียว)" : ""}` : "")
     : `พบ ${r.why.length} ปัญหา`;
-  $("#ready_why").innerHTML = r.why.slice(0, 3).map((w) => `<li>${esc(w)}</li>`).join("") + (r.why.length > 3 ? `<li class="muted">และอีก ${r.why.length - 3} ข้อ</li>` : "");
+  $("#ready_why").innerHTML = r.why.slice(0, 3).map((w) => `<li><span>${esc(w)}</span><button type="button" class="btn sm${/^ยังวางไม่ครบ/.test(w) ? " primary" : ""}" data-wfix="${/^ยังวางไม่ครบ/.test(w) ? "short" : "report"}">${/^ยังวางไม่ครบ/.test(w) ? "ดูวิธีแก้" : "ดูจุดที่ผิด"}</button></li>`).join("") + (r.why.length > 3 ? `<li class="muted">และอีก ${r.why.length - 3} ข้อ</li>` : "");
   $("#outdl").hidden = !official; $("#outview").hidden = !official || $("#outdl").dataset.file !== "output.csv";
-  $("#outdl").dataset.ready = r.ok ? "1" : "0"; $("#outdl").textContent = `ดาวน์โหลด ${$("#outdl").dataset.file || "output.csv"}${r.ok ? "" : " (ยังไม่ผ่าน)"}`;
+  $("#outdl").classList.toggle("primary", r.ok); $("#outdl").dataset.ready = r.ok ? "1" : "0"; $("#outdl").textContent = `ดาวน์โหลด ${$("#outdl").dataset.file || "output.csv"}${r.ok ? "" : " (ยังไม่ผ่าน)"}`;
   $("#ready_detail").hidden = !r.judge && r.ok;
   $("#ready_detail").onclick = () => { goTab("report"); const p = $("#rubricpanel"); if (p) p.scrollIntoView({ behavior: "smooth", block: "start" }); };
 }
@@ -2621,7 +2613,7 @@ document.addEventListener("click", (e) => {   // before anything else: the link 
   if ($("#outdl").dataset.ready === "0" && !confirm("ตารางนี้ยังมีข้อที่ไม่ผ่าน ถ้าส่งกรรมการอาจโดนตัดคะแนน ต้องการดาวน์โหลดต่อใช่หรือไม่?")) { e.preventDefault(); return; }
   const own = (window._condList || []).filter((c) => c.action !== "groups_joint_common");   // the two default joint-class rules do not count as the round's own rules
   if (!own.length && !specAsked) {
-    if (!confirm("ยังไม่ได้ใส่ข้อกำหนดพิเศษของรอบนี้ (ที่กรรมการแจกในวันแข่ง) ถ้ามีแล้ว กดยกเลิกแล้วไปที่เมนู เงื่อนไข เพื่อใส่ก่อนส่ง ถ้าไม่มี กดตกลงเพื่อดาวน์โหลดต่อ")) { e.preventDefault(); return; }
+    if (!confirm("ยังไม่ได้ใส่ข้อกำหนดพิเศษของรอบนี้ (ที่กรรมการแจกในวันแข่ง) ถ้ามีแล้ว กดยกเลิกแล้วไปที่เมนู จัดตาราง › เงื่อนไข เพื่อใส่ก่อนส่ง ถ้าไม่มี กดตกลงเพื่อดาวน์โหลดต่อ")) { e.preventDefault(); return; }
     specAsked = true;
   }
 }, true);

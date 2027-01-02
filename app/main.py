@@ -2234,18 +2234,14 @@ async def dashboard(view: str = "group", id: str = "", day: int = -1, _: dict = 
     return views.dashboard(S.problem, r.placements, view, id, day)
 
 
-@app.get("/api/dashboard/college")
-async def dashboard_college(_: dict = Depends(user)):
-    """The dashboard at the top of the summary page (the whole college, from the timetable that is on show)."""
+@app.get("/api/insights")
+async def api_insights(_: dict = Depends(user)):
+    """The dashboard page: rooms, teachers, students' days, bottlenecks and the health of the timetable that is on show."""
     if not S.problem:
         raise HTTPException(404, "ยังไม่มีข้อมูลวิทยาลัย")
+    from . import insights
     r = S.current_run()
-    if not r:   # data but no timetable yet: the dashboard shows what the data alone says (periods to place, each teacher's load against time)
-        d = views.college_dash(S.problem, [], None)
-        d["no_run"] = True
-        return d
-    rub = _rubric(r)
-    return views.college_dash(S.problem, list(r.placements), (rub.get("summary") or None))
+    return insights.analyse(S.problem, list(r.placements) if r else None, r.verification if r else None)
 
 
 @app.get("/api/search")
@@ -2833,9 +2829,10 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 async def index():
     """Serve the page with a version on app.css/app.js so a browser never mixes a new page with old cached scripts."""
     html = (STATIC / "index.html").read_text(encoding="utf-8")
-    for name in ("app.css", "app.js"):
-        ver = int((STATIC / name).stat().st_mtime)
-        html = html.replace(f'/static/{name}"', f'/static/{name}?v={ver}"')
+    def stamp(m):   # every script and style sheet, not only the two big ones
+        f = STATIC / m[1]
+        return f'/static/{m[1]}?v={int(f.stat().st_mtime)}"' if f.is_file() else m[0]
+    html = re.sub(r'/static/([\w.-]+\.(?:css|js))"', stamp, html)
     return Response(html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
 

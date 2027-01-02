@@ -64,6 +64,7 @@ function mgOpen(mode, row) {
   $("#mgd_err").hidden = true;
   $("#mgd_warn").hidden = !(MG.hasSchedule || MG.conds);
   const box = $("#mgd_fields"); box.replaceChildren();
+  const more = mgEl("details", { className: "more mgmore" }), extra = [];
   d.columns.forEach((c) => {
     const suggest = !row && c.own && d.next_code;   // a new row: the next free code is filled in (it can still be changed)
     const val = row ? row.cells[c.i] : (suggest ? d.next_code : "");
@@ -84,8 +85,12 @@ function mgOpen(mode, row) {
     if (c.own && mode === "edit") lab.append(mgEl("small", { className: "muted", text: "รหัสแก้ไม่ได้ ถ้าจะเปลี่ยน ให้ลบแล้วเพิ่มใหม่" }));
     else if (suggest) lab.append(mgEl("small", { className: "muted", text: "ระบบใส่รหัสถัดไปให้ เปลี่ยนได้ถ้าต้องการ" }));
     else if (c.help) lab.append(mgEl("small", { className: "muted", text: c.help }));
-    box.append(lab);
+    (c.own || c.name || c.num || (c.ref && !c.free) ? box : (extra.push([lab, !!val]), more)).append(lab);
   });
+  if (extra.length && box.children.length) {   // what every row needs is in front; the rest opens when it is wanted
+    const filled = extra.filter((x) => x[1]).length;
+    more.prepend(mgEl("summary", { text: `ตั้งค่าเพิ่มเติม (ไม่บังคับ)${filled ? ` กรอกไว้ ${filled} ช่อง` : ""}` })); box.append(more);
+  } else box.append(...extra.map((x) => x[0]));
   $("#mgdlg").showModal();
   const first = box.querySelector("input:not([readonly]), select"); if (first) first.focus();
 }

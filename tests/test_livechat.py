@@ -303,14 +303,17 @@ def test_the_data_page_lists_the_real_tables_of_the_sections_workbook(sec):
 def test_the_teacher_of_one_section_can_be_changed(sec):
     c, h = sec
     before = snap(c, h)
-    s0 = rows(c, h, "sections")[0]
-    others = [t for t in rows(c, h, "teachers") if t[0] != s0[3]]
+    secs, staff = rows(c, h, "sections"), rows(c, h, "teachers")
     ok = warned = 0
-    for other in others:
+    # every other teacher for the first section, then further sections until one change clashes (which one does depends on the solve)
+    for i, other in [(i, t) for i, s in enumerate(secs) for t in staff if t[0] != s[3]]:
+        if i and warned:
+            break
+        s0 = secs[i]
         cmd = {"action": "data_edit", "op": "edit", "table": "sections", "target": s0[0], "values": {"ครู": other[1]}}
         r = c.post("/api/live/do", json={"commands": [cmd]}, headers=h)
         assert r.status_code == 200, r.text
-        assert rows(c, h, "sections")[0][3] == other[0]
+        assert rows(c, h, "sections")[i][3] == other[0]
         over = conflicts(c, h) > 0
         assert not over or r.json()["regenerate"]            # a limit broken by the change is never left standing
         if r.json()["regenerate"]:

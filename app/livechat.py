@@ -32,7 +32,7 @@ READS = ("find_free", "show_timetable", "open_page", "export_file")
 TABLES = ("teachers", "rooms", "groups", "subjects", "courses", "sections", "register", "teach")   # students are personal data: only on the data page
 NOUN = {"teachers": "ครู", "rooms": "ห้อง", "groups": "กลุ่ม", "subjects": "วิชา", "courses": "รายการสอน", "sections": "ตอนเรียน",
         "register": "วิชาที่กลุ่มลงทะเบียน", "teach": "ครูที่สอนวิชา"}
-PAGES = {"home": "หน้าแรก", "colleges": "วิทยาลัย", "upload": "อัปโหลด", "check": "ตรวจสอบ", "manage": "จัดการข้อมูล", "conditions": "เงื่อนไข",
+PAGES = {"home": "หน้าแรก", "insights": "แดชบอร์ด", "colleges": "วิทยาลัย", "upload": "อัปโหลด", "check": "ตรวจสอบ", "manage": "จัดการข้อมูล", "conditions": "เงื่อนไข",
          "generate": "จัดตาราง", "timetable": "ตารางสอน", "find": "ค้นหา", "report": "สรุปผล", "export": "ส่งออก", "manual": "คู่มือการใช้งาน", "admin": "ผู้ดูแลระบบ"}
 MAX_COMMANDS = 20
 TH = dt.timezone(dt.timedelta(hours=7))
@@ -723,7 +723,7 @@ def parse_date(text: str, now: Optional[dt.date] = None) -> Optional[dt.date]:
 
 
 _ROLE_WORD = {"ครู": "teachers", "อาจารย์": "teachers", "ห้อง": "rooms", "กลุ่ม": "groups", "วิชา": "subjects"}
-_PAGE_WORD = [("จัดการข้อมูล", "manage"), ("เงื่อนไข", "conditions"), ("สรุป", "report"), ("รายงาน", "report"), ("ส่งออก", "export"), ("ค้นหา", "find"),
+_PAGE_WORD = [("แดชบอร์ด", "insights"), ("จัดการข้อมูล", "manage"), ("เงื่อนไข", "conditions"), ("สรุป", "report"), ("รายงาน", "report"), ("ส่งออก", "export"), ("ค้นหา", "find"),
               ("คู่มือ", "manual"), ("ผู้ดูแล", "admin"), ("วิทยาลัย", "colleges"), ("อัปโหลด", "upload"), ("ตรวจสอบ", "check"), ("หน้าแรก", "home"), ("ตาราง", "timetable")]
 
 
